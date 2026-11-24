@@ -88,13 +88,17 @@ class DemoFrame extends ChangeNotifier {
   String? city = cities.first;
   List<Detection> history = _availableSamples();
   Timer? _syncTimer;
-  bool _hasSynced = true;
+  Completer<void>? _syncCompletion;
+  DateTime? _lastSyncedAt = DateTime.now();
 
   bool get isConnected => connection == DemoConnection.connected;
   bool get isSyncing => _syncTimer != null;
-  String get syncLabel {
+  String syncLabel(DateTime now) {
     if (isSyncing) return '同步中';
-    return _hasSynced ? '已同步' : '待同步';
+    final last = _lastSyncedAt;
+    if (last == null) return '待同步';
+    final minutes = now.difference(last).inMinutes;
+    return minutes <= 0 ? '刚刚' : '$minutes分钟前';
   }
 
   void connect() {
@@ -108,15 +112,18 @@ class DemoFrame extends ChangeNotifier {
     notifyListeners();
   }
 
-  void syncHistory() {
-    if (!isConnected || isSyncing) return;
+  Future<void> syncHistory() async {
+    if (!isConnected) return;
+    if (_syncCompletion case final pending?) return pending.future;
+    final completion = _syncCompletion = Completer<void>();
     _syncTimer = Timer(const Duration(milliseconds: 450), () {
-      _syncTimer = null;
       history = _availableSamples();
-      _hasSynced = true;
+      _lastSyncedAt = DateTime.now();
+      _cancelSync();
       notifyListeners();
     });
     notifyListeners();
+    return completion.future;
   }
 
   void setCity(String? value) {
@@ -129,7 +136,7 @@ class DemoFrame extends ChangeNotifier {
     connection = paired ? DemoConnection.connected : DemoConnection.unpaired;
     city = paired ? cities.first : null;
     history = paired ? _availableSamples() : const [];
-    _hasSynced = paired;
+    _lastSyncedAt = paired ? DateTime.now() : null;
     notifyListeners();
   }
 
@@ -142,6 +149,8 @@ class DemoFrame extends ChangeNotifier {
   void _cancelSync() {
     _syncTimer?.cancel();
     _syncTimer = null;
+    _syncCompletion?.complete();
+    _syncCompletion = null;
   }
 }
 
@@ -153,4 +162,8 @@ String formatDate(DateTime time) => '${time.month}月${time.day}日';
 String formatHour(int hour) => '${hour.toString().padLeft(2, '0')}:00';
 
 String formatHourRange(int hour) =>
-    '${formatHour(hour)}–${formatHour(hour + 1)}';
+    '${formatHour(hour)}–${formatHour(hour + hourBandSize)}';
+
+const hourBandSize = 2;
+
+int hourBandStart(int hour) => hour - hour % hourBandSize;

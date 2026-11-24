@@ -1,5 +1,6 @@
 import 'dart:async';
 
+import 'package:flutter/gestures.dart';
 import 'package:flutter/material.dart';
 
 import 'demo_data.dart';
@@ -63,7 +64,9 @@ class _HomePageState extends State<HomePage> {
     final selectedHour = _selectedHour;
     final visible = selectedHour == null
         ? today
-        : today.where((entry) => entry.time.hour == selectedHour).toList();
+        : today
+              .where((entry) => hourBandStart(entry.time.hour) == selectedHour)
+              .toList();
     final connection = frame.connection;
     final statusColor = theme.colorScheme.onSurfaceVariant;
     final statusStyle = theme.textTheme.labelMedium?.copyWith(
@@ -71,97 +74,141 @@ class _HomePageState extends State<HomePage> {
     );
     final statusIconColor = statusColor.withValues(alpha: 0.64);
 
-    return CustomScrollView(
-      key: const PageStorageKey('home'),
-      slivers: [
-        SliverAppBar.large(
-          expandedHeight: 164,
-          title: Column(
-            mainAxisSize: MainAxisSize.min,
-            crossAxisAlignment: CrossAxisAlignment.start,
-            children: [
-              const Text(
-                'ChirpCanvas',
-                maxLines: 1,
-                overflow: TextOverflow.ellipsis,
-              ),
-              Row(
-                mainAxisSize: MainAxisSize.min,
-                children: [
-                  Icon(connection.icon, size: 12, color: statusIconColor),
-                  const SizedBox(width: 4),
-                  Text(connection.label, style: statusStyle),
-                  const SizedBox(width: 10),
-                  Icon(Icons.sync_rounded, size: 12, color: statusIconColor),
-                  const SizedBox(width: 4),
-                  Flexible(
-                    child: Text(
-                      frame.syncLabel,
-                      maxLines: 1,
-                      overflow: TextOverflow.ellipsis,
-                      style: statusStyle,
+    return RefreshIndicator(
+      onRefresh: frame.syncHistory,
+      notificationPredicate: (notification) =>
+          notification.depth == 0 && frame.isConnected,
+      child: CustomScrollView(
+        scrollBehavior: ScrollConfiguration.of(context).copyWith(
+          dragDevices: {
+            ...ScrollConfiguration.of(context).dragDevices,
+            PointerDeviceKind.mouse,
+          },
+        ),
+        physics: const AlwaysScrollableScrollPhysics(),
+        key: const PageStorageKey('home'),
+        slivers: [
+          SliverAppBar.large(
+            expandedHeight: 164,
+            title: Column(
+              mainAxisSize: MainAxisSize.min,
+              crossAxisAlignment: CrossAxisAlignment.start,
+              children: [
+                const Text(
+                  'ChirpCanvas',
+                  maxLines: 1,
+                  overflow: TextOverflow.ellipsis,
+                ),
+                Row(
+                  mainAxisSize: MainAxisSize.min,
+                  children: [
+                    Icon(connection.icon, size: 12, color: statusIconColor),
+                    const SizedBox(width: 4),
+                    Text(connection.label, style: statusStyle),
+                    const SizedBox(width: 10),
+                    if (frame.isSyncing &&
+                        !MediaQuery.disableAnimationsOf(context))
+                      _SpinningSyncIcon(color: statusIconColor)
+                    else
+                      Icon(
+                        Icons.sync_rounded,
+                        size: 12,
+                        color: statusIconColor,
+                      ),
+                    const SizedBox(width: 4),
+                    Flexible(
+                      child: Text(
+                        frame.syncLabel(DateTime.now()),
+                        maxLines: 1,
+                        overflow: TextOverflow.ellipsis,
+                        style: statusStyle,
+                      ),
                     ),
-                  ),
-                ],
-              ),
-            ],
-          ),
-          actions: [
-            IconButton(
-              icon: Icon(
-                frame.isConnected ? Icons.sync_rounded : connection.icon,
-              ),
-              tooltip: frame.isConnected ? '同步识别记录' : '打开相框设置',
-              onPressed: frame.isSyncing
-                  ? null
-                  : frame.isConnected
-                  ? frame.syncHistory
-                  : widget.openSettings,
+                  ],
+                ),
+              ],
             ),
-            widget.demoMenu,
-          ],
-        ),
-        SliverToBoxAdapter(
-          child: PageContent(
-            children: [
-              DetectionDistribution(
-                todayEntries: today,
-                now: _now,
-                selectedHour: selectedHour,
-                onHourSelected: _selectHour,
-              ),
-              const SizedBox(height: 20),
-              Row(
-                children: [
-                  Expanded(
-                    child: Text(
-                      selectedHour == null
-                          ? '今日识别记录'
-                          : '${formatHourRange(selectedHour)} 识别记录',
-                      style: theme.textTheme.titleLarge,
-                    ),
-                  ),
-                  TextButton(
-                    onPressed: widget.openHistory,
-                    child: const Text('查看历史'),
-                  ),
-                ],
-              ),
-              if (visible.isEmpty)
-                Card.outlined(
-                  child: ListTile(
-                    leading: const Icon(Icons.history),
-                    title: Text(
-                      selectedHour == null ? '今天暂无同步记录' : '这个时段暂无识别记录',
-                    ),
-                  ),
-                )
-              else
-                DetectionList(entries: visible),
+            actions: [
+              if (!frame.isConnected)
+                IconButton(
+                  icon: Icon(connection.icon),
+                  tooltip: '打开相框设置',
+                  onPressed: widget.openSettings,
+                ),
+              widget.demoMenu,
             ],
           ),
-        ),
-      ],
+          SliverToBoxAdapter(
+            child: PageContent(
+              children: [
+                DetectionDistribution(
+                  todayEntries: today,
+                  now: _now,
+                  selectedHour: selectedHour,
+                  onHourSelected: _selectHour,
+                ),
+                const SizedBox(height: 20),
+                Row(
+                  children: [
+                    Expanded(
+                      child: Text(
+                        selectedHour == null
+                            ? '今日识别记录'
+                            : '${formatHourRange(selectedHour)} 识别记录',
+                        style: theme.textTheme.titleLarge,
+                      ),
+                    ),
+                    TextButton(
+                      onPressed: widget.openHistory,
+                      child: const Text('查看历史'),
+                    ),
+                  ],
+                ),
+                if (visible.isEmpty)
+                  Card.outlined(
+                    child: ListTile(
+                      leading: const Icon(Icons.history),
+                      title: Text(
+                        selectedHour == null ? '今天暂无同步记录' : '这个时段暂无识别记录',
+                      ),
+                    ),
+                  )
+                else
+                  DetectionList(entries: visible),
+              ],
+            ),
+          ),
+        ],
+      ),
     );
   }
+}
+
+class _SpinningSyncIcon extends StatefulWidget {
+  const _SpinningSyncIcon({required this.color});
+
+  final Color color;
+
+  @override
+  State<_SpinningSyncIcon> createState() => _SpinningSyncIconState();
+}
+
+class _SpinningSyncIconState extends State<_SpinningSyncIcon>
+    with SingleTickerProviderStateMixin {
+  late final AnimationController _rotation = AnimationController(
+    vsync: this,
+    duration: const Duration(milliseconds: 850),
+  )..repeat();
+
+  @override
+  void dispose() {
+    _rotation.dispose();
+    super.dispose();
+  }
+
+  @override
+  Widget build(BuildContext context) => RotationTransition(
+    turns: _rotation,
+    child: Icon(Icons.sync_rounded, size: 12, color: widget.color),
+  );
 }

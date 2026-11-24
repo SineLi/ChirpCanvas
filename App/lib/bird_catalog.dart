@@ -6,7 +6,10 @@ enum Bird {
     '白头鹎',
     'Pycnonotus sinensis',
     BirdPortrait('assets/demo/bulbul.png', Offset(0.66, 0.38), 1.35, 192 / 175),
-    BirdPhoto(329427285, 'Kalvin Chan'),
+    [
+      BirdPhoto(329427285, 'Kalvin Chan'),
+      BirdPhoto(426347288, 'Jiao Sun (孙娇)'),
+    ],
     Color(0xffe3ebd5),
     Color(0xff19624b),
   ),
@@ -19,7 +22,10 @@ enum Bird {
       1.23,
       192 / 257,
     ),
-    BirdPhoto(30951212, 'Sam Kieschnick', extension: 'jpeg'),
+    [
+      BirdPhoto(30951212, 'Sam Kieschnick', extension: 'jpeg'),
+      BirdPhoto(30951215, 'Sam Kieschnick', extension: 'jpeg'),
+    ],
     Color(0xfff7e9db),
     Color(0xffae4735),
   ),
@@ -32,7 +38,10 @@ enum Bird {
       1.33,
       192 / 175,
     ),
-    BirdPhoto(267693518, 'tlaloc27'),
+    [
+      BirdPhoto(267693518, 'tlaloc27'),
+      BirdPhoto(470601689, 'Millie Basden', extension: 'jpeg'),
+    ],
     Color(0xffe4ecda),
     Color(0xff8c6008),
   ),
@@ -45,7 +54,10 @@ enum Bird {
       1.2,
       192 / 175,
     ),
-    BirdPhoto(163772236, 'Alexis Lours'),
+    [
+      BirdPhoto(163772236, 'Alexis Lours'),
+      BirdPhoto(163772175, 'Alexis Lours'),
+    ],
     Color(0xffdcebe9),
     Color(0xff315da0),
   );
@@ -54,7 +66,7 @@ enum Bird {
     this.label,
     this.scientificName,
     this.portrait,
-    this.photo,
+    this.photos,
     this.tint,
     this.markerColor,
   );
@@ -62,7 +74,7 @@ enum Bird {
   final String label;
   final String scientificName;
   final BirdPortrait portrait;
-  final BirdPhoto photo;
+  final List<BirdPhoto> photos;
   final Color tint;
   final Color markerColor;
 }

@@ -48,24 +48,7 @@ class DetectionList extends StatelessWidget {
           child: Column(
             crossAxisAlignment: CrossAxisAlignment.stretch,
             children: [
-              Card.filled(
-                color: entry.bird.tint,
-                clipBehavior: Clip.antiAlias,
-                child: SizedBox(
-                  height: 224,
-                  child: _BirdPhotoImage(photo: entry.bird.photo),
-                ),
-              ),
-              const SizedBox(height: 4),
-              Align(
-                alignment: Alignment.centerLeft,
-                child: TextButton(
-                  onPressed: () => _showPhotoCredit(context, entry.bird.photo),
-                  child: Text(
-                    '参考照片 · ${entry.bird.photo.author} · ${BirdPhoto.license}',
-                  ),
-                ),
-              ),
+              _BirdPhotoGallery(bird: entry.bird),
               const SizedBox(height: 14),
               Text(entry.bird.label, style: theme.textTheme.titleLarge),
               Text(entry.bird.scientificName),
@@ -77,6 +60,88 @@ class DetectionList extends StatelessWidget {
           ),
         );
       },
+    );
+  }
+}
+
+class _BirdPhotoGallery extends StatefulWidget {
+  const _BirdPhotoGallery({required this.bird});
+
+  final Bird bird;
+
+  @override
+  State<_BirdPhotoGallery> createState() => _BirdPhotoGalleryState();
+}
+
+class _BirdPhotoGalleryState extends State<_BirdPhotoGallery> {
+  final _controller = PageController();
+  int _page = 0;
+
+  @override
+  void dispose() {
+    _controller.dispose();
+    super.dispose();
+  }
+
+  void _move(int page) {
+    if (MediaQuery.disableAnimationsOf(context)) {
+      _controller.jumpToPage(page);
+    } else {
+      _controller.animateToPage(
+        page,
+        duration: const Duration(milliseconds: 220),
+        curve: Curves.easeOut,
+      );
+    }
+  }
+
+  @override
+  Widget build(BuildContext context) {
+    final photos = widget.bird.photos;
+    final photo = photos[_page];
+    return Column(
+      crossAxisAlignment: CrossAxisAlignment.stretch,
+      children: [
+        Card.filled(
+          color: widget.bird.tint,
+          clipBehavior: Clip.antiAlias,
+          child: SizedBox(
+            height: 224,
+            child: PageView.builder(
+              controller: _controller,
+              itemCount: photos.length,
+              onPageChanged: (page) => setState(() => _page = page),
+              itemBuilder: (context, index) =>
+                  _BirdPhotoImage(photo: photos[index]),
+            ),
+          ),
+        ),
+        Row(
+          mainAxisAlignment: MainAxisAlignment.center,
+          children: [
+            IconButton(
+              tooltip: '上一张照片',
+              onPressed: _page > 0 ? () => _move(_page - 1) : null,
+              icon: const Icon(Icons.chevron_left),
+            ),
+            Text('${_page + 1} / ${photos.length}'),
+            IconButton(
+              tooltip: '下一张照片',
+              onPressed: _page + 1 < photos.length
+                  ? () => _move(_page + 1)
+                  : null,
+              icon: const Icon(Icons.chevron_right),
+            ),
+          ],
+        ),
+        Align(
+          alignment: Alignment.centerLeft,
+          child: TextButton(
+            onPressed: () => _showPhotoCredit(context, photo),
+            child: Text('参考照片 · ${photo.author} · ${BirdPhoto.license}'),
+          ),
+        ),
+      ],
     );
   }
 

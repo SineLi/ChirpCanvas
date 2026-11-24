@@ -90,10 +90,9 @@ class _DayPlot extends StatelessWidget {
     double timePosition(DateTime time) =>
         hourPosition(time.hour + (time.minute * 60 + time.second) / 3600);
     final nowX = timePosition(now);
-    final tickHours = width >= scaler.scale(200)
-        ? const [0, 6, 12, 18, 24]
-        : const [0, 12, 24];
-    final tickWidth = math.min(width / tickHours.length, scaler.scale(44));
+    const hours = [0, 2, 4, 6, 8, 10, 12, 14, 16, 18, 20, 22, 24];
+    final labelStep = width >= scaler.scale(600) ? 2 : 4;
+    final tickWidth = math.min(width / (24 ~/ labelStep + 1), scaler.scale(44));
 
     return Column(
       children: [
@@ -115,7 +114,7 @@ class _DayPlot extends StatelessWidget {
                 right: inset,
                 child: Row(
                   children: [
-                    for (var hour = 0; hour < 24; hour++)
+                    for (var hour = 0; hour < 24; hour += hourBandSize)
                       Expanded(
                         child: _HourBand(
                           hour: hour,
@@ -131,7 +130,7 @@ class _DayPlot extends StatelessWidget {
                 child: IgnorePointer(
                   child: Stack(
                     children: [
-                      for (final hour in tickHours)
+                      for (final hour in hours)
                         Positioned(
                           top: 0,
                           bottom: 0,
@@ -178,26 +177,27 @@ class _DayPlot extends StatelessWidget {
           height: scaler.scale(18) + 5,
           child: Stack(
             children: [
-              for (final hour in tickHours)
-                Positioned(
-                  top: 5,
-                  left: (hourPosition(hour.toDouble()) - tickWidth / 2).clamp(
-                    0.0,
-                    width - tickWidth,
+              for (final hour in hours)
+                if (hour % labelStep == 0)
+                  Positioned(
+                    top: 5,
+                    left: (hourPosition(hour.toDouble()) - tickWidth / 2).clamp(
+                      0.0,
+                      width - tickWidth,
+                    ),
+                    width: tickWidth,
+                    child: Text(
+                      formatHour(hour),
+                      textAlign: switch (hour) {
+                        0 => TextAlign.start,
+                        24 => TextAlign.end,
+                        _ => TextAlign.center,
+                      },
+                      maxLines: 1,
+                      overflow: TextOverflow.ellipsis,
+                      style: theme.textTheme.labelSmall,
+                    ),
                   ),
-                  width: tickWidth,
-                  child: Text(
-                    formatHour(hour),
-                    textAlign: switch (hour) {
-                      0 => TextAlign.start,
-                      24 => TextAlign.end,
-                      _ => TextAlign.center,
-                    },
-                    maxLines: 1,
-                    overflow: TextOverflow.ellipsis,
-                    style: theme.textTheme.labelSmall,
-                  ),
-                ),
             ],
           ),
         ),
@@ -290,7 +290,8 @@ class _SpeciesTrack extends StatelessWidget {
               top: (height - pointHeight) / 2 + point.lane * _pointTarget,
               child: _DetectionPoint(
                 entry: point.entry,
-                onPressed: () => onHourSelected(point.entry.time.hour),
+                onPressed: () =>
+                    onHourSelected(hourBandStart(point.entry.time.hour)),
               ),
             ),
         ],
