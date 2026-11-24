@@ -1,0 +1,156 @@
+import 'dart:async';
+
+import 'package:flutter/material.dart';
+
+import 'bird_catalog.dart';
+
+class Detection {
+  const Detection(this.bird, this.time);
+
+  final Bird bird;
+  final DateTime time;
+}
+
+enum DemoConnection {
+  connected('已连接', Icons.bluetooth_connected_rounded),
+  disconnected('已断开', Icons.bluetooth_disabled_rounded),
+  unpaired('未配对', Icons.bluetooth_searching_rounded);
+
+  const DemoConnection(this.label, this.icon);
+
+  final String label;
+  final IconData icon;
+}
+
+/// In-memory stand-in for pairing, location sync, and the frame's record history.
+class DemoFrame extends ChangeNotifier {
+  static const name = '窗边相框';
+  static const pairingCode = '0725';
+  static DateTime get referenceDay => DateUtils.dateOnly(DateTime.now());
+  static const cities = ['香港', '广州', '上海', '北京'];
+
+  // Anchor the fixture once so existing records keep their dates across midnight.
+  static final _sampleDay = referenceDay;
+
+  // Match the history reader's newest-first order. Later events become available
+  // as the demo clock advances and a sync reads the fixture again.
+  static const _events = [
+    (0, 18, 34, Bird.redWhiskered),
+    (0, 16, 58, Bird.bulbul),
+    (0, 16, 44, Bird.kingfisher),
+    (0, 16, 12, Bird.whiteEye),
+    (0, 15, 53, Bird.bulbul),
+    (0, 13, 36, Bird.whiteEye),
+    (0, 12, 28, Bird.kingfisher),
+    (0, 12, 17, Bird.redWhiskered),
+    (0, 10, 48, Bird.bulbul),
+    (0, 10, 41, Bird.whiteEye),
+    (0, 9, 26, Bird.redWhiskered),
+    (0, 8, 4, Bird.whiteEye),
+    (0, 7, 49, Bird.bulbul),
+    (0, 7, 23, Bird.bulbul),
+    (0, 7, 16, Bird.redWhiskered),
+    (0, 7, 8, Bird.whiteEye),
+    (0, 7, 2, Bird.bulbul),
+    (0, 6, 54, Bird.kingfisher),
+    (0, 6, 48, Bird.whiteEye),
+    (0, 6, 21, Bird.bulbul),
+    (0, 5, 58, Bird.redWhiskered),
+    (-1, 17, 12, Bird.bulbul),
+    (-1, 8, 37, Bird.whiteEye),
+    (-1, 7, 41, Bird.redWhiskered),
+    (-3, 8, 16, Bird.kingfisher),
+    (-9, 7, 45, Bird.bulbul),
+  ];
+
+  static final _samples = [
+    for (final (day, hour, minute, bird) in _events)
+      Detection(
+        bird,
+        DateTime(
+          _sampleDay.year,
+          _sampleDay.month,
+          _sampleDay.day + day,
+          hour,
+          minute,
+        ),
+      ),
+  ];
+
+  static List<Detection> _availableSamples() {
+    final now = DateTime.now();
+    return List.unmodifiable(
+      _samples.where((entry) => !entry.time.isAfter(now)),
+    );
+  }
+
+  DemoConnection connection = DemoConnection.connected;
+  String? city = cities.first;
+  List<Detection> history = _availableSamples();
+  Timer? _syncTimer;
+  bool _hasSynced = true;
+
+  bool get isConnected => connection == DemoConnection.connected;
+  bool get isSyncing => _syncTimer != null;
+  String get syncLabel {
+    if (isSyncing) return '同步中';
+    return _hasSynced ? '已同步' : '待同步';
+  }
+
+  void connect() {
+    connection = DemoConnection.connected;
+    notifyListeners();
+  }
+
+  void disconnect() {
+    _cancelSync();
+    connection = DemoConnection.disconnected;
+    notifyListeners();
+  }
+
+  void syncHistory() {
+    if (!isConnected || isSyncing) return;
+    _syncTimer = Timer(const Duration(milliseconds: 450), () {
+      _syncTimer = null;
+      history = _availableSamples();
+      _hasSynced = true;
+      notifyListeners();
+    });
+    notifyListeners();
+  }
+
+  void setCity(String? value) {
+    city = value;
+    notifyListeners();
+  }
+
+  void preview({required bool paired}) {
+    _cancelSync();
+    connection = paired ? DemoConnection.connected : DemoConnection.unpaired;
+    city = paired ? cities.first : null;
+    history = paired ? _availableSamples() : const [];
+    _hasSynced = paired;
+    notifyListeners();
+  }
+
+  @override
+  void dispose() {
+    _cancelSync();
+    super.dispose();
+  }
+
+  void _cancelSync() {
+    _syncTimer?.cancel();
+    _syncTimer = null;
+  }
+}
+
+String formatTime(DateTime time) =>
+    '${time.hour.toString().padLeft(2, '0')}:${time.minute.toString().padLeft(2, '0')}';
+
+String formatDate(DateTime time) => '${time.month}月${time.day}日';
+
+String formatHour(int hour) => '${hour.toString().padLeft(2, '0')}:00';
+
+String formatHourRange(int hour) =>
+    '${formatHour(hour)}–${formatHour(hour + 1)}';

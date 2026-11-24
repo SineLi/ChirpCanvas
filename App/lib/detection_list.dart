@@ -1,0 +1,178 @@
+import 'package:flutter/material.dart';
+
+import 'bird_catalog.dart';
+import 'demo_data.dart';
+
+class DetectionList extends StatelessWidget {
+  const DetectionList({super.key, required this.entries});
+
+  final List<Detection> entries;
+
+  @override
+  Widget build(BuildContext context) {
+    return Card.outlined(
+      child: Column(
+        children: ListTile.divideTiles(
+          context: context,
+          tiles: [
+            for (final entry in entries)
+              ListTile(
+                leading: Badge(
+                  backgroundColor: entry.bird.markerColor,
+                  smallSize: 9,
+                  alignment: Alignment.bottomRight,
+                  offset: const Offset(-2, -8),
+                  child: _BirdAvatar(bird: entry.bird),
+                ),
+                title: Text(entry.bird.label),
+                subtitle: Text(entry.bird.scientificName),
+                trailing: Text(formatTime(entry.time)),
+                onTap: () => _showDetection(context, entry),
+              ),
+          ],
+        ).toList(),
+      ),
+    );
+  }
+
+  void _showDetection(BuildContext context, Detection entry) {
+    // Create the network image in the sheet so browsing the list stays local.
+    showModalBottomSheet<void>(
+      context: context,
+      showDragHandle: true,
+      useSafeArea: true,
+      builder: (context) {
+        final theme = Theme.of(context);
+        return SingleChildScrollView(
+          padding: const EdgeInsets.fromLTRB(24, 0, 24, 26),
+          child: Column(
+            crossAxisAlignment: CrossAxisAlignment.stretch,
+            children: [
+              Card.filled(
+                color: entry.bird.tint,
+                clipBehavior: Clip.antiAlias,
+                child: SizedBox(
+                  height: 224,
+                  child: _BirdPhotoImage(photo: entry.bird.photo),
+                ),
+              ),
+              const SizedBox(height: 4),
+              Align(
+                alignment: Alignment.centerLeft,
+                child: TextButton(
+                  onPressed: () => _showPhotoCredit(context, entry.bird.photo),
+                  child: Text(
+                    '参考照片 · ${entry.bird.photo.author} · ${BirdPhoto.license}',
+                  ),
+                ),
+              ),
+              const SizedBox(height: 14),
+              Text(entry.bird.label, style: theme.textTheme.titleLarge),
+              Text(entry.bird.scientificName),
+              const SizedBox(height: 14),
+              Text(
+                '${entry.time.year}年${formatDate(entry.time)} · ${formatTime(entry.time)}',
+              ),
+            ],
+          ),
+        );
+      },
+    );
+  }
+
+  void _showPhotoCredit(BuildContext context, BirdPhoto photo) {
+    showDialog<void>(
+      context: context,
+      builder: (context) => AlertDialog(
+        title: const Text('照片来源与授权'),
+        scrollable: true,
+        content: SelectableText(
+          '摄影者 ${photo.author}\n\n'
+          '照片来源 iNaturalist\n${photo.source}\n\n'
+          '许可 ${BirdPhoto.license}\n${BirdPhoto.licenseUrl}\n\n'
+          '详情使用平台的大尺寸照片。',
+        ),
+        actions: [
+          TextButton(
+            onPressed: () => Navigator.pop(context),
+            child: const Text('关闭'),
+          ),
+        ],
+      ),
+    );
+  }
+}
+
+class _BirdAvatar extends StatelessWidget {
+  const _BirdAvatar({required this.bird});
+
+  final Bird bird;
+
+  @override
+  Widget build(BuildContext context) {
+    const diameter = 40.0;
+    final portrait = bird.portrait;
+    final width = diameter * portrait.widthScale;
+    final height = width / portrait.aspectRatio;
+    return CircleAvatar(
+      backgroundColor: bird.tint,
+      child: ClipOval(
+        child: SizedBox.square(
+          dimension: diameter,
+          child: Stack(
+            children: [
+              Positioned(
+                // Move the normalized head anchor to the center of the clip.
+                left: diameter / 2 - width * portrait.headCenter.dx,
+                top: diameter / 2 - height * portrait.headCenter.dy,
+                width: width,
+                height: height,
+                child: Image.asset(
+                  portrait.asset,
+                  fit: BoxFit.fill,
+                  filterQuality: FilterQuality.none,
+                  excludeFromSemantics: true,
+                ),
+              ),
+            ],
+          ),
+        ),
+      ),
+    );
+  }
+}
+
+class _BirdPhotoImage extends StatelessWidget {
+  const _BirdPhotoImage({required this.photo});
+
+  final BirdPhoto photo;
+
+  @override
+  Widget build(BuildContext context) {
+    final unavailable = Center(
+      child: Icon(
+        Icons.photo_outlined,
+        size: 36,
+        color: Theme.of(context).colorScheme.onSurfaceVariant,
+        semanticLabel: '照片暂不可用',
+      ),
+    );
+    return Image.network(
+      photo.url,
+      fit: BoxFit.contain,
+      frameBuilder: (_, child, frame, synchronous) =>
+          synchronous || frame != null
+          ? child
+          : const Center(
+              child: SizedBox.square(
+                dimension: 24,
+                child: CircularProgressIndicator(
+                  strokeWidth: 2,
+                  semanticsLabel: '正在加载照片',
+                ),
+              ),
+            ),
+      errorBuilder: (_, _, _) => unavailable,
+    );
+  }
+}

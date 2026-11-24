@@ -1,4 +1,6 @@
 <manifest xmlns:android="http://schemas.android.com/apk/res/android">
+    <!-- Reference photos load on demand from the record detail sheet. -->
+    <uses-permission android:name="android.permission.INTERNET" />
     <application
         android:label="chirpcanvas"
         android:name="${applicationName}"
