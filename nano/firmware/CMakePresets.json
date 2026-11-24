@@ -1,0 +1,23 @@
+{
+  "version": 3,
+  "cmakeMinimumRequired": {"major": 3, "minor": 21, "patch": 0},
+  "configurePresets": [
+    {
+      "name": "host-mingw", "generator": "MinGW Makefiles",
+      "binaryDir": "${sourceDir}/build/host-mingw",
+      "cacheVariables": {"CMAKE_BUILD_TYPE": "Debug", "BUILD_TESTING": "ON"}
+    },
+    {
+      "name": "host-linux", "generator": "Unix Makefiles",
+      "binaryDir": "${sourceDir}/build/host-linux",
+      "cacheVariables": {"CMAKE_BUILD_TYPE": "Debug", "BUILD_TESTING": "ON"}
+    },
+    {
+      "name": "rv1103", "generator": "Unix Makefiles",
+      "binaryDir": "${sourceDir}/build/rv1103",
+      "toolchainFile": "${sourceDir}/cmake/toolchains/rv1103-uclibc.cmake",
+      "cacheVariables": {"CMAKE_BUILD_TYPE": "MinSizeRel", "BUILD_TESTING": "OFF"}
+    }
+  ]
+}
+

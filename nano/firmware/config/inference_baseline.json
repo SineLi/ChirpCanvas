@@ -1,0 +1,183 @@
+{
+  "schema": "birdset_business_baseline_state/1",
+  "archived_date": "2026-11-06",
+  "measurement_dates": {
+    "rv1103": "2026-10-28",
+    "pc_r10": "2026-10-30"
+  },
+  "archive_only_no_new_model_or_board_tests": true,
+  "decision": {
+    "board": "keep_current_RV1103",
+    "model": "keep_full_B0_p100",
+    "next_stage": "real_peripheral_business_integration",
+    "product_hardware_acceptance_complete": false
+  },
+  "model": {
+    "archive_file": "rv1103_takeover_20261028/artifacts/local_bundle/model.rknn",
+    "sha256": "6eee826456560c5fa6e6fdfb48123b396382634aaf7d9839053eacf6bc90c79e",
+    "file_bytes": 33010756,
+    "learned_forward_parameters": 27850576,
+    "outputs": 256,
+    "input_native": {
+      "index": 0,
+      "name": "input",
+      "n_dims": 4,
+      "dims": [
+        1,
+        224,
+        281,
+        3
+      ],
+      "fmt": "NHWC",
+      "fmt_id": 1,
+      "type": "INT8",
+      "type_id": 2,
+      "qnt_type": "AFFINE_ASYMMETRIC",
+      "qnt_type_id": 2,
+      "fl": 0,
+      "zp": -52,
+      "scale": 0.03920870647,
+      "n_elems": 188832,
+      "size": 188832,
+      "w_stride": 288,
+      "size_with_stride": 193536,
+      "pass_through": 1,
+      "h_stride": 0
+    },
+    "output_attr": {
+      "index": 0,
+      "name": "logits",
+      "n_dims": 2,
+      "dims": [
+        1,
+        256
+      ],
+      "fmt": "UNDEFINED",
+      "fmt_id": 3,
+      "type": "INT8",
+      "type_id": 2,
+      "qnt_type": "AFFINE_ASYMMETRIC",
+      "qnt_type_id": 2,
+      "fl": 0,
+      "zp": 87,
+      "scale": 0.06035025418,
+      "n_elems": 256,
+      "size": 256,
+      "w_stride": 0,
+      "size_with_stride": 256,
+      "pass_through": 0,
+      "h_stride": 0
+    },
+    "runtime": {
+      "api_version": "2.5.0 (74ea630ce8@2026-09-30T09:45:21)",
+      "drv_version": "0.9.8"
+    }
+  },
+  "board_accuracy": {
+    "source": "rv1103_takeover_20261028/artifacts/separable_se_no_silu/board4096/metrics.json",
+    "windows": 4096,
+    "all": {
+      "n_recordings": 1566,
+      "n_positive_classes": 201,
+      "student_macro_ap": 0.8343546032579787,
+      "teacher_macro_ap": 0.8627541561173624,
+      "retention": 0.9670826820618406
+    },
+    "retention_gate_95pct": true,
+    "strict32_host_board": {
+      "argmax_host_board": 25,
+      "maxabs_host_board": 2.474360466003418,
+      "meanabs_host_board": 0.3832300007343292,
+      "cosine_min": 0.9983994364738464,
+      "argmax_fp32_board": 20,
+      "argmax_fp32_host": 19
+    },
+    "strict32_pass": false
+  },
+  "joint_test": {
+    "source": "rv1103_takeover_20261028/artifacts/business_optimized24/analysis.json",
+    "simulation_only": true,
+    "business": {
+      "simulation_only": true,
+      "elapsed_s": 621.302,
+      "sample_rate": 32000,
+      "sample_bits": 24,
+      "pcm_ring_bytes": 768000,
+      "samples": 19879680,
+      "capture_late_ticks": 27,
+      "frontend_frames": 207,
+      "frontend_missed_deadlines": 0,
+      "frontend_p50_ms": 218.232,
+      "frontend_p95_ms": 220.405,
+      "ble_active_scan": false,
+      "ble_phone_connected_simulated": true,
+      "uart_tx_packets": 6413,
+      "uart_rx_packets": 12426,
+      "model_result_notifications": 200,
+      "screen_frames": 20,
+      "screen_bytes": 3456000,
+      "screen_line_buffers_bytes": 720,
+      "normal_reserve_kb": 4096,
+      "min_available_kb": 3024,
+      "maxrss_kb": 6088,
+      "user_cpu_s": 60.236,
+      "system_cpu_s": 0.979
+    },
+    "npu_ms_summary": {
+      "n": 192,
+      "p50": 133.2272,
+      "p95": 133.30537,
+      "p99": 133.403643,
+      "max": 133.6822,
+      "mean": 133.2363682291667
+    },
+    "closed_loop_summary": {
+      "n": 200,
+      "p50": 377.95325,
+      "p95": 382.22681,
+      "p99": 382.345091,
+      "max": 402.7579,
+      "mean": 378.735119
+    },
+    "sequences_contiguous": true,
+    "model_memory_bytes": {
+      "weight": 30777728,
+      "internal": 2671872,
+      "dma_allocated": 35266560
+    },
+    "resource_test_pass": true
+  },
+  "local_reboot_test": {
+    "source": "rv1103_takeover_20261028/artifacts/local_reboot/analysis.json",
+    "seconds": 66.301,
+    "min_available_kib": 7756,
+    "n_results": 20,
+    "resource_test_pass": true,
+    "window0_comparison": {
+      "n_logits": 256,
+      "exact_equal_to_board4096_window0": true,
+      "max_abs": 0.0
+    }
+  },
+  "memory_budget": {
+    "physical_mib": 64,
+    "cma_total_kib": 36864,
+    "cma_model_kib": 34688,
+    "cma_free_kib": 2176,
+    "additional_cma_test_pass_kib": 2048,
+    "additional_cma_test_fail_kib": 2304,
+    "swap_active_in_recorded_tests": false,
+    "zram_active_in_recorded_tests": false,
+    "not_new_live_reading": true
+  },
+  "not_verified": [
+    "real_microphone_adc_capture",
+    "actual_uart_ble_phone_connection",
+    "actual_spi_epaper",
+    "product_boot_service",
+    "real_peripheral_power_and_memory",
+    "24h_stability",
+    "strict_pc_board_elementwise_parity",
+    "larger_trained_model_capacity"
+  ]
+}

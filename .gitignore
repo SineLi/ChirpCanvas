@@ -1,0 +1,31 @@
+# Track the business workspaces only. Local archives, Artworks, SDKs,
+# and hardware/model experiments stay outside the initial Git history.
+/*
+!/.gitignore
+!/App/
+!/docs/
+!/nano/
+
+/docs/*
+!/docs/business/
+/nano/*
+!/nano/firmware/
+
+# Keep local build outputs, caches, model binaries and signing files out.
+__pycache__/
+.venv*/
+.idea/
+.vscode/settings.json
+*.rknn
+*.tflite
+*.onnx
+*.pth
+*.pt
+*.p12
+*.pfx
+*.jks
+*.keystore
+/App/ohos/**/*.cer
+/App/ohos/**/*.p7b
+/App/ohos/**/*.cer
+/App/ohos/**/*.p7b
