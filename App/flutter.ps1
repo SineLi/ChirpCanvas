@@ -42,6 +42,12 @@ $processEnv = @{
     PATH = "$(Join-Path $sdk 'bin');$env:PATH"
 }
 
+# Keep ADB keys and Android debug signing in the user's Android SDK home.
+# Resolve it before replacing USERPROFILE for Flutter's project-local state.
+if (!$env:ANDROID_USER_HOME -and $env:USERPROFILE) {
+    $processEnv.ANDROID_USER_HOME = Join-Path $env:USERPROFILE '.android'
+}
+
 $devEco = $env:CHIRP_DEVECO_HOME
 if (!$devEco) { $devEco = Join-Path $env:ProgramFiles 'Huawei\DevEco Studio' }
 $devEcoSdk = Join-Path $devEco 'sdk'

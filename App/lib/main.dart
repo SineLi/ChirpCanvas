@@ -1,4 +1,5 @@
 import 'package:flutter/material.dart';
+import 'package:flutter_localizations/flutter_localizations.dart';
 
 import 'demo_data.dart';
 import 'frame_page.dart';
@@ -21,6 +22,8 @@ class ChirpCanvasApp extends StatelessWidget {
     return MaterialApp(
       title: 'ChirpCanvas',
       debugShowCheckedModeBanner: false,
+      localizationsDelegates: GlobalMaterialLocalizations.delegates,
+      supportedLocales: const [Locale('zh', 'CN'), Locale('en')],
       theme: ThemeData(
         useMaterial3: true,
         colorScheme: ColorScheme.fromSeed(seedColor: const Color(0xff295641)),
@@ -97,17 +100,16 @@ class _ShellState extends State<_Shell> {
                     demoMenu: demoMenu,
                   );
                 }
+                if (_index == 1) {
+                  return HistoryPage(frame: _frame, demoMenu: demoMenu);
+                }
                 return Column(
                   children: [
                     AppBar(
                       title: Text(_destinations[_index].label),
                       actions: [demoMenu],
                     ),
-                    Expanded(
-                      child: _index == 1
-                          ? HistoryPage(frame: _frame)
-                          : FramePage(frame: _frame),
-                    ),
+                    Expanded(child: FramePage(frame: _frame)),
                   ],
                 );
               },

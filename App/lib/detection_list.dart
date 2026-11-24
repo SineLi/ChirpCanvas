@@ -1,4 +1,6 @@
 import 'package:flutter/material.dart';
+import 'package:flutter/services.dart';
+import 'package:url_launcher/url_launcher.dart';
 
 import 'bird_catalog.dart';
 import 'demo_data.dart';
@@ -8,10 +10,12 @@ class DetectionList extends StatelessWidget {
     super.key,
     required this.entries,
     required this.history,
+    this.isSpeciesList = false,
   });
 
   final List<Detection> entries;
   final List<Detection> history;
+  final bool isSpeciesList;
 
   @override
   Widget build(BuildContext context) {
@@ -23,30 +27,25 @@ class DetectionList extends StatelessWidget {
     final scientificNameStyle = theme.textTheme.bodySmall?.copyWith(
       color: theme.colorScheme.onSurfaceVariant,
     );
+    final tiles = [
+      for (final entry in entries)
+        ListTile(
+          leading: Badge(
+            backgroundColor: entry.bird.markerColor,
+            smallSize: 9,
+            alignment: Alignment.bottomRight,
+            offset: const Offset(-2, -8),
+            child: _BirdAvatar(bird: entry.bird),
+          ),
+          title: Text(entry.bird.label, style: nameStyle),
+          subtitle: Text(entry.bird.scientificName, style: scientificNameStyle),
+          trailing: isSpeciesList ? null : Text(formatTime(entry.time)),
+          onTap: () => _showDetection(context, entry),
+        ),
+    ];
     return Card.outlined(
       child: Column(
-        children: ListTile.divideTiles(
-          context: context,
-          tiles: [
-            for (final entry in entries)
-              ListTile(
-                leading: Badge(
-                  backgroundColor: entry.bird.markerColor,
-                  smallSize: 9,
-                  alignment: Alignment.bottomRight,
-                  offset: const Offset(-2, -8),
-                  child: _BirdAvatar(bird: entry.bird),
-                ),
-                title: Text(entry.bird.label, style: nameStyle),
-                subtitle: Text(
-                  entry.bird.scientificName,
-                  style: scientificNameStyle,
-                ),
-                trailing: Text(formatTime(entry.time)),
-                onTap: () => _showDetection(context, entry),
-              ),
-          ],
-        ).toList(),
+        children: ListTile.divideTiles(context: context, tiles: tiles).toList(),
       ),
     );
   }
@@ -78,7 +77,15 @@ class DetectionList extends StatelessWidget {
                 ),
                 const SizedBox(height: 14),
                 Text(
-                  '${entry.time.year}年${formatDate(entry.time)} · ${formatTime(entry.time)}',
+                  '${isSpeciesList ? '首次发现 · ' : ''}${_recordTimestamp(entry.time)}',
+                ),
+                Align(
+                  alignment: Alignment.centerLeft,
+                  child: TextButton.icon(
+                    onPressed: () => _openEncyclopedia(context, entry.bird),
+                    icon: const Icon(Icons.open_in_new, size: 16),
+                    label: const Text('查看鸟种百科'),
+                  ),
                 ),
                 const SizedBox(height: 20),
                 _RecentBirdDistribution(bird: entry.bird, history: history),
@@ -89,6 +96,34 @@ class DetectionList extends StatelessWidget {
       },
     );
   }
+}
+
+String _recordTimestamp(DateTime time) =>
+    '${time.year}年${formatDate(time)} · ${formatTime(time)}';
+
+Future<void> _openEncyclopedia(BuildContext context, Bird bird) async {
+  final uri = bird.encyclopediaUri;
+  try {
+    if (await launchUrl(uri, mode: LaunchMode.externalApplication)) return;
+  } on PlatformException {
+    // The system could not launch the URL.
+  } on MissingPluginException {
+    // Some targets have no launcher implementation.
+  }
+  if (!context.mounted) return;
+  await showDialog<void>(
+    context: context,
+    builder: (context) => AlertDialog(
+      title: const Text('鸟种百科链接'),
+      content: SelectableText(uri.toString()),
+      actions: [
+        TextButton(
+          onPressed: () => Navigator.pop(context),
+          child: const Text('关闭'),
+        ),
+      ],
+    ),
+  );
 }
 
 class _RecentBirdDistribution extends StatelessWidget {
