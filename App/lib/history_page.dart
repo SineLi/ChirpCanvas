@@ -88,7 +88,7 @@ class _HistoryPageState extends State<HistoryPage> {
                 style: theme.textTheme.titleSmall,
               ),
             ),
-            DetectionList(entries: day.value),
+            DetectionList(entries: day.value, history: widget.frame.history),
             const SizedBox(height: 16),
           ],
         ],

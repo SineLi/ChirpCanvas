@@ -174,7 +174,7 @@ class _HomePageState extends State<HomePage> {
                     ),
                   )
                 else
-                  DetectionList(entries: visible),
+                  DetectionList(entries: visible, history: frame.history),
               ],
             ),
           ),

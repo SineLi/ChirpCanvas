@@ -4,12 +4,25 @@ import 'bird_catalog.dart';
 import 'demo_data.dart';
 
 class DetectionList extends StatelessWidget {
-  const DetectionList({super.key, required this.entries});
+  const DetectionList({
+    super.key,
+    required this.entries,
+    required this.history,
+  });
 
   final List<Detection> entries;
+  final List<Detection> history;
 
   @override
   Widget build(BuildContext context) {
+    final theme = Theme.of(context);
+    final nameStyle = theme.textTheme.titleMedium?.copyWith(
+      fontSize: 18,
+      fontWeight: FontWeight.w600,
+    );
+    final scientificNameStyle = theme.textTheme.bodySmall?.copyWith(
+      color: theme.colorScheme.onSurfaceVariant,
+    );
     return Card.outlined(
       child: Column(
         children: ListTile.divideTiles(
@@ -24,8 +37,11 @@ class DetectionList extends StatelessWidget {
                   offset: const Offset(-2, -8),
                   child: _BirdAvatar(bird: entry.bird),
                 ),
-                title: Text(entry.bird.label),
-                subtitle: Text(entry.bird.scientificName),
+                title: Text(entry.bird.label, style: nameStyle),
+                subtitle: Text(
+                  entry.bird.scientificName,
+                  style: scientificNameStyle,
+                ),
                 trailing: Text(formatTime(entry.time)),
                 onTap: () => _showDetection(context, entry),
               ),
@@ -41,25 +57,109 @@ class DetectionList extends StatelessWidget {
       context: context,
       showDragHandle: true,
       useSafeArea: true,
+      scrollControlDisabledMaxHeightRatio: 0.9,
       builder: (context) {
         final theme = Theme.of(context);
-        return SingleChildScrollView(
-          padding: const EdgeInsets.fromLTRB(24, 0, 24, 26),
-          child: Column(
-            crossAxisAlignment: CrossAxisAlignment.stretch,
-            children: [
-              _BirdPhotoGallery(bird: entry.bird),
-              const SizedBox(height: 14),
-              Text(entry.bird.label, style: theme.textTheme.titleLarge),
-              Text(entry.bird.scientificName),
-              const SizedBox(height: 14),
-              Text(
-                '${entry.time.year}年${formatDate(entry.time)} · ${formatTime(entry.time)}',
-              ),
-            ],
+        return SafeArea(
+          top: false,
+          child: SingleChildScrollView(
+            padding: const EdgeInsets.fromLTRB(24, 0, 24, 12),
+            child: Column(
+              crossAxisAlignment: CrossAxisAlignment.stretch,
+              children: [
+                _BirdPhotoGallery(bird: entry.bird),
+                const SizedBox(height: 14),
+                Text(entry.bird.label, style: theme.textTheme.headlineSmall),
+                Text(
+                  entry.bird.scientificName,
+                  style: theme.textTheme.bodySmall?.copyWith(
+                    color: theme.colorScheme.onSurfaceVariant,
+                  ),
+                ),
+                const SizedBox(height: 14),
+                Text(
+                  '${entry.time.year}年${formatDate(entry.time)} · ${formatTime(entry.time)}',
+                ),
+                const SizedBox(height: 20),
+                _RecentBirdDistribution(bird: entry.bird, history: history),
+              ],
+            ),
           ),
         );
       },
+    );
+  }
+}
+
+class _RecentBirdDistribution extends StatelessWidget {
+  const _RecentBirdDistribution({required this.bird, required this.history});
+
+  final Bird bird;
+  final List<Detection> history;
+
+  @override
+  Widget build(BuildContext context) {
+    final theme = Theme.of(context);
+    final today = DemoFrame.referenceDay;
+    final counts = {
+      for (var offset = -6; offset <= 0; offset++)
+        DateUtils.addDaysToDate(today, offset): 0,
+    };
+    for (final entry in history) {
+      if (entry.bird != bird) continue;
+      final day = DateUtils.dateOnly(entry.time);
+      if (counts[day] case final count?) counts[day] = count + 1;
+    }
+    final peak = counts.values.fold(
+      1,
+      (max, count) => count > max ? count : max,
+    );
+    return Card.filled(
+      child: Padding(
+        padding: const EdgeInsets.all(12),
+        child: Column(
+          crossAxisAlignment: CrossAxisAlignment.stretch,
+          children: [
+            Text('近 7 天识别分布', style: theme.textTheme.titleMedium),
+            const SizedBox(height: 10),
+            Row(
+              crossAxisAlignment: CrossAxisAlignment.end,
+              children: [
+                for (final entry in counts.entries)
+                  Expanded(
+                    child: Semantics(
+                      label: '${formatDate(entry.key)}，识别 ${entry.value} 次',
+                      container: true,
+                      excludeSemantics: true,
+                      child: Column(
+                        children: [
+                          Text(
+                            '${entry.value}',
+                            style: theme.textTheme.labelMedium,
+                          ),
+                          const SizedBox(height: 4),
+                          SizedBox(
+                            width: 12,
+                            height: 52.0 * entry.value / peak,
+                            child: ColoredBox(color: bird.markerColor),
+                          ),
+                          const Divider(height: 1),
+                          const SizedBox(height: 4),
+                          Text(
+                            '${entry.key.day}日',
+                            style: theme.textTheme.labelSmall,
+                            maxLines: 1,
+                            overflow: TextOverflow.ellipsis,
+                          ),
+                        ],
+                      ),
+                    ),
+                  ),
+              ],
+            ),
+          ],
+        ),
+      ),
     );
   }
 }
