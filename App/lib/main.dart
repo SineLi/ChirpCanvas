@@ -103,15 +103,7 @@ class _ShellState extends State<_Shell> {
                 if (_index == 1) {
                   return HistoryPage(frame: _frame, demoMenu: demoMenu);
                 }
-                return Column(
-                  children: [
-                    AppBar(
-                      title: Text(_destinations[_index].label),
-                      actions: [demoMenu],
-                    ),
-                    Expanded(child: FramePage(frame: _frame)),
-                  ],
-                );
+                return FramePage(frame: _frame, demoMenu: demoMenu);
               },
             ),
           ),

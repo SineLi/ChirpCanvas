@@ -5,57 +5,81 @@ import 'demo_data.dart';
 import 'ui.dart';
 
 class FramePage extends StatelessWidget {
-  const FramePage({super.key, required this.frame});
+  const FramePage({super.key, required this.frame, required this.demoMenu});
 
   final DemoFrame frame;
+  final Widget demoMenu;
 
   @override
   Widget build(BuildContext context) {
     final theme = Theme.of(context);
-    return SingleChildScrollView(
-      child: PageContent(
-        children: [
-          if (frame.connection == DemoConnection.unpaired)
-            _PairingCard(onConnect: () => _connect(context))
-          else ...[
-            Card.outlined(
-              child: Padding(
-                padding: const EdgeInsets.all(20),
-                child: Column(
-                  crossAxisAlignment: CrossAxisAlignment.start,
-                  children: [
-                    Wrap(
-                      spacing: 12,
-                      runSpacing: 8,
-                      crossAxisAlignment: WrapCrossAlignment.center,
-                      children: [
-                        Text(DemoFrame.name, style: theme.textTheme.titleLarge),
-                        Chip(
-                          avatar: Icon(frame.connection.icon),
-                          label: Text(frame.connection.label),
-                        ),
-                      ],
-                    ),
-                    const SizedBox(height: 16),
-                    if (frame.isConnected)
-                      OutlinedButton.icon(
-                        onPressed: frame.disconnect,
-                        icon: const Icon(Icons.bluetooth_disabled_rounded),
-                        label: const Text('断开连接'),
-                      )
-                    else
-                      FilledButton.icon(
-                        onPressed: () => _connect(context),
-                        icon: const Icon(Icons.bluetooth_rounded),
-                        label: const Text('重新连接'),
+    const toolbarHeight = 64.0;
+    final topPadding = MediaQuery.paddingOf(context).top;
+    final content = PageContent(
+      children: [
+        if (frame.connection == DemoConnection.unpaired)
+          _PairingCard(onConnect: () => _connect(context))
+        else ...[
+          Card.outlined(
+            child: Padding(
+              padding: const EdgeInsets.all(20),
+              child: Column(
+                crossAxisAlignment: CrossAxisAlignment.start,
+                children: [
+                  Wrap(
+                    spacing: 12,
+                    runSpacing: 8,
+                    crossAxisAlignment: WrapCrossAlignment.center,
+                    children: [
+                      Text(DemoFrame.name, style: theme.textTheme.titleLarge),
+                      Chip(
+                        avatar: Icon(frame.connection.icon),
+                        label: Text(frame.connection.label),
                       ),
-                  ],
-                ),
+                    ],
+                  ),
+                  const SizedBox(height: 16),
+                  if (frame.isConnected)
+                    OutlinedButton.icon(
+                      onPressed: frame.disconnect,
+                      icon: const Icon(Icons.bluetooth_disabled_rounded),
+                      label: const Text('断开连接'),
+                    )
+                  else
+                    FilledButton.icon(
+                      onPressed: () => _connect(context),
+                      icon: const Icon(Icons.bluetooth_rounded),
+                      label: const Text('重新连接'),
+                    ),
+                ],
               ),
             ),
-            const SizedBox(height: 14),
-            _LocationCard(frame: frame),
-          ],
+          ),
+          const SizedBox(height: 14),
+          _LocationCard(frame: frame),
+        ],
+      ],
+    );
+    return LayoutBuilder(
+      builder: (context, viewport) => CustomScrollView(
+        key: const PageStorageKey('frame'),
+        slivers: [
+          SliverAppBar.large(
+            expandedHeight: pageAppBarExpandedHeight,
+            toolbarHeight: toolbarHeight,
+            title: const Text('相框设置'),
+            actions: [demoMenu],
+          ),
+          SliverToBoxAdapter(
+            child: ConstrainedBox(
+              // Leave room for the toolbar to collapse even on a short page.
+              constraints: BoxConstraints(
+                minHeight: (viewport.maxHeight - toolbarHeight - topPadding)
+                    .clamp(0.0, viewport.maxHeight),
+              ),
+              child: Align(alignment: Alignment.topCenter, child: content),
+            ),
+          ),
         ],
       ),
     );

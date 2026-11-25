@@ -1,5 +1,7 @@
 import 'package:flutter/material.dart';
 
+const pageAppBarExpandedHeight = 164.0;
+
 class PageContent extends StatelessWidget {
   const PageContent({super.key, required this.children});
 

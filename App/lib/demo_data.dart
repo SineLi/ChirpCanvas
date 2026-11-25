@@ -11,6 +11,17 @@ class Detection {
   final DateTime time;
 }
 
+Map<Bird, Detection> firstDetectionsByBird(Iterable<Detection> history) {
+  final firstByBird = <Bird, Detection>{};
+  for (final entry in history) {
+    final first = firstByBird[entry.bird];
+    if (first == null || entry.time.isBefore(first.time)) {
+      firstByBird[entry.bird] = entry;
+    }
+  }
+  return firstByBird;
+}
+
 enum DemoConnection {
   connected('已连接', Icons.bluetooth_connected_rounded),
   disconnected('已断开', Icons.bluetooth_disabled_rounded),
@@ -59,7 +70,7 @@ class DemoFrame extends ChangeNotifier {
     (-1, 17, 12, Bird.bulbul),
     (-1, 8, 37, Bird.whiteEye),
     (-1, 7, 41, Bird.redWhiskered),
-    (-3, 8, 16, Bird.kingfisher),
+    (-3, 8, 16, Bird.redWhiskered),
     (-9, 7, 45, Bird.bulbul),
   ];
 

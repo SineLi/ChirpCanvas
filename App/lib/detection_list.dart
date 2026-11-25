@@ -11,11 +11,13 @@ class DetectionList extends StatelessWidget {
     required this.entries,
     required this.history,
     this.isSpeciesList = false,
+    this.newEntries = const {},
   });
 
   final List<Detection> entries;
   final List<Detection> history;
   final bool isSpeciesList;
+  final Set<Detection> newEntries;
 
   @override
   Widget build(BuildContext context) {
@@ -37,7 +39,20 @@ class DetectionList extends StatelessWidget {
             offset: const Offset(-2, -8),
             child: _BirdAvatar(bird: entry.bird),
           ),
-          title: Text(entry.bird.label, style: nameStyle),
+          title: Wrap(
+            spacing: 8,
+            runSpacing: 4,
+            crossAxisAlignment: WrapCrossAlignment.center,
+            children: [
+              Text(entry.bird.label, style: nameStyle),
+              if (newEntries.contains(entry))
+                Badge(
+                  backgroundColor: theme.colorScheme.tertiaryContainer,
+                  textColor: theme.colorScheme.onTertiaryContainer,
+                  label: const Text('New', semanticsLabel: '今日首次发现'),
+                ),
+            ],
+          ),
           subtitle: Text(entry.bird.scientificName, style: scientificNameStyle),
           trailing: isSpeciesList ? null : Text(formatTime(entry.time)),
           onTap: () => _showDetection(context, entry),
@@ -62,12 +77,10 @@ class DetectionList extends StatelessWidget {
         return SafeArea(
           top: false,
           child: SingleChildScrollView(
-            padding: const EdgeInsets.fromLTRB(24, 0, 24, 12),
+            padding: const EdgeInsets.fromLTRB(20, 0, 20, 12),
             child: Column(
               crossAxisAlignment: CrossAxisAlignment.stretch,
               children: [
-                _BirdPhotoGallery(bird: entry.bird),
-                const SizedBox(height: 14),
                 Text(entry.bird.label, style: theme.textTheme.headlineSmall),
                 Text(
                   entry.bird.scientificName,
@@ -75,19 +88,35 @@ class DetectionList extends StatelessWidget {
                     color: theme.colorScheme.onSurfaceVariant,
                   ),
                 ),
-                const SizedBox(height: 14),
-                Text(
-                  '${isSpeciesList ? '首次发现 · ' : ''}${_recordTimestamp(entry.time)}',
+                const SizedBox(height: 12),
+                _BirdPhotoGallery(bird: entry.bird),
+                const Divider(height: 1),
+                Row(
+                  children: [
+                    Expanded(
+                      child: Text(
+                        '${isSpeciesList ? '首次发现 · ' : ''}${_recordTimestamp(entry.time)}',
+                        style: theme.textTheme.bodySmall?.copyWith(
+                          color: theme.colorScheme.onSurfaceVariant,
+                        ),
+                      ),
+                    ),
+                    const SizedBox(width: 8),
+                    Flexible(
+                      child: Align(
+                        alignment: AlignmentDirectional.centerEnd,
+                        heightFactor: 1,
+                        child: TextButton.icon(
+                          onPressed: () =>
+                              _openEncyclopedia(context, entry.bird),
+                          icon: const Icon(Icons.open_in_new, size: 16),
+                          label: const Text('查看鸟种百科'),
+                        ),
+                      ),
+                    ),
+                  ],
                 ),
-                Align(
-                  alignment: Alignment.centerLeft,
-                  child: TextButton.icon(
-                    onPressed: () => _openEncyclopedia(context, entry.bird),
-                    icon: const Icon(Icons.open_in_new, size: 16),
-                    label: const Text('查看鸟种百科'),
-                  ),
-                ),
-                const SizedBox(height: 20),
+                const SizedBox(height: 4),
                 _RecentBirdDistribution(bird: entry.bird, history: history),
               ],
             ),
@@ -150,6 +179,7 @@ class _RecentBirdDistribution extends StatelessWidget {
       (max, count) => count > max ? count : max,
     );
     return Card.filled(
+      margin: EdgeInsets.zero,
       child: Padding(
         padding: const EdgeInsets.all(12),
         child: Column(
@@ -234,14 +264,20 @@ class _BirdPhotoGalleryState extends State<_BirdPhotoGallery> {
   Widget build(BuildContext context) {
     final photos = widget.bird.photos;
     final photo = photos[_page];
+    final theme = Theme.of(context);
+    final previewHeight = (MediaQuery.sizeOf(context).height * 0.24).clamp(
+      136.0,
+      216.0,
+    );
     return Column(
       crossAxisAlignment: CrossAxisAlignment.stretch,
       children: [
         Card.filled(
+          margin: EdgeInsets.zero,
           color: widget.bird.tint,
           clipBehavior: Clip.antiAlias,
           child: SizedBox(
-            height: 224,
+            height: previewHeight,
             child: PageView.builder(
               controller: _controller,
               itemCount: photos.length,
@@ -252,14 +288,32 @@ class _BirdPhotoGalleryState extends State<_BirdPhotoGallery> {
           ),
         ),
         Row(
-          mainAxisAlignment: MainAxisAlignment.center,
           children: [
+            Expanded(
+              child: TextButton(
+                onPressed: () => _showPhotoCredit(context, photo),
+                style: TextButton.styleFrom(
+                  alignment: AlignmentDirectional.centerStart,
+                  padding: const EdgeInsets.symmetric(horizontal: 4),
+                  foregroundColor: theme.colorScheme.onSurfaceVariant,
+                ),
+                child: Text(
+                  'iNaturalist · ${photo.author}',
+                  maxLines: 1,
+                  overflow: TextOverflow.ellipsis,
+                  style: theme.textTheme.labelSmall,
+                ),
+              ),
+            ),
             IconButton(
               tooltip: '上一张照片',
               onPressed: _page > 0 ? () => _move(_page - 1) : null,
               icon: const Icon(Icons.chevron_left),
             ),
-            Text('${_page + 1} / ${photos.length}'),
+            Text(
+              '${_page + 1} / ${photos.length}',
+              style: theme.textTheme.labelSmall,
+            ),
             IconButton(
               tooltip: '下一张照片',
               onPressed: _page + 1 < photos.length
@@ -268,13 +322,6 @@ class _BirdPhotoGalleryState extends State<_BirdPhotoGallery> {
               icon: const Icon(Icons.chevron_right),
             ),
           ],
-        ),
-        Align(
-          alignment: Alignment.centerLeft,
-          child: TextButton(
-            onPressed: () => _showPhotoCredit(context, photo),
-            child: Text('参考照片 · ${photo.author} · ${BirdPhoto.license}'),
-          ),
         ),
       ],
     );

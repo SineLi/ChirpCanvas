@@ -1,6 +1,5 @@
 import 'package:flutter/material.dart';
 
-import 'bird_catalog.dart';
 import 'demo_data.dart';
 import 'detection_list.dart';
 import 'ui.dart';
@@ -30,15 +29,29 @@ class HistoryPage extends StatefulWidget {
 
 class _HistoryPageState extends State<HistoryPage>
     with SingleTickerProviderStateMixin {
-  late final _tabs = TabController(length: 2, vsync: this);
+  late final _tabs = TabController(length: 2, vsync: this)
+    ..addListener(_unfocusSearchOnTabChange);
   final _search = TextEditingController();
+  final _searchFocus = FocusNode();
   _Range _range = _Range.today;
   DateTimeRange? _custom;
-  bool _searching = false;
+  bool _searchOpen = false;
 
-  void _toggleSearch() {
-    if (_searching) _search.clear();
-    setState(() => _searching = !_searching);
+  void _unfocusSearchOnTabChange() {
+    if (_tabs.index != 0) _searchFocus.unfocus();
+  }
+
+  void _toggleSearch(BuildContext headerContext, bool listScrolled) {
+    if (_searchOpen) {
+      _searchFocus.unfocus();
+      _search.clear();
+    } else if (listScrolled) {
+      // Return to the filters within the list while keeping the header pinned.
+      final scroll = headerContext
+          .findAncestorStateOfType<NestedScrollViewState>();
+      scroll?.innerController.jumpTo(0);
+    }
+    setState(() => _searchOpen = !_searchOpen);
   }
 
   Future<void> _pickDates() async {
@@ -62,67 +75,56 @@ class _HistoryPageState extends State<HistoryPage>
   @override
   Widget build(BuildContext context) {
     final history = widget.frame.history;
-    return Column(
-      children: [
-        AnimatedBuilder(
-          animation: _tabs,
-          builder: (context, _) {
-            final onLog = _tabs.index == 0;
-            final showSearch = onLog && _searching;
-            final appBar = AppBar(
-              title: showSearch
-                  ? TextField(
-                      controller: _search,
-                      autofocus: true,
-                      textInputAction: TextInputAction.search,
-                      decoration: const InputDecoration(
-                        hintText: '搜索鸟名或学名',
-                        border: InputBorder.none,
-                      ),
-                    )
-                  : const Text('识别记录'),
-              actions: [
-                widget.demoMenu,
-                if (onLog)
-                  IconButton(
-                    tooltip: showSearch ? '关闭搜索' : '搜索识别记录',
-                    onPressed: _toggleSearch,
-                    icon: Icon(showSearch ? Icons.close : Icons.search),
-                  ),
-              ],
-              bottom: TabBar(
-                controller: _tabs,
-                tabs: const [
-                  Tab(text: '识别记录'),
-                  Tab(text: '我的鸟种'),
-                ],
-              ),
-            );
-            return SizedBox(
-              height:
-                  appBar.preferredSize.height +
-                  MediaQuery.paddingOf(context).top,
-              child: appBar,
-            );
-          },
-        ),
-        Expanded(
-          child: TabBarView(
-            controller: _tabs,
-            children: [
-              ValueListenableBuilder(
-                valueListenable: _search,
-                builder: (context, value, _) => _buildLog(
-                  context,
-                  history,
-                  value.text.trim().toLowerCase(),
+    return AnimatedBuilder(
+      animation: _tabs,
+      builder: (context, child) => NestedScrollView(
+        key: const PageStorageKey('history'),
+        headerSliverBuilder: (context, innerBoxIsScrolled) {
+          final onLog = _tabs.index == 0;
+          final actions = [
+            widget.demoMenu,
+            if (onLog)
+              IconButton(
+                tooltip: _searchOpen ? '关闭搜索' : '搜索识别记录',
+                onPressed: () => _toggleSearch(context, innerBoxIsScrolled),
+                icon: Icon(
+                  _searchOpen ? Icons.search_off_rounded : Icons.search_rounded,
                 ),
               ),
-              _buildSpecies(history),
+          ];
+          final tabs = TabBar(
+            controller: _tabs,
+            tabs: const [
+              Tab(text: '识别记录'),
+              Tab(text: '我的鸟种'),
             ],
+          );
+          return [
+            SliverOverlapAbsorber(
+              handle: NestedScrollView.sliverOverlapAbsorberHandleFor(context),
+              sliver: SliverAppBar.large(
+                expandedHeight: pageAppBarExpandedHeight,
+                title: const Text('识别记录'),
+                actions: actions,
+                bottom: tabs,
+                forceElevated: innerBoxIsScrolled,
+              ),
+            ),
+          ];
+        },
+        body: child!,
+      ),
+      child: TabBarView(
+        controller: _tabs,
+        children: [
+          ValueListenableBuilder(
+            valueListenable: _search,
+            builder: (context, value, _) =>
+                _buildLog(context, history, value.text.trim()),
           ),
-        ),
-      ],
+          _buildSpecies(history),
+        ],
+      ),
     );
   }
 
@@ -135,12 +137,13 @@ class _HistoryPageState extends State<HistoryPage>
     final day = DemoFrame.referenceDay;
     final start = _custom?.start ?? _range.start(day);
     final end = DateUtils.addDaysToDate(_custom?.end ?? day, 1);
+    final normalizedQuery = query.toLowerCase();
     final entries = history.where((entry) {
       final bird = entry.bird;
       return !entry.time.isBefore(start) &&
           entry.time.isBefore(end) &&
-          (bird.label.contains(query) ||
-              bird.scientificName.toLowerCase().contains(query));
+          (bird.label.contains(normalizedQuery) ||
+              bird.scientificName.toLowerCase().contains(normalizedQuery));
     }).toList()..sort((a, b) => b.time.compareTo(a.time));
     final days = <DateTime, List<Detection>>{};
     for (final entry in entries) {
@@ -148,10 +151,50 @@ class _HistoryPageState extends State<HistoryPage>
     }
     final custom = _custom;
 
-    return SingleChildScrollView(
-      key: const PageStorageKey('history-log'),
-      child: PageContent(
+    return _historyScroll(
+      context,
+      'history-log',
+      PageContent(
         children: [
+          AnimatedSize(
+            alignment: Alignment.topCenter,
+            duration: const Duration(milliseconds: 200),
+            curve: Curves.easeOutCubic,
+            child: _searchOpen
+                ? Padding(
+                    padding: const EdgeInsets.only(bottom: 8),
+                    child: SearchBar(
+                      controller: _search,
+                      focusNode: _searchFocus,
+                      autoFocus: true,
+                      hintText: '搜索鸟名或学名',
+                      leading: const Icon(Icons.search),
+                      textInputAction: TextInputAction.search,
+                      onSubmitted: (_) => _searchFocus.unfocus(),
+                      trailing: [
+                        if (_search.text.isNotEmpty)
+                          IconButton(
+                            tooltip: '清除搜索',
+                            icon: const Icon(Icons.close_rounded, size: 20),
+                            onPressed: () {
+                              _search.clear();
+                              _searchFocus.requestFocus();
+                            },
+                          ),
+                      ],
+                      elevation: const WidgetStatePropertyAll(0),
+                      shape: WidgetStatePropertyAll(
+                        RoundedRectangleBorder(
+                          borderRadius: BorderRadius.circular(12),
+                        ),
+                      ),
+                      backgroundColor: WidgetStatePropertyAll(
+                        theme.colorScheme.surfaceContainerHigh,
+                      ),
+                    ),
+                  )
+                : const SizedBox.shrink(),
+          ),
           Wrap(
             spacing: 8,
             children: [
@@ -202,37 +245,47 @@ class _HistoryPageState extends State<HistoryPage>
   @override
   void dispose() {
     _tabs.dispose();
+    _searchFocus.dispose();
     _search.dispose();
     super.dispose();
   }
 
   Widget _buildSpecies(List<Detection> history) {
-    final firstByBird = <Bird, Detection>{};
-    for (final entry in history) {
-      final first = firstByBird[entry.bird];
-      if (first == null || entry.time.isBefore(first.time)) {
-        firstByBird[entry.bird] = entry;
-      }
-    }
-    final species = firstByBird.values.toList()
+    final species = firstDetectionsByBird(history).values.toList()
       ..sort((a, b) {
         final byTime = b.time.compareTo(a.time);
         return byTime == 0 ? a.bird.index.compareTo(b.bird.index) : byTime;
       });
-    return SingleChildScrollView(
-      key: const PageStorageKey('history-species'),
-      child: PageContent(
-        children: [
-          if (species.isEmpty)
-            const Card.outlined(child: ListTile(title: Text('暂无已识别鸟种')))
-          else
-            DetectionList(
-              entries: species,
-              history: history,
-              isSpeciesList: true,
-            ),
-        ],
+    return Builder(
+      builder: (context) => _historyScroll(
+        context,
+        'history-species',
+        PageContent(
+          children: [
+            if (species.isEmpty)
+              const Card.outlined(child: ListTile(title: Text('暂无已识别鸟种')))
+            else
+              DetectionList(
+                entries: species,
+                history: history,
+                isSpeciesList: true,
+              ),
+          ],
+        ),
       ),
+    );
+  }
+
+  Widget _historyScroll(BuildContext context, String key, Widget content) {
+    return CustomScrollView(
+      key: PageStorageKey(key),
+      physics: const AlwaysScrollableScrollPhysics(),
+      slivers: [
+        SliverOverlapInjector(
+          handle: NestedScrollView.sliverOverlapAbsorberHandleFor(context),
+        ),
+        SliverToBoxAdapter(child: content),
+      ],
     );
   }
 

@@ -3,6 +3,7 @@ import 'dart:async';
 import 'package:flutter/gestures.dart';
 import 'package:flutter/material.dart';
 
+import 'bird_catalog.dart';
 import 'demo_data.dart';
 import 'detection_distribution.dart';
 import 'detection_list.dart';
@@ -67,6 +68,18 @@ class _HomePageState extends State<HomePage> {
         : today
               .where((entry) => hourBandStart(entry.time.hour) == selectedHour)
               .toList();
+    final newBirds = {
+      for (final first in firstDetectionsByBird(frame.history).values)
+        if (DateUtils.isSameDay(first.time, _now)) first.bird,
+    };
+    final newEntries = <Bird, Detection>{};
+    for (final entry in visible) {
+      if (!newBirds.contains(entry.bird)) continue;
+      final latest = newEntries[entry.bird];
+      if (latest == null || entry.time.isAfter(latest.time)) {
+        newEntries[entry.bird] = entry;
+      }
+    }
     final connection = frame.connection;
     final statusColor = theme.colorScheme.onSurfaceVariant;
     final statusStyle = theme.textTheme.labelMedium?.copyWith(
@@ -89,7 +102,7 @@ class _HomePageState extends State<HomePage> {
         key: const PageStorageKey('home'),
         slivers: [
           SliverAppBar.large(
-            expandedHeight: 164,
+            expandedHeight: pageAppBarExpandedHeight,
             title: Column(
               mainAxisSize: MainAxisSize.min,
               crossAxisAlignment: CrossAxisAlignment.start,
@@ -174,7 +187,11 @@ class _HomePageState extends State<HomePage> {
                     ),
                   )
                 else
-                  DetectionList(entries: visible, history: frame.history),
+                  DetectionList(
+                    entries: visible,
+                    history: frame.history,
+                    newEntries: newEntries.values.toSet(),
+                  ),
               ],
             ),
           ),
