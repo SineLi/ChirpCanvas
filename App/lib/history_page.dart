@@ -1,6 +1,8 @@
 import 'package:flutter/material.dart';
 
+import 'bird_catalog.dart';
 import 'demo_data.dart';
+import 'detection.dart';
 import 'detection_list.dart';
 import 'ui.dart';
 
@@ -52,13 +54,19 @@ class _HistoryPageState extends State<HistoryPage>
       scroll?.innerController.jumpTo(0);
     }
     setState(() => _searchOpen = !_searchOpen);
+    if (_searchOpen) {
+      WidgetsBinding.instance.addPostFrameCallback((_) {
+        if (mounted && _tabs.index == 0 && _searchOpen) {
+          _searchFocus.requestFocus();
+        }
+      });
+    }
   }
 
   Future<void> _pickDates() async {
     final today = DemoFrame.referenceDay;
     var first = DateTime(today.year - 1, today.month, today.day);
-    for (final entry in widget.frame.history) {
-      final date = DateUtils.dateOnly(entry.time);
+    for (final date in widget.frame.log.days.keys) {
       if (date.isBefore(first)) first = date;
     }
     final range = await showDateRangePicker(
@@ -74,7 +82,7 @@ class _HistoryPageState extends State<HistoryPage>
 
   @override
   Widget build(BuildContext context) {
-    final history = widget.frame.history;
+    final log = widget.frame.log;
     return AnimatedBuilder(
       animation: _tabs,
       builder: (context, child) => NestedScrollView(
@@ -120,127 +128,133 @@ class _HistoryPageState extends State<HistoryPage>
           ValueListenableBuilder(
             valueListenable: _search,
             builder: (context, value, _) =>
-                _buildLog(context, history, value.text.trim()),
+                _buildLog(context, log, value.text.trim()),
           ),
-          _buildSpecies(history),
+          _buildSpecies(log),
         ],
       ),
     );
   }
 
-  Widget _buildLog(
-    BuildContext context,
-    List<Detection> history,
-    String query,
-  ) {
+  Widget _buildLog(BuildContext context, DetectionLog log, String query) {
     final theme = Theme.of(context);
     final day = DemoFrame.referenceDay;
     final start = _custom?.start ?? _range.start(day);
     final end = DateUtils.addDaysToDate(_custom?.end ?? day, 1);
     final normalizedQuery = query.toLowerCase();
-    final entries = history.where((entry) {
-      final bird = entry.bird;
-      return !entry.time.isBefore(start) &&
-          entry.time.isBefore(end) &&
-          (bird.label.contains(normalizedQuery) ||
-              bird.scientificName.toLowerCase().contains(normalizedQuery));
-    }).toList()..sort((a, b) => b.time.compareTo(a.time));
     final days = <DateTime, List<Detection>>{};
-    for (final entry in entries) {
-      days.putIfAbsent(DateUtils.dateOnly(entry.time), () => []).add(entry);
+    for (final day in log.days.entries) {
+      if (day.key.isBefore(start) || !day.key.isBefore(end)) continue;
+      final entries = normalizedQuery.isEmpty
+          ? day.value
+          : day.value
+                .where((entry) => _matches(entry.bird, normalizedQuery))
+                .toList();
+      if (entries.isNotEmpty) days[day.key] = entries;
     }
     final custom = _custom;
 
-    return _historyScroll(
-      context,
-      'history-log',
-      PageContent(
-        children: [
-          AnimatedSize(
-            alignment: Alignment.topCenter,
-            duration: const Duration(milliseconds: 200),
-            curve: Curves.easeOutCubic,
-            child: _searchOpen
-                ? Padding(
-                    padding: const EdgeInsets.only(bottom: 8),
-                    child: SearchBar(
-                      controller: _search,
-                      focusNode: _searchFocus,
-                      autoFocus: true,
-                      hintText: '搜索鸟名或学名',
-                      leading: const Icon(Icons.search),
-                      textInputAction: TextInputAction.search,
-                      onSubmitted: (_) => _searchFocus.unfocus(),
-                      trailing: [
-                        if (_search.text.isNotEmpty)
-                          IconButton(
-                            tooltip: '清除搜索',
-                            icon: const Icon(Icons.close_rounded, size: 20),
-                            onPressed: () {
-                              _search.clear();
-                              _searchFocus.requestFocus();
-                            },
+    return _historyScroll(context, 'history-log', [
+      SliverToBoxAdapter(
+        child: PageContent(
+          children: [
+            AnimatedSize(
+              alignment: Alignment.topCenter,
+              duration: const Duration(milliseconds: 200),
+              curve: Curves.easeOutCubic,
+              child: _searchOpen
+                  ? Padding(
+                      padding: const EdgeInsets.only(bottom: 8),
+                      child: SearchBar(
+                        controller: _search,
+                        focusNode: _searchFocus,
+
+                        hintText: '搜索鸟名或学名',
+                        leading: const Icon(Icons.search),
+                        textInputAction: TextInputAction.search,
+                        onSubmitted: (_) => _searchFocus.unfocus(),
+                        trailing: [
+                          if (_search.text.isNotEmpty)
+                            IconButton(
+                              tooltip: '清除搜索',
+                              icon: const Icon(Icons.close_rounded, size: 20),
+                              onPressed: () {
+                                _search.clear();
+                                _searchFocus.requestFocus();
+                              },
+                            ),
+                        ],
+                        elevation: const WidgetStatePropertyAll(0),
+                        shape: WidgetStatePropertyAll(
+                          RoundedRectangleBorder(
+                            borderRadius: BorderRadius.circular(12),
                           ),
-                      ],
-                      elevation: const WidgetStatePropertyAll(0),
-                      shape: WidgetStatePropertyAll(
-                        RoundedRectangleBorder(
-                          borderRadius: BorderRadius.circular(12),
+                        ),
+                        backgroundColor: WidgetStatePropertyAll(
+                          theme.colorScheme.surfaceContainerHigh,
                         ),
                       ),
-                      backgroundColor: WidgetStatePropertyAll(
-                        theme.colorScheme.surfaceContainerHigh,
-                      ),
-                    ),
-                  )
-                : const SizedBox.shrink(),
-          ),
-          Wrap(
-            spacing: 8,
-            children: [
-              for (final range in _Range.values)
-                FilterChip(
-                  label: Text(range.label),
-                  selected: custom == null && _range == range,
-                  onSelected: (_) => setState(() {
-                    _range = range;
-                    _custom = null;
-                  }),
-                ),
-              ActionChip(
-                avatar: const Icon(Icons.date_range),
-                label: Text(
-                  custom == null
-                      ? '自选日期'
-                      : '${_dateLabel(custom.start)}–${_dateLabel(custom.end)}',
-                ),
-                onPressed: _pickDates,
-              ),
-            ],
-          ),
-          const SizedBox(height: 12),
-          if (days.isEmpty)
-            Card.outlined(
-              child: ListTile(
-                leading: const Icon(Icons.search_off),
-                title: Text(history.isEmpty ? '暂无同步的识别记录' : '没有符合条件的记录'),
-              ),
+                    )
+                  : const SizedBox.shrink(),
             ),
-          for (final day in days.entries) ...[
-            Padding(
+            Wrap(
+              spacing: 8,
+              children: [
+                for (final range in _Range.values)
+                  FilterChip(
+                    label: Text(range.label),
+                    selected: custom == null && _range == range,
+                    onSelected: (_) => setState(() {
+                      _range = range;
+                      _custom = null;
+                    }),
+                  ),
+                ActionChip(
+                  avatar: const Icon(Icons.date_range),
+                  label: Text(
+                    custom == null
+                        ? '自选日期'
+                        : '${_dateLabel(custom.start)}–${_dateLabel(custom.end)}',
+                  ),
+                  onPressed: _pickDates,
+                ),
+              ],
+            ),
+            const SizedBox(height: 12),
+            if (days.isEmpty)
+              Card.outlined(
+                child: ListTile(
+                  leading: const Icon(Icons.search_off),
+                  title: Text(log.days.isEmpty ? '暂无同步的识别记录' : '没有符合条件的记录'),
+                ),
+              ),
+          ],
+        ),
+      ),
+      for (final day in days.entries) ...[
+        PageSliver(
+          sliver: SliverToBoxAdapter(
+            child: Padding(
               padding: const EdgeInsets.fromLTRB(4, 0, 4, 4),
               child: Text(
                 '${_dateLabel(day.key)} · ${day.value.length} 条',
                 style: theme.textTheme.titleSmall,
               ),
             ),
-            DetectionList(entries: day.value, history: history),
-            const SizedBox(height: 16),
-          ],
-        ],
-      ),
-    );
+          ),
+        ),
+        PageSliver(
+          sliver: DetectionList(entries: day.value, log: log),
+        ),
+        const SliverToBoxAdapter(child: SizedBox(height: 16)),
+      ],
+    ]);
   }
+
+  bool _matches(BirdSpecies bird, String query) =>
+      bird.label.toLowerCase().contains(query) ||
+      bird.scientificName.toLowerCase().contains(query) ||
+      bird.englishName.toLowerCase().contains(query);
 
   @override
   void dispose() {
@@ -250,33 +264,43 @@ class _HistoryPageState extends State<HistoryPage>
     super.dispose();
   }
 
-  Widget _buildSpecies(List<Detection> history) {
-    final species = firstDetectionsByBird(history).values.toList()
+  Widget _buildSpecies(DetectionLog log) {
+    final species = log.firstBySpecies.values.toList()
       ..sort((a, b) {
         final byTime = b.time.compareTo(a.time);
-        return byTime == 0 ? a.bird.index.compareTo(b.bird.index) : byTime;
+        return byTime == 0
+            ? a.bird.deploymentIndex.compareTo(b.bird.deploymentIndex)
+            : byTime;
       });
     return Builder(
-      builder: (context) => _historyScroll(
-        context,
-        'history-species',
-        PageContent(
-          children: [
-            if (species.isEmpty)
-              const Card.outlined(child: ListTile(title: Text('暂无已识别鸟种')))
-            else
-              DetectionList(
-                entries: species,
-                history: history,
-                isSpeciesList: true,
-              ),
-          ],
+      builder: (context) => _historyScroll(context, 'history-species', [
+        SliverToBoxAdapter(
+          child: PageContent(
+            children: [
+              Text('已发现 ${species.length} / ${deploymentSpecies.length} 种'),
+              if (species.isEmpty)
+                const Card.outlined(child: ListTile(title: Text('暂无已识别鸟种'))),
+            ],
+          ),
         ),
-      ),
+        if (species.isNotEmpty)
+          PageSliver(
+            sliver: DetectionList(
+              entries: species,
+              log: log,
+              isSpeciesList: true,
+            ),
+          ),
+        const SliverToBoxAdapter(child: SizedBox(height: 24)),
+      ]),
     );
   }
 
-  Widget _historyScroll(BuildContext context, String key, Widget content) {
+  Widget _historyScroll(
+    BuildContext context,
+    String key,
+    List<Widget> slivers,
+  ) {
     return CustomScrollView(
       key: PageStorageKey(key),
       physics: const AlwaysScrollableScrollPhysics(),
@@ -284,7 +308,7 @@ class _HistoryPageState extends State<HistoryPage>
         SliverOverlapInjector(
           handle: NestedScrollView.sliverOverlapAbsorberHandleFor(context),
         ),
-        SliverToBoxAdapter(child: content),
+        ...slivers,
       ],
     );
   }

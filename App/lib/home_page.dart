@@ -5,6 +5,7 @@ import 'package:flutter/material.dart';
 
 import 'bird_catalog.dart';
 import 'demo_data.dart';
+import 'detection.dart';
 import 'detection_distribution.dart';
 import 'detection_list.dart';
 import 'ui.dart';
@@ -57,9 +58,7 @@ class _HomePageState extends State<HomePage> {
   Widget build(BuildContext context) {
     final theme = Theme.of(context);
     final frame = widget.frame;
-    final today = frame.history
-        .where((entry) => DateUtils.isSameDay(entry.time, _now))
-        .toList();
+    final today = frame.log.forDay(_now);
     final selectedHour = _selectedHour;
     final visible = selectedHour == null
         ? today
@@ -67,10 +66,10 @@ class _HomePageState extends State<HomePage> {
               .where((entry) => hourBandStart(entry.time.hour) == selectedHour)
               .toList();
     final newBirds = {
-      for (final first in firstDetectionsByBird(frame.history).values)
+      for (final first in frame.log.firstBySpecies.values)
         if (DateUtils.isSameDay(first.time, _now)) first.bird,
     };
-    final newEntries = <Bird, Detection>{};
+    final newEntries = <BirdSpecies, Detection>{};
     for (final entry in visible) {
       if (!newBirds.contains(entry.bird)) continue;
       final latest = newEntries[entry.bird];
@@ -145,29 +144,40 @@ class _HomePageState extends State<HomePage> {
             child: PageContent(
               children: [
                 DetectionDistribution(
-                  todayEntries: today,
+                  todayEntries: today
+                      .where((entry) => entry.timeValid)
+                      .toList(),
                   now: _now,
                   selectedHour: selectedHour,
                   onHourSelected: _selectHour,
                 ),
                 const SizedBox(height: 20),
-                Row(
-                  children: [
-                    Expanded(
-                      child: Text(
-                        selectedHour == null
-                            ? '今日识别记录'
-                            : '${formatHourRange(selectedHour)} 识别记录',
-                        style: theme.textTheme.titleLarge,
+                Padding(
+                  padding: const EdgeInsets.symmetric(horizontal: 4),
+                  child: Row(
+                    children: [
+                      Expanded(
+                        child: Text(
+                          selectedHour == null
+                              ? '今日识别记录'
+                              : '${formatHourRange(selectedHour)} 识别记录',
+                          style: theme.textTheme.titleLarge,
+                        ),
                       ),
-                    ),
-                    TextButton(
-                      onPressed: widget.openHistory,
-                      child: const Text('查看历史'),
-                    ),
-                  ],
+                      TextButton(
+                        onPressed: widget.openHistory,
+                        child: const Text('查看历史'),
+                      ),
+                    ],
+                  ),
                 ),
-                if (visible.isEmpty)
+              ],
+            ),
+          ),
+          if (visible.isEmpty)
+            SliverToBoxAdapter(
+              child: PageContent(
+                children: [
                   Card.outlined(
                     child: ListTile(
                       leading: const Icon(Icons.history),
@@ -175,16 +185,21 @@ class _HomePageState extends State<HomePage> {
                         selectedHour == null ? '今天暂无同步记录' : '这个时段暂无识别记录',
                       ),
                     ),
-                  )
-                else
-                  DetectionList(
-                    entries: visible,
-                    history: frame.history,
-                    newEntries: newEntries.values.toSet(),
                   ),
-              ],
+                ],
+              ),
+            )
+          else
+            PageSliver(
+              sliver: DetectionList(
+                entries: visible,
+                log: frame.log,
+                newEventSequences: newEntries.values
+                    .map((entry) => entry.eventSeq)
+                    .toSet(),
+              ),
             ),
-          ),
+          const SliverToBoxAdapter(child: SizedBox(height: 24)),
         ],
       ),
     );

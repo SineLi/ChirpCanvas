@@ -4,21 +4,22 @@ import 'package:url_launcher/url_launcher.dart';
 
 import 'bird_catalog.dart';
 import 'demo_data.dart';
+import 'detection.dart';
 import 'network_access.dart';
 
 class DetectionList extends StatelessWidget {
   const DetectionList({
     super.key,
     required this.entries,
-    required this.history,
+    required this.log,
     this.isSpeciesList = false,
-    this.newEntries = const {},
+    this.newEventSequences = const {},
   });
 
   final List<Detection> entries;
-  final List<Detection> history;
+  final DetectionLog log;
   final bool isSpeciesList;
-  final Set<Detection> newEntries;
+  final Set<int> newEventSequences;
 
   @override
   Widget build(BuildContext context) {
@@ -30,39 +31,57 @@ class DetectionList extends StatelessWidget {
     final scientificNameStyle = theme.textTheme.bodySmall?.copyWith(
       color: theme.colorScheme.onSurfaceVariant,
     );
-    final tiles = [
-      for (final entry in entries)
-        ListTile(
-          leading: Badge(
-            backgroundColor: entry.bird.markerColorFor(theme.brightness),
-            smallSize: 9,
-            alignment: Alignment.bottomRight,
-            offset: const Offset(-2, -8),
-            child: _BirdAvatar(bird: entry.bird),
+    return SliverList.builder(
+      itemCount: entries.length,
+      itemBuilder: (context, index) {
+        final entry = entries[index];
+        return Material(
+          shape: RoundedRectangleBorder(
+            borderRadius: BorderRadius.vertical(
+              top: index == 0 ? const Radius.circular(12) : Radius.zero,
+              bottom: index == entries.length - 1
+                  ? const Radius.circular(12)
+                  : Radius.zero,
+            ),
+            side: BorderSide(
+              color: theme.colorScheme.outlineVariant,
+              width: 0.5,
+            ),
           ),
-          title: Wrap(
-            spacing: 8,
-            runSpacing: 4,
-            crossAxisAlignment: WrapCrossAlignment.center,
-            children: [
-              Text(entry.bird.label, style: nameStyle),
-              if (newEntries.contains(entry))
-                Badge(
-                  backgroundColor: theme.colorScheme.tertiaryContainer,
-                  textColor: theme.colorScheme.onTertiaryContainer,
-                  label: const Text('New', semanticsLabel: '今日首次发现'),
-                ),
-            ],
+          clipBehavior: Clip.antiAlias,
+          child: ListTile(
+            leading: Badge(
+              backgroundColor: entry.bird.markerColorFor(theme.brightness),
+              smallSize: 9,
+              alignment: Alignment.bottomRight,
+              offset: const Offset(-2, -8),
+              child: _BirdAvatar(bird: entry.bird),
+            ),
+            title: Wrap(
+              spacing: 8,
+              runSpacing: 4,
+              crossAxisAlignment: WrapCrossAlignment.center,
+              children: [
+                Text(entry.bird.label, style: nameStyle),
+                if (newEventSequences.contains(entry.eventSeq))
+                  Badge(
+                    backgroundColor: theme.colorScheme.tertiaryContainer,
+                    textColor: theme.colorScheme.onTertiaryContainer,
+                    label: const Text('New', semanticsLabel: '今日首次发现'),
+                  ),
+              ],
+            ),
+            subtitle: Text(
+              entry.bird.scientificName,
+              style: scientificNameStyle,
+            ),
+            trailing: isSpeciesList
+                ? null
+                : Text(entry.timeValid ? formatTime(entry.time) : '时间未确认'),
+            onTap: () => _showDetection(context, entry),
           ),
-          subtitle: Text(entry.bird.scientificName, style: scientificNameStyle),
-          trailing: isSpeciesList ? null : Text(formatTime(entry.time)),
-          onTap: () => _showDetection(context, entry),
-        ),
-    ];
-    return Card.outlined(
-      child: Column(
-        children: ListTile.divideTiles(context: context, tiles: tiles).toList(),
-      ),
+        );
+      },
     );
   }
 
@@ -75,6 +94,14 @@ class DetectionList extends StatelessWidget {
       scrollControlDisabledMaxHeightRatio: 0.9,
       builder: (context) {
         final theme = Theme.of(context);
+        final showPhotos =
+            AppNetworkAccess.of(context).allowed &&
+            entry.bird.photos.isNotEmpty;
+        final metadata = [
+          if (entry.endedAt case final end? when entry.timeValid)
+            '结束于 ${_recordTimestamp(end)}',
+          if (entry.hitCount case final count?) '命中 $count 个识别窗口',
+        ];
         return SafeArea(
           top: false,
           child: SingleChildScrollView(
@@ -89,16 +116,19 @@ class DetectionList extends StatelessWidget {
                     color: theme.colorScheme.onSurfaceVariant,
                   ),
                 ),
-                if (AppNetworkAccess.of(context).allowed) ...[
-                  const SizedBox(height: 12),
-                  _BirdPhotoGallery(bird: entry.bird),
-                ],
+                const SizedBox(height: 12),
+                if (showPhotos)
+                  _BirdPhotoGallery(bird: entry.bird)
+                else
+                  _LocalBirdIllustration(bird: entry.bird),
+                const SizedBox(height: 8),
                 const Divider(height: 1),
                 Row(
                   children: [
                     Expanded(
                       child: Text(
-                        '${isSpeciesList ? '首次发现 · ' : ''}${_recordTimestamp(entry.time)}',
+                        '${isSpeciesList ? '首次发现 · ' : ''}'
+                        '${entry.timeValid ? _recordTimestamp(entry.time) : '时间未确认'}',
                         style: theme.textTheme.bodySmall?.copyWith(
                           color: theme.colorScheme.onSurfaceVariant,
                         ),
@@ -119,8 +149,13 @@ class DetectionList extends StatelessWidget {
                     ),
                   ],
                 ),
+                if (metadata.isNotEmpty)
+                  Text(
+                    metadata.join(' · '),
+                    style: theme.textTheme.labelMedium,
+                  ),
                 const SizedBox(height: 4),
-                _RecentBirdDistribution(bird: entry.bird, history: history),
+                _RecentBirdDistribution(bird: entry.bird, log: log),
               ],
             ),
           ),
@@ -133,7 +168,7 @@ class DetectionList extends StatelessWidget {
 String _recordTimestamp(DateTime time) =>
     '${time.year}年${formatDate(time)} · ${formatTime(time)}';
 
-Future<void> _openEncyclopedia(BuildContext context, Bird bird) async {
+Future<void> _openEncyclopedia(BuildContext context, BirdSpecies bird) async {
   final uri = bird.encyclopediaUri;
   try {
     if (await launchUrl(uri, mode: LaunchMode.externalApplication)) return;
@@ -159,10 +194,10 @@ Future<void> _openEncyclopedia(BuildContext context, Bird bird) async {
 }
 
 class _RecentBirdDistribution extends StatelessWidget {
-  const _RecentBirdDistribution({required this.bird, required this.history});
+  const _RecentBirdDistribution({required this.bird, required this.log});
 
-  final Bird bird;
-  final List<Detection> history;
+  final BirdSpecies bird;
+  final DetectionLog log;
 
   @override
   Widget build(BuildContext context) {
@@ -172,8 +207,8 @@ class _RecentBirdDistribution extends StatelessWidget {
       for (var offset = -6; offset <= 0; offset++)
         DateUtils.addDaysToDate(today, offset): 0,
     };
-    for (final entry in history) {
-      if (entry.bird != bird) continue;
+    for (final entry in log.forSpecies(bird)) {
+      if (!entry.timeValid) continue;
       final day = DateUtils.dateOnly(entry.time);
       if (counts[day] case final count?) counts[day] = count + 1;
     }
@@ -237,7 +272,7 @@ class _RecentBirdDistribution extends StatelessWidget {
 class _BirdPhotoGallery extends StatefulWidget {
   const _BirdPhotoGallery({required this.bird});
 
-  final Bird bird;
+  final BirdSpecies bird;
 
   @override
   State<_BirdPhotoGallery> createState() => _BirdPhotoGalleryState();
@@ -268,6 +303,7 @@ class _BirdPhotoGalleryState extends State<_BirdPhotoGallery> {
   @override
   Widget build(BuildContext context) {
     final photos = widget.bird.photos;
+    if (photos.isEmpty) return _LocalBirdIllustration(bird: widget.bird);
     final photo = photos[_page];
     final theme = Theme.of(context);
     final previewHeight = (MediaQuery.sizeOf(context).height * 0.24).clamp(
@@ -310,22 +346,24 @@ class _BirdPhotoGalleryState extends State<_BirdPhotoGallery> {
                 ),
               ),
             ),
-            IconButton(
-              tooltip: '上一张照片',
-              onPressed: _page > 0 ? () => _move(_page - 1) : null,
-              icon: const Icon(Icons.chevron_left),
-            ),
-            Text(
-              '${_page + 1} / ${photos.length}',
-              style: theme.textTheme.labelSmall,
-            ),
-            IconButton(
-              tooltip: '下一张照片',
-              onPressed: _page + 1 < photos.length
-                  ? () => _move(_page + 1)
-                  : null,
-              icon: const Icon(Icons.chevron_right),
-            ),
+            if (photos.length > 1) ...[
+              IconButton(
+                tooltip: '上一张照片',
+                onPressed: _page > 0 ? () => _move(_page - 1) : null,
+                icon: const Icon(Icons.chevron_left),
+              ),
+              Text(
+                '${_page + 1} / ${photos.length}',
+                style: theme.textTheme.labelSmall,
+              ),
+              IconButton(
+                tooltip: '下一张照片',
+                onPressed: _page + 1 < photos.length
+                    ? () => _move(_page + 1)
+                    : null,
+                icon: const Icon(Icons.chevron_right),
+              ),
+            ],
           ],
         ),
       ],
@@ -355,15 +393,49 @@ class _BirdPhotoGalleryState extends State<_BirdPhotoGallery> {
   }
 }
 
+class _LocalBirdIllustration extends StatelessWidget {
+  const _LocalBirdIllustration({required this.bird});
+
+  final BirdSpecies bird;
+
+  @override
+  Widget build(BuildContext context) {
+    final portrait = bird.portrait;
+    const placeholder = Center(
+      child: Icon(Icons.flutter_dash_rounded, size: 36),
+    );
+    return Card.filled(
+      margin: EdgeInsets.zero,
+      child: SizedBox(
+        height: 120,
+        child: portrait == null
+            ? placeholder
+            : Image.asset(
+                portrait.asset,
+                fit: BoxFit.contain,
+                errorBuilder: (_, _, _) => placeholder,
+                excludeFromSemantics: true,
+              ),
+      ),
+    );
+  }
+}
+
 class _BirdAvatar extends StatelessWidget {
   const _BirdAvatar({required this.bird});
 
-  final Bird bird;
+  final BirdSpecies bird;
 
   @override
   Widget build(BuildContext context) {
     const diameter = 40.0;
     final portrait = bird.portrait;
+    if (portrait == null) {
+      return CircleAvatar(
+        backgroundColor: Theme.of(context).colorScheme.surfaceContainerHigh,
+        child: const Icon(Icons.flutter_dash_rounded, size: 22),
+      );
+    }
     final width = diameter * portrait.widthScale;
     final height = width / portrait.aspectRatio;
     return CircleAvatar(
@@ -384,6 +456,8 @@ class _BirdAvatar extends StatelessWidget {
                   fit: BoxFit.fill,
                   filterQuality: FilterQuality.none,
                   excludeFromSemantics: true,
+                  errorBuilder: (_, _, _) =>
+                      const Icon(Icons.flutter_dash_rounded, size: 22),
                 ),
               ),
             ],

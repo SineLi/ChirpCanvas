@@ -66,7 +66,7 @@ class NearbyDemoFrameTile extends StatelessWidget {
   Widget build(BuildContext context) => ListTile(
     contentPadding: contentPadding,
     leading: const Icon(Icons.bluetooth_rounded),
-    title: const Text(DemoFrame.name),
+    title: const Text(DemoFrame.demoName),
     subtitle: const Text('演示相框'),
     trailing: const Icon(Icons.chevron_right_rounded),
     onTap: onTap,

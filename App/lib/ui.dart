@@ -1,6 +1,10 @@
 import 'package:flutter/material.dart';
 
 const pageAppBarExpandedHeight = 164.0;
+const _pageMaxWidth = 840.0;
+
+double _pageGutter(BuildContext context) =>
+    MediaQuery.sizeOf(context).width >= 800 ? 32 : 16;
 
 class PageContent extends StatelessWidget {
   const PageContent({super.key, required this.children});
@@ -9,10 +13,10 @@ class PageContent extends StatelessWidget {
 
   @override
   Widget build(BuildContext context) {
-    final horizontal = MediaQuery.sizeOf(context).width >= 800 ? 32.0 : 16.0;
+    final horizontal = _pageGutter(context);
     return Center(
       child: ConstrainedBox(
-        constraints: const BoxConstraints(maxWidth: 1200),
+        constraints: const BoxConstraints(maxWidth: _pageMaxWidth),
         child: Padding(
           padding: EdgeInsets.fromLTRB(horizontal, 12, horizontal, 24),
           child: Column(
@@ -23,6 +27,29 @@ class PageContent extends StatelessWidget {
       ),
     );
   }
+}
+
+/// Applies the same column width and gutter as [PageContent] to lazy slivers.
+class PageSliver extends StatelessWidget {
+  const PageSliver({super.key, required this.sliver});
+
+  final Widget sliver;
+
+  @override
+  Widget build(BuildContext context) => SliverLayoutBuilder(
+    builder: (context, constraints) {
+      final extraWidth = (constraints.crossAxisExtent - _pageMaxWidth).clamp(
+        0.0,
+        double.infinity,
+      );
+      return SliverPadding(
+        padding: EdgeInsets.symmetric(
+          horizontal: _pageGutter(context) + extraWidth / 2,
+        ),
+        sliver: sliver,
+      );
+    },
+  );
 }
 
 void showFeedback(BuildContext context, String message) {

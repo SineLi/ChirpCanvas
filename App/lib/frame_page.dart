@@ -258,7 +258,7 @@ class _FrameOverviewCard extends StatelessWidget {
                         children: [
                           Flexible(
                             child: Text(
-                              paired ? DemoFrame.name : '连接相框',
+                              paired ? frame.name : '连接相框',
                               style: theme.textTheme.titleLarge?.copyWith(
                                 color: colors.onSecondaryContainer,
                               ),
@@ -278,7 +278,7 @@ class _FrameOverviewCard extends StatelessWidget {
                     ),
                     Text(
                       paired
-                          ? '固件版本 ${DemoFrame.firmwareVersion}'
+                          ? '固件版本 ${frame.firmwareVersion}'
                           : '搜索附近设备或扫描相框二维码',
                       style: theme.textTheme.bodySmall?.copyWith(
                         color: colors.onSurfaceVariant,

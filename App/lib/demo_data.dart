@@ -4,23 +4,7 @@ import 'package:flutter/material.dart';
 
 import 'bird_catalog.dart';
 
-class Detection {
-  const Detection(this.bird, this.time);
-
-  final Bird bird;
-  final DateTime time;
-}
-
-Map<Bird, Detection> firstDetectionsByBird(Iterable<Detection> history) {
-  final firstByBird = <Bird, Detection>{};
-  for (final entry in history) {
-    final first = firstByBird[entry.bird];
-    if (first == null || entry.time.isBefore(first.time)) {
-      firstByBird[entry.bird] = entry;
-    }
-  }
-  return firstByBird;
-}
+import 'detection.dart';
 
 enum DemoConnection {
   connected('已连接', Icons.bluetooth_connected_rounded),
@@ -59,8 +43,8 @@ class RecognitionWindow {
 
 /// In-memory stand-in for pairing, location sync, and the frame's record history.
 class DemoFrame extends ChangeNotifier {
-  static const name = '窗边相框';
-  static const firmwareVersion = '0.1.0-demo';
+  static const demoName = '窗边相框';
+  static const demoFirmwareVersion = '0.1.0-demo';
   static const pairingCode = '0725';
   static DateTime get referenceDay => DateUtils.dateOnly(DateTime.now());
   static const cities = ['香港', '广州', '上海', '北京'];
@@ -71,39 +55,40 @@ class DemoFrame extends ChangeNotifier {
   // Match the history reader's newest-first order. Later events become available
   // as the demo clock advances and a sync reads the fixture again.
   static const _events = [
-    (0, 18, 34, Bird.redWhiskered),
-    (0, 16, 58, Bird.bulbul),
-    (0, 16, 44, Bird.kingfisher),
-    (0, 16, 12, Bird.whiteEye),
-    (0, 15, 53, Bird.bulbul),
-    (0, 13, 36, Bird.whiteEye),
-    (0, 12, 28, Bird.kingfisher),
-    (0, 12, 17, Bird.redWhiskered),
-    (0, 10, 48, Bird.bulbul),
-    (0, 10, 41, Bird.whiteEye),
-    (0, 9, 26, Bird.redWhiskered),
-    (0, 8, 4, Bird.whiteEye),
-    (0, 7, 49, Bird.bulbul),
-    (0, 7, 23, Bird.bulbul),
-    (0, 7, 16, Bird.redWhiskered),
-    (0, 7, 8, Bird.whiteEye),
-    (0, 7, 2, Bird.bulbul),
-    (0, 6, 54, Bird.kingfisher),
-    (0, 6, 48, Bird.whiteEye),
-    (0, 6, 21, Bird.bulbul),
-    (0, 5, 58, Bird.redWhiskered),
-    (-1, 17, 12, Bird.bulbul),
-    (-1, 8, 37, Bird.whiteEye),
-    (-1, 7, 41, Bird.redWhiskered),
-    (-3, 8, 16, Bird.redWhiskered),
-    (-9, 7, 45, Bird.bulbul),
+    (0, 18, 34, 211),
+    (0, 16, 58, 212),
+    (0, 16, 44, 14),
+    (0, 16, 12, 255),
+    (0, 15, 53, 212),
+    (0, 13, 36, 255),
+    (0, 12, 28, 14),
+    (0, 12, 17, 211),
+    (0, 10, 48, 212),
+    (0, 10, 41, 255),
+    (0, 9, 26, 211),
+    (0, 8, 4, 255),
+    (0, 7, 49, 212),
+    (0, 7, 23, 212),
+    (0, 7, 16, 211),
+    (0, 7, 8, 255),
+    (0, 7, 2, 212),
+    (0, 6, 54, 14),
+    (0, 6, 48, 255),
+    (0, 6, 21, 212),
+    (0, 5, 58, 211),
+    (-1, 17, 12, 212),
+    (-1, 8, 37, 255),
+    (-1, 7, 41, 211),
+    (-3, 8, 16, 211),
+    (-9, 7, 45, 212),
   ];
 
   static final _samples = [
-    for (final (day, hour, minute, bird) in _events)
+    for (final (index, (day, hour, minute, species)) in _events.indexed)
       Detection(
-        bird,
-        DateTime(
+        eventSeq: _events.length - index,
+        bird: deploymentSpecies[species],
+        time: DateTime(
           _sampleDay.year,
           _sampleDay.month,
           _sampleDay.day + day,
@@ -112,7 +97,6 @@ class DemoFrame extends ChangeNotifier {
         ),
       ),
   ];
-
   static List<Detection> _availableSamples() {
     final now = DateTime.now();
     return List.unmodifiable(
@@ -122,7 +106,10 @@ class DemoFrame extends ChangeNotifier {
 
   DemoConnection connection = DemoConnection.connected;
   String? city = cities.first;
-  List<Detection> history = _availableSamples();
+  DetectionLog log = DetectionLog(_availableSamples());
+
+  String get name => demoName;
+  String get firmwareVersion => demoFirmwareVersion;
   Timer? _syncTimer;
   Completer<void>? _syncCompletion;
   DateTime? _lastSyncedAt = DateTime.now();
@@ -223,7 +210,7 @@ class DemoFrame extends ChangeNotifier {
     if (_syncCompletion case final pending?) return pending.future;
     final completion = _syncCompletion = Completer<void>();
     _syncTimer = Timer(const Duration(milliseconds: 450), () {
-      history = _availableSamples();
+      log = DetectionLog(_availableSamples());
       _lastSyncedAt = DateTime.now();
       _cancelSync();
       notifyListeners();
@@ -241,7 +228,7 @@ class DemoFrame extends ChangeNotifier {
     _cancelSync();
     connection = paired ? DemoConnection.connected : DemoConnection.unpaired;
     city = paired ? cities.first : null;
-    history = paired ? _availableSamples() : const [];
+    log = paired ? DetectionLog(_availableSamples()) : DetectionLog.empty;
     _lastSyncedAt = paired ? DateTime.now() : null;
     if (!paired) {
       _recognitionWindows = const [];
