@@ -6,6 +6,7 @@ import 'bird_catalog.dart';
 import 'demo_data.dart';
 
 const _pointTarget = 16.0;
+const _plotHeight = 124.0;
 
 class DetectionDistribution extends StatelessWidget {
   const DetectionDistribution({
@@ -28,7 +29,7 @@ class DetectionDistribution extends StatelessWidget {
     return Card.filled(
       color: colors.secondaryContainer,
       child: Padding(
-        padding: const EdgeInsets.all(18),
+        padding: const EdgeInsets.symmetric(horizontal: 18, vertical: 12),
         child: Column(
           crossAxisAlignment: CrossAxisAlignment.start,
           children: [
@@ -43,7 +44,7 @@ class DetectionDistribution extends StatelessWidget {
                 ),
               ],
             ),
-            const SizedBox(height: 14),
+            const SizedBox(height: 10),
             LayoutBuilder(
               builder: (context, constraints) => _DayPlot(
                 entries: todayEntries,
@@ -98,6 +99,7 @@ class _DayPlot extends StatelessWidget {
       children: [
         SizedBox(
           width: width,
+          height: _plotHeight,
           child: Stack(
             children: [
               Positioned(
@@ -151,12 +153,7 @@ class _DayPlot extends StatelessWidget {
                 ),
               ),
               if (byBird.isEmpty)
-                const IgnorePointer(
-                  child: SizedBox(
-                    height: 104,
-                    child: Center(child: Text('今日暂无识别记录')),
-                  ),
-                )
+                const IgnorePointer(child: Center(child: Text('今日暂无识别记录')))
               else
                 Column(
                   children: [
@@ -164,6 +161,7 @@ class _DayPlot extends StatelessWidget {
                       if (byBird[bird] case final detections?)
                         _SpeciesTrack(
                           entries: detections,
+                          height: _plotHeight / byBird.length,
                           position: timePosition,
                           onHourSelected: onHourSelected,
                         ),
@@ -242,11 +240,13 @@ class _HourBand extends StatelessWidget {
 class _SpeciesTrack extends StatelessWidget {
   const _SpeciesTrack({
     required this.entries,
+    required this.height,
     required this.position,
     required this.onHourSelected,
   });
 
   final List<Detection> entries;
+  final double height;
   final double Function(DateTime) position;
   final ValueChanged<int> onHourSelected;
 
@@ -268,8 +268,15 @@ class _SpeciesTrack extends StatelessWidget {
       }
       points.add((entry: entry, x: x, lane: lane));
     }
-    final pointHeight = lastXByLane.length * _pointTarget;
-    final height = math.max(42.0, pointHeight + 8);
+    final gaps = lastXByLane.length - 1;
+    // Tight clusters fit their track without stretching the day plot.
+    final laneSpacing = gaps > 0
+        ? math.min(
+            _pointTarget,
+            math.max(0.0, height - _pointTarget - 2) / gaps,
+          )
+        : 0.0;
+    final pointHeight = _pointTarget + gaps * laneSpacing;
 
     return SizedBox(
       height: height,
@@ -287,7 +294,7 @@ class _SpeciesTrack extends StatelessWidget {
             Positioned(
               key: ValueKey(point.entry),
               left: point.x - _pointTarget / 2,
-              top: (height - pointHeight) / 2 + point.lane * _pointTarget,
+              top: (height - pointHeight) / 2 + point.lane * laneSpacing,
               child: _DetectionPoint(
                 entry: point.entry,
                 onPressed: () =>

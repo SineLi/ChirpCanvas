@@ -27,7 +27,7 @@ class _ChirpCanvasAppState extends State<ChirpCanvasApp> {
   ThemeData _theme(Brightness brightness) => ThemeData(
     useMaterial3: true,
     colorScheme: ColorScheme.fromSeed(
-      seedColor: const Color(0xff295641),
+      seedColor: const Color(0xff092748),
       brightness: brightness,
     ),
   );
