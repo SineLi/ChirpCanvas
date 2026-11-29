@@ -4,6 +4,7 @@ import 'package:mobile_scanner/mobile_scanner.dart';
 import 'frame_location.dart';
 import 'frame_pairing.dart';
 import 'privacy_policy.dart';
+import 'welcome_illustration.dart';
 
 enum OnboardingStep { welcome, pairing, location }
 
@@ -107,7 +108,6 @@ class _WelcomePageState extends State<WelcomePage> {
 
   @override
   Widget build(BuildContext context) {
-    final theme = Theme.of(context);
     return _OnboardingLayout(
       title: '欢迎使用 ChirpCanvas',
       onClose: widget.onClose,
@@ -117,16 +117,9 @@ class _WelcomePageState extends State<WelcomePage> {
         label: const Text('同意隐私政策'),
       ),
       children: [
-        Padding(
-          padding: const EdgeInsets.symmetric(horizontal: 12),
-          child: AspectRatio(
-            aspectRatio: 16 / 9,
-            child: ClipRRect(
-              borderRadius: BorderRadius.circular(24),
-              // Replace the colored surface with a bundled illustration.
-              child: ColoredBox(color: theme.colorScheme.secondaryContainer),
-            ),
-          ),
+        const Padding(
+          padding: EdgeInsets.symmetric(horizontal: 12),
+          child: WelcomeIllustration(),
         ),
         const SizedBox(height: 32),
         Card.outlined(
