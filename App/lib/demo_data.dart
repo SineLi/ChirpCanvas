@@ -41,6 +41,13 @@ class RecognitionWindow {
   bool _containsMinute(int minute) => crossesMidnight
       ? minute >= _startMinute || minute < _endMinute
       : minute >= _startMinute && minute < _endMinute;
+
+  @override
+  bool operator ==(Object other) =>
+      other is RecognitionWindow && start == other.start && end == other.end;
+
+  @override
+  int get hashCode => Object.hash(start, end);
 }
 
 /// In-memory stand-in for pairing, location sync, and the frame's record history.

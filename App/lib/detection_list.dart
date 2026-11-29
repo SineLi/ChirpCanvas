@@ -1,3 +1,5 @@
+import 'dart:math' as math;
+
 import 'package:flutter/material.dart';
 import 'package:flutter/services.dart';
 import 'package:url_launcher/url_launcher.dart';
@@ -31,57 +33,70 @@ class DetectionList extends StatelessWidget {
     final scientificNameStyle = theme.textTheme.bodySmall?.copyWith(
       color: theme.colorScheme.onSurfaceVariant,
     );
-    return SliverList.builder(
-      itemCount: entries.length,
-      itemBuilder: (context, index) {
-        final entry = entries[index];
-        return Material(
-          shape: RoundedRectangleBorder(
-            borderRadius: BorderRadius.vertical(
-              top: index == 0 ? const Radius.circular(12) : Radius.zero,
-              bottom: index == entries.length - 1
-                  ? const Radius.circular(12)
-                  : Radius.zero,
-            ),
-            side: BorderSide(
+    return SliverPadding(
+      padding: const EdgeInsets.all(4),
+      sliver: SliverList.builder(
+        itemCount: entries.length,
+        itemBuilder: (context, index) {
+          final entry = entries[index];
+          final isFirst = index == 0;
+          final isLast = index == entries.length - 1;
+          const radius = 12.0;
+          final borderRadius = BorderRadius.vertical(
+            top: isFirst ? const Radius.circular(radius) : Radius.zero,
+            bottom: isLast ? const Radius.circular(radius) : Radius.zero,
+          );
+          return CustomPaint(
+            foregroundPainter: _CardItemBorderPainter(
+              isFirst: isFirst,
+              isLast: isLast,
+              radius: radius,
               color: theme.colorScheme.outlineVariant,
-              width: 0.5,
             ),
-          ),
-          clipBehavior: Clip.antiAlias,
-          child: ListTile(
-            leading: Badge(
-              backgroundColor: entry.bird.markerColorFor(theme.brightness),
-              smallSize: 9,
-              alignment: Alignment.bottomRight,
-              offset: const Offset(-2, -8),
-              child: _BirdAvatar(bird: entry.bird),
-            ),
-            title: Wrap(
-              spacing: 8,
-              runSpacing: 4,
-              crossAxisAlignment: WrapCrossAlignment.center,
-              children: [
-                Text(entry.bird.label, style: nameStyle),
-                if (newEventSequences.contains(entry.eventSeq))
-                  Badge(
-                    backgroundColor: theme.colorScheme.tertiaryContainer,
-                    textColor: theme.colorScheme.onTertiaryContainer,
-                    label: const Text('New', semanticsLabel: '今日首次发现'),
+            child: ClipRRect(
+              borderRadius: borderRadius,
+              child: Material(
+                color: theme.colorScheme.surface,
+                child: ListTile(
+                  leading: Badge(
+                    backgroundColor: entry.bird.markerColorFor(
+                      theme.brightness,
+                    ),
+                    smallSize: 9,
+                    alignment: Alignment.bottomRight,
+                    offset: const Offset(-2, -8),
+                    child: _BirdAvatar(bird: entry.bird),
                   ),
-              ],
+                  title: Wrap(
+                    spacing: 8,
+                    runSpacing: 4,
+                    crossAxisAlignment: WrapCrossAlignment.center,
+                    children: [
+                      Text(entry.bird.label, style: nameStyle),
+                      if (newEventSequences.contains(entry.eventSeq))
+                        Badge(
+                          backgroundColor: theme.colorScheme.tertiaryContainer,
+                          textColor: theme.colorScheme.onTertiaryContainer,
+                          label: const Text('New', semanticsLabel: '今日首次发现'),
+                        ),
+                    ],
+                  ),
+                  subtitle: Text(
+                    entry.bird.scientificName,
+                    style: scientificNameStyle,
+                  ),
+                  trailing: isSpeciesList
+                      ? null
+                      : Text(
+                          entry.timeValid ? formatTime(entry.time) : '时间未确认',
+                        ),
+                  onTap: () => _showDetection(context, entry),
+                ),
+              ),
             ),
-            subtitle: Text(
-              entry.bird.scientificName,
-              style: scientificNameStyle,
-            ),
-            trailing: isSpeciesList
-                ? null
-                : Text(entry.timeValid ? formatTime(entry.time) : '时间未确认'),
-            onTap: () => _showDetection(context, entry),
-          ),
-        );
-      },
+          );
+        },
+      ),
     );
   }
 
@@ -501,4 +516,76 @@ class _BirdPhotoImage extends StatelessWidget {
       errorBuilder: (_, _, _) => unavailable,
     );
   }
+}
+
+class _CardItemBorderPainter extends CustomPainter {
+  const _CardItemBorderPainter({
+    required this.isFirst,
+    required this.isLast,
+    required this.radius,
+    required this.color,
+  });
+
+  final bool isFirst;
+  final bool isLast;
+  final double radius;
+  final Color color;
+
+  @override
+  void paint(Canvas canvas, Size size) {
+    if (size.isEmpty) return;
+    final paint = Paint()
+      ..color = color
+      ..style = PaintingStyle.stroke
+      ..strokeWidth = 1;
+    final r = math.min(radius, math.min(size.width, size.height) / 2);
+    final arcRadius = Radius.circular(math.max(0.0, r - 0.5));
+    if (isFirst && isLast) {
+      final rect = (Offset.zero & size).deflate(0.5);
+      canvas.drawRRect(RRect.fromRectAndRadius(rect, arcRadius), paint);
+      return;
+    }
+    final left = 0.5;
+    final right = size.width - 0.5;
+    final top = 0.5;
+    final bottom = size.height - 0.5;
+    final path = Path();
+    if (isFirst) {
+      path
+        ..moveTo(left, size.height)
+        ..lineTo(left, r)
+        ..arcToPoint(Offset(r, top), radius: arcRadius)
+        ..lineTo(size.width - r, top)
+        ..arcToPoint(Offset(right, r), radius: arcRadius)
+        ..lineTo(right, size.height);
+    } else if (isLast) {
+      path
+        ..moveTo(left, 0)
+        ..lineTo(left, size.height - r)
+        ..arcToPoint(Offset(r, bottom), radius: arcRadius, clockwise: false)
+        ..lineTo(size.width - r, bottom)
+        ..arcToPoint(Offset(right, size.height - r),
+            radius: arcRadius, clockwise: false)
+        ..lineTo(right, 0);
+    } else {
+      path
+        ..moveTo(left, 0)
+        ..lineTo(left, size.height)
+        ..moveTo(right, 0)
+        ..lineTo(right, size.height);
+    }
+    if (!isLast) {
+      path
+        ..moveTo(left, bottom)
+        ..lineTo(right, bottom);
+    }
+    canvas.drawPath(path, paint);
+  }
+
+  @override
+  bool shouldRepaint(_CardItemBorderPainter old) =>
+      isFirst != old.isFirst ||
+      isLast != old.isLast ||
+      radius != old.radius ||
+      color != old.color;
 }

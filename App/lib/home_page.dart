@@ -71,7 +71,11 @@ class _HomePageState extends State<HomePage> {
     final visible = selectedHour == null
         ? today
         : today
-              .where((entry) => hourBandStart(entry.time.hour) == selectedHour)
+              .where(
+                (entry) =>
+                    entry.timeValid &&
+                    hourBandStart(entry.time.hour) == selectedHour,
+              )
               .toList();
     final newBirds = {
       for (final first in frame.log.firstBySpecies.values)
@@ -136,7 +140,7 @@ class _HomePageState extends State<HomePage> {
                     const SizedBox(width: 4),
                     Flexible(
                       child: Text(
-                        frame.syncLabel(DateTime.now()),
+                        frame.syncLabel(_now),
                         maxLines: 1,
                         overflow: TextOverflow.ellipsis,
                         style: statusStyle,
@@ -150,6 +154,7 @@ class _HomePageState extends State<HomePage> {
           ),
           SliverToBoxAdapter(
             child: PageContent(
+              bottom: 0,
               children: [
                 DetectionDistribution(
                   todayEntries: today
@@ -206,6 +211,8 @@ class _HomePageState extends State<HomePage> {
           if (visible.isEmpty)
             SliverToBoxAdapter(
               child: PageContent(
+                top: 0,
+                bottom: 0,
                 children: [
                   Card.outlined(
                     child: ListTile(

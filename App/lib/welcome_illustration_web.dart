@@ -3,13 +3,18 @@ import 'package:flutter/widgets.dart';
 import 'package:web/web.dart' as web;
 
 class WelcomeIllustrationView extends StatelessWidget {
-  const WelcomeIllustrationView({super.key, required this.document});
+  const WelcomeIllustrationView({
+    super.key,
+    required this.cacheKey,
+    required this.document,
+  });
 
+  final Object cacheKey;
   final String document;
 
   @override
   Widget build(BuildContext context) => HtmlElementView.fromTagName(
-    key: ValueKey(document),
+    key: ValueKey(cacheKey),
     tagName: 'iframe',
     hitTestBehavior: PlatformViewHitTestBehavior.transparent,
     onElementCreated: (element) {

@@ -175,6 +175,7 @@ class _HistoryPageState extends State<HistoryPage>
     return _historyScroll(context, 'history-log', [
       SliverToBoxAdapter(
         child: PageContent(
+          bottom: days.isEmpty ? 24 : 12,
           children: [
             _searchField(
               context,
@@ -205,14 +206,15 @@ class _HistoryPageState extends State<HistoryPage>
                 ),
               ],
             ),
-            const SizedBox(height: 12),
-            if (days.isEmpty)
+            if (days.isEmpty) ...[
+              const SizedBox(height: 12),
               Card.outlined(
                 child: ListTile(
                   leading: const Icon(Icons.search_off),
                   title: Text(log.days.isEmpty ? '暂无同步的识别记录' : '没有符合条件的记录'),
                 ),
               ),
+            ],
           ],
         ),
       ),
@@ -233,6 +235,7 @@ class _HistoryPageState extends State<HistoryPage>
         ),
         const SliverToBoxAdapter(child: SizedBox(height: 16)),
       ],
+      if (days.isNotEmpty) const SliverToBoxAdapter(child: SizedBox(height: 8)),
     ]);
   }
 
@@ -310,6 +313,7 @@ class _HistoryPageState extends State<HistoryPage>
       builder: (context) => _historyScroll(context, 'history-species', [
         SliverToBoxAdapter(
           child: PageContent(
+            bottom: species.isEmpty ? 24 : 0,
             children: [
               _searchField(
                 context,
@@ -317,8 +321,12 @@ class _HistoryPageState extends State<HistoryPage>
                 search: _speciesSearch,
                 focus: _speciesSearchFocus,
               ),
-              Text(
-                '已发现 ${log.firstBySpecies.length} / ${deploymentSpecies.length} 种',
+              Padding(
+                padding: const EdgeInsets.fromLTRB(4, 0, 4, 4),
+                child: Text(
+                  '已发现 ${log.firstBySpecies.length} / ${deploymentSpecies.length} 种',
+                  style: Theme.of(context).textTheme.titleSmall,
+                ),
               ),
               if (species.isEmpty)
                 Card.outlined(

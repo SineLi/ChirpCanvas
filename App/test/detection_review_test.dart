@@ -1,7 +1,9 @@
 import 'package:chirpcanvas/bird_catalog.dart';
+import 'package:chirpcanvas/demo_data.dart';
 import 'package:chirpcanvas/detection.dart';
 import 'package:chirpcanvas/detection_distribution.dart';
 import 'package:chirpcanvas/detection_list.dart';
+import 'package:chirpcanvas/home_page.dart';
 import 'package:chirpcanvas/network_access.dart';
 import 'package:flutter/material.dart';
 import 'package:flutter_test/flutter_test.dart';
@@ -91,5 +93,81 @@ void main() {
     expect(find.text('查看鸟种百科'), findsOneWidget);
     expect(find.byIcon(Icons.flutter_dash_rounded), findsWidgets);
     expect(tester.takeException(), isNull);
+  });
+
+  testWidgets('single detection list card renders without errors', (
+    tester,
+  ) async {
+    final single = [
+      Detection(eventSeq: 1, bird: deploymentSpecies[0], time: time),
+    ];
+    await tester.pumpWidget(
+      AppNetworkAccess(
+        allowed: false,
+        onChanged: null,
+        saveFailed: false,
+        child: MaterialApp(
+          home: Scaffold(
+            body: CustomScrollView(
+              slivers: [
+                DetectionList(entries: single, log: DetectionLog(single)),
+              ],
+            ),
+          ),
+        ),
+      ),
+    );
+    expect(find.byType(ListTile), findsOneWidget);
+    expect(tester.takeException(), isNull);
+  });
+
+  testWidgets('hourly filter excludes entries with invalid time', (
+    tester,
+  ) async {
+    final now = DateTime.now();
+    final sameBandDay = DateTime(now.year, now.month, now.day, 9, 15);
+    final band = hourBandStart(9);
+    final frame = DemoFrame()
+      ..log = DetectionLog([
+        Detection(
+          eventSeq: 1,
+          bird: deploymentSpecies[0],
+          time: sameBandDay,
+          timeValid: false,
+        ),
+        Detection(
+          eventSeq: 2,
+          bird: deploymentSpecies[14],
+          time: sameBandDay.add(const Duration(minutes: 5)),
+        ),
+      ]);
+    addTearDown(frame.dispose);
+    await tester.pumpWidget(
+      AppNetworkAccess(
+        allowed: false,
+        onChanged: null,
+        saveFailed: false,
+        child: MaterialApp(
+          home: Scaffold(
+            body: HomePage(
+              frame: frame,
+              openHistory: () {},
+              openSettings: () {},
+              demoMenu: const SizedBox.shrink(),
+            ),
+          ),
+        ),
+      ),
+    );
+    expect(find.text('时间未确认'), findsOneWidget);
+    final semantics = tester.ensureSemantics();
+    await tester.tap(find.bySemanticsLabel('${formatHourRange(band)} 识别记录'));
+    await tester.pumpAndSettle();
+    semantics.dispose();
+    expect(find.text('普通翠鸟'), findsOneWidget);
+    expect(find.text('苍鹰'), findsNothing);
+    expect(find.text('时间未确认'), findsNothing);
+    await tester.pumpWidget(const SizedBox.shrink());
+    await tester.pump();
   });
 }

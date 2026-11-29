@@ -22,6 +22,28 @@ void main() {
     },
   );
 
+  test(
+    'china provinces catalog has 34 provinces with unique ids and valid coords',
+    () {
+      expect(chinaProvinces.length, 34);
+      final provinceIds = <String>{};
+      final cityIds = <String>{};
+      for (final province in chinaProvinces) {
+        expect(provinceIds.add(province.id), isTrue, reason: province.id);
+        expect(province.cities, isNotEmpty, reason: province.name);
+        for (final city in province.cities) {
+          expect(cityIds.add(city.id), isTrue, reason: city.id);
+          expect(city.province, province.name);
+          expect(city.latitude, inInclusiveRange(3.0, 54.0), reason: city.id);
+          expect(city.longitude, inInclusiveRange(73.0, 136.0), reason: city.id);
+          expect(FrameLocation.forId(city.id), city);
+        }
+      }
+      expect(FrameLocation.defaultDemoLocation.id, 'hong-kong');
+      expect(FrameLocation.forId('non-existent'), isNull);
+    },
+  );
+
   testWidgets('first launch resumes position setup and saves a selected city', (
     tester,
   ) async {
@@ -46,19 +68,70 @@ void main() {
     final unselectedHeight = tester.getSize(card).height;
     await tester.tap(find.text('手动选城市'));
     await tester.pumpAndSettle();
-    await tester.enterText(find.byType(SearchBar), 'TOKYO');
+    expect(find.text('选择省份'), findsOneWidget);
+    await tester.scrollUntilVisible(
+      find.text('广东省'),
+      200,
+      scrollable: find.descendant(
+        of: find.byType(BottomSheet),
+        matching: find.byType(Scrollable),
+      ),
+    );
+    await tester.tap(find.text('广东省'));
     await tester.pumpAndSettle();
-    await tester.tap(find.text('东京'));
+    expect(find.text('选择地级市'), findsOneWidget);
+    await tester.tap(find.byTooltip('返回选择省份'));
     await tester.pumpAndSettle();
+    expect(find.text('选择省份'), findsOneWidget);
+    await tester.scrollUntilVisible(
+      find.text('广东省'),
+      200,
+      scrollable: find.descendant(
+        of: find.byType(BottomSheet),
+        matching: find.byType(Scrollable),
+      ),
+    );
+    await tester.tap(find.text('广东省'));
+    await tester.pumpAndSettle();
+    await tester.tap(find.text('深圳市'));
+    await tester.pumpAndSettle();
+    expect(find.byType(BottomSheet), findsNothing);
     expect(tester.getSize(card).height, unselectedHeight);
-    expect(find.text('Asia/Tokyo'), findsNothing);
+    expect(find.text('Asia/Shanghai'), findsNothing);
+    expect(find.text('深圳市'), findsOneWidget);
     expect(find.text('清除位置').hitTestable(), findsOneWidget);
     await tester.tap(find.text('完成'));
     await tester.pumpAndSettle();
     expect(preferences.getBool('first_launch_device_paired'), isTrue);
     expect(preferences.getBool('first_launch_location_pending'), isNull);
-    expect(preferences.getString('frame_location_id'), 'tokyo');
+    expect(preferences.getString('frame_location_id'), 'shenzhen');
     await tester.pumpWidget(const SizedBox.shrink());
     await tester.pump();
+  });
+
+  testWidgets('municipality selection completes directly from province list', (
+    tester,
+  ) async {
+    FrameLocation? selected;
+    await tester.pumpWidget(
+      MaterialApp(
+        home: Scaffold(
+          body: StatefulBuilder(
+            builder: (context, setState) => FrameLocationCard(
+              location: selected,
+              onChanged: (value) => setState(() => selected = value),
+            ),
+          ),
+        ),
+      ),
+    );
+    await tester.tap(find.text('手动选城市'));
+    await tester.pumpAndSettle();
+    expect(find.text('选择省份'), findsOneWidget);
+    await tester.tap(find.text('北京市'));
+    await tester.pumpAndSettle();
+    expect(find.byType(BottomSheet), findsNothing);
+    expect(selected?.id, 'beijing');
+    expect(find.text('北京市'), findsOneWidget);
   });
 }

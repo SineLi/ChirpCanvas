@@ -189,7 +189,13 @@ class _LocationSetupPage extends StatelessWidget {
       onPressed: onDone,
       child: Text(location == null ? '跳过位置' : '完成'),
     ),
-    children: [FrameLocationCard(location: location, onChanged: onChanged)],
+    children: [
+      FrameLocationCard(
+        location: location,
+        onChanged: onChanged,
+        margin: EdgeInsets.zero,
+      ),
+    ],
   );
 }
 

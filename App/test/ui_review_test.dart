@@ -31,6 +31,30 @@ void main() {
     ]);
     frame.setRecognitionSchedule([]);
     expect(frame.recognitionCoverage, isEmpty);
+    expect(
+      const RecognitionWindow(
+        TimeOfDay(hour: 8, minute: 0),
+        TimeOfDay(hour: 18, minute: 0),
+      ),
+      RecognitionWindow(
+        TimeOfDay(hour: 8, minute: 0),
+        TimeOfDay(hour: 18, minute: 0),
+      ),
+    );
+    expect(
+      [
+        const RecognitionWindow(
+          TimeOfDay(hour: 8, minute: 0),
+          TimeOfDay(hour: 18, minute: 0),
+        ),
+      ].indexOf(
+        RecognitionWindow(
+          TimeOfDay(hour: 8, minute: 0),
+          TimeOfDay(hour: 18, minute: 0),
+        ),
+      ),
+      0,
+    );
   });
 
   testWidgets('retains history tab and search, persists dark mode', (

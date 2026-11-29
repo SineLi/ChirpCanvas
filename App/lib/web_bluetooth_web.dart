@@ -19,6 +19,19 @@ extension type _Device(JSObject _) implements JSObject {
   external String? get name;
 }
 
+extension type _NamedError(JSObject _) implements JSObject {
+  external String? get name;
+}
+
+String? _errorName(Object error) {
+  if (error is Exception || error is Error) return null;
+  final jsError = error.jsify();
+  if (jsError != null && jsError.isA<JSObject>()) {
+    return (jsError as _NamedError).name;
+  }
+  return null;
+}
+
 Future<String?> selectBrowserFrame() async {
   final bluetooth = _bluetooth;
   if (bluetooth == null) {
@@ -35,8 +48,15 @@ Future<String?> selectBrowserFrame() async {
     final device = await request.toDart;
     return device.name ?? 'ChirpCanvas';
   } catch (error) {
+    final name = _errorName(error);
+    final text = error.toString();
     // Chrome uses NotFoundError for a dismissed chooser or no selected device.
-    if (error.toString().contains('NotFoundError')) return null;
+    if (name == 'NotFoundError' || text.contains('NotFoundError')) return null;
+    if (name == 'SecurityError' || text.contains('SecurityError')) {
+      throw UnsupportedError(
+        'Web Bluetooth requires a secure, supported browser.',
+      );
+    }
     rethrow;
   }
 }

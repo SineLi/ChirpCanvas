@@ -29,6 +29,15 @@ class _WelcomeIllustrationState extends State<WelcomeIllustration> {
     final colors = Theme.of(context).colorScheme;
     final background = colors.surfaceContainer;
     final reducedMotion = MediaQuery.disableAnimationsOf(context);
+    final cacheKey = (
+      colors.surfaceContainer,
+      colors.surfaceContainerLowest,
+      colors.primaryContainer,
+      colors.secondaryContainer,
+      colors.outlineVariant,
+      colors.onSurface,
+      reducedMotion,
+    );
     return AspectRatio(
       aspectRatio: 16 / 9,
       child: ClipRRect(
@@ -46,6 +55,7 @@ class _WelcomeIllustrationState extends State<WelcomeIllustration> {
                 label: '手机化作一扇窗，窗外小鸟落枝鸣唱',
                 child: IgnorePointer(
                   child: WelcomeIllustrationView(
+                    cacheKey: cacheKey,
                     document: _document(svg, colors, reducedMotion),
                   ),
                 ),

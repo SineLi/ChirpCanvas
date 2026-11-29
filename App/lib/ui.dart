@@ -7,9 +7,16 @@ double _pageGutter(BuildContext context) =>
     MediaQuery.sizeOf(context).width >= 800 ? 32 : 16;
 
 class PageContent extends StatelessWidget {
-  const PageContent({super.key, required this.children});
+  const PageContent({
+    super.key,
+    required this.children,
+    this.top = 12,
+    this.bottom = 24,
+  });
 
   final List<Widget> children;
+  final double top;
+  final double bottom;
 
   @override
   Widget build(BuildContext context) {
@@ -18,7 +25,7 @@ class PageContent extends StatelessWidget {
       child: ConstrainedBox(
         constraints: const BoxConstraints(maxWidth: _pageMaxWidth),
         child: Padding(
-          padding: EdgeInsets.fromLTRB(horizontal, 12, horizontal, 24),
+          padding: EdgeInsets.fromLTRB(horizontal, top, horizontal, bottom),
           child: Column(
             crossAxisAlignment: CrossAxisAlignment.stretch,
             children: children,
