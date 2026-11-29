@@ -33,9 +33,34 @@ enum DemoConnection {
   final IconData icon;
 }
 
+enum RecognitionScheduleMode {
+  recognizeWithin('时段内识别'),
+  pauseWithin('时段内暂停');
+
+  const RecognitionScheduleMode(this.label);
+  final String label;
+}
+
+class RecognitionWindow {
+  const RecognitionWindow(this.start, this.end);
+
+  final TimeOfDay start;
+  final TimeOfDay end;
+
+  int get _startMinute => start.hour * 60 + start.minute;
+  int get _endMinute => end.hour * 60 + end.minute;
+
+  bool get crossesMidnight => _startMinute > _endMinute;
+
+  bool _containsMinute(int minute) => crossesMidnight
+      ? minute >= _startMinute || minute < _endMinute
+      : minute >= _startMinute && minute < _endMinute;
+}
+
 /// In-memory stand-in for pairing, location sync, and the frame's record history.
 class DemoFrame extends ChangeNotifier {
   static const name = '窗边相框';
+  static const firmwareVersion = '0.1.0-demo';
   static const pairingCode = '0725';
   static DateTime get referenceDay => DateUtils.dateOnly(DateTime.now());
   static const cities = ['香港', '广州', '上海', '北京'];
@@ -101,9 +126,79 @@ class DemoFrame extends ChangeNotifier {
   Timer? _syncTimer;
   Completer<void>? _syncCompletion;
   DateTime? _lastSyncedAt = DateTime.now();
+  late List<RecognitionWindow> _recognitionWindows = const [];
+  late RecognitionScheduleMode _recognitionScheduleMode =
+      RecognitionScheduleMode.pauseWithin;
+  late bool _recognitionStopped = false;
 
   bool get isConnected => connection == DemoConnection.connected;
   bool get isSyncing => _syncTimer != null;
+
+  List<RecognitionWindow> get recognitionWindows => _recognitionWindows;
+  RecognitionScheduleMode get recognitionScheduleMode =>
+      _recognitionScheduleMode;
+  bool get recognitionStopped => _recognitionStopped;
+
+  String recognitionLabel(DateTime now) {
+    if (!isConnected) return '状态未知';
+    if (_recognitionStopped) return '识别已停止';
+    return _recognitionScheduledAtMinute(now.hour * 60 + now.minute)
+        ? '正在识别'
+        : '识别已暂停';
+  }
+
+  bool _recognitionScheduledAtMinute(int minute) {
+    final inWindow = _recognitionWindows.any(
+      (window) => window._containsMinute(minute),
+    );
+    return switch (_recognitionScheduleMode) {
+      RecognitionScheduleMode.recognizeWithin => inWindow,
+      RecognitionScheduleMode.pauseWithin => !inWindow,
+    };
+  }
+
+  /// Active spans of the daily plan, measured in minutes from midnight.
+  Iterable<({int start, int end})> get recognitionCoverage sync* {
+    const endOfDay = Duration.minutesPerDay;
+    final boundaries = {
+      0,
+      endOfDay,
+      for (final window in _recognitionWindows) ...[
+        window._startMinute,
+        window._endMinute,
+      ],
+    }.toList()..sort();
+    int? activeStart;
+    for (final minute in boundaries) {
+      if (minute < endOfDay && _recognitionScheduledAtMinute(minute)) {
+        activeStart ??= minute;
+      } else if (activeStart != null) {
+        yield (start: activeStart, end: minute);
+        activeStart = null;
+      }
+    }
+  }
+
+  void setRecognitionSchedule(Iterable<RecognitionWindow> windows) {
+    if (!isConnected) return;
+    _recognitionWindows = List.unmodifiable(
+      windows.where((window) => window.start != window.end),
+    );
+    notifyListeners();
+  }
+
+  void setRecognitionScheduleMode(RecognitionScheduleMode mode) {
+    if (!isConnected || mode == _recognitionScheduleMode) return;
+    _recognitionScheduleMode = mode;
+    notifyListeners();
+  }
+
+  void setRecognitionStopped(bool stopped) {
+    if (!isConnected || stopped == _recognitionStopped) return;
+    _recognitionStopped = stopped;
+    notifyListeners();
+  }
+
   String syncLabel(DateTime now) {
     if (isSyncing) return '同步中';
     final last = _lastSyncedAt;
@@ -148,6 +243,11 @@ class DemoFrame extends ChangeNotifier {
     city = paired ? cities.first : null;
     history = paired ? _availableSamples() : const [];
     _lastSyncedAt = paired ? DateTime.now() : null;
+    if (!paired) {
+      _recognitionWindows = const [];
+      _recognitionScheduleMode = RecognitionScheduleMode.pauseWithin;
+      _recognitionStopped = false;
+    }
     notifyListeners();
   }
 

@@ -1,7 +1,10 @@
+import 'dart:async';
+
 import 'package:flutter/material.dart';
 import 'package:flutter/services.dart';
 
 import 'demo_data.dart';
+import 'recognition_schedule_card.dart';
 import 'ui.dart';
 
 class FramePage extends StatelessWidget {
@@ -12,54 +15,13 @@ class FramePage extends StatelessWidget {
 
   @override
   Widget build(BuildContext context) {
-    final theme = Theme.of(context);
     const toolbarHeight = 64.0;
     final topPadding = MediaQuery.paddingOf(context).top;
-    final content = PageContent(
-      children: [
-        if (frame.connection == DemoConnection.unpaired)
-          _PairingCard(onConnect: () => _connect(context))
-        else ...[
-          Card.outlined(
-            child: Padding(
-              padding: const EdgeInsets.all(20),
-              child: Column(
-                crossAxisAlignment: CrossAxisAlignment.start,
-                children: [
-                  Wrap(
-                    spacing: 12,
-                    runSpacing: 8,
-                    crossAxisAlignment: WrapCrossAlignment.center,
-                    children: [
-                      Text(DemoFrame.name, style: theme.textTheme.titleLarge),
-                      Chip(
-                        avatar: Icon(frame.connection.icon),
-                        label: Text(frame.connection.label),
-                      ),
-                    ],
-                  ),
-                  const SizedBox(height: 16),
-                  if (frame.isConnected)
-                    OutlinedButton.icon(
-                      onPressed: frame.disconnect,
-                      icon: const Icon(Icons.bluetooth_disabled_rounded),
-                      label: const Text('断开连接'),
-                    )
-                  else
-                    FilledButton.icon(
-                      onPressed: () => _connect(context),
-                      icon: const Icon(Icons.bluetooth_rounded),
-                      label: const Text('重新连接'),
-                    ),
-                ],
-              ),
-            ),
-          ),
-          const SizedBox(height: 14),
-          _LocationCard(frame: frame),
-        ],
-      ],
-    );
+    final content = frame.connection == DemoConnection.unpaired
+        ? PageContent(
+            children: [_PairingCard(onConnect: () => _connect(context))],
+          )
+        : _PairedFrameContent(frame: frame, onConnect: () => _connect(context));
     return LayoutBuilder(
       builder: (context, viewport) => CustomScrollView(
         key: const PageStorageKey('frame'),
@@ -91,6 +53,219 @@ class FramePage extends StatelessWidget {
   }
 }
 
+class _PairedFrameContent extends StatefulWidget {
+  const _PairedFrameContent({required this.frame, required this.onConnect});
+
+  final DemoFrame frame;
+  final VoidCallback onConnect;
+
+  @override
+  State<_PairedFrameContent> createState() => _PairedFrameContentState();
+}
+
+class _PairedFrameContentState extends State<_PairedFrameContent> {
+  late Timer _clock;
+
+  @override
+  void initState() {
+    super.initState();
+    _scheduleClockTick();
+  }
+
+  void _scheduleClockTick() {
+    const minute = Duration.millisecondsPerMinute;
+    final elapsed = DateTime.now().millisecondsSinceEpoch % minute;
+    _clock = Timer(Duration(milliseconds: minute - elapsed), () {
+      setState(() {});
+      _scheduleClockTick();
+    });
+  }
+
+  @override
+  void dispose() {
+    _clock.cancel();
+    super.dispose();
+  }
+
+  @override
+  Widget build(BuildContext context) {
+    final now = DateTime.now();
+    return PageContent(
+      children: [
+        _FrameOverviewCard(
+          frame: widget.frame,
+          now: now,
+          onConnect: widget.onConnect,
+        ),
+        const _SettingsSectionHeader(title: '识别设置'),
+        RecognitionScheduleCard(frame: widget.frame, now: now),
+        const _SettingsSectionHeader(title: '位置设置'),
+        _LocationCard(frame: widget.frame),
+      ],
+    );
+  }
+}
+
+class _SettingsSectionHeader extends StatelessWidget {
+  const _SettingsSectionHeader({required this.title});
+
+  final String title;
+
+  @override
+  Widget build(BuildContext context) {
+    final theme = Theme.of(context);
+    return Padding(
+      padding: const EdgeInsets.fromLTRB(24, 16, 24, 8),
+      child: Semantics(
+        header: true,
+        child: Text(
+          title,
+          style: theme.textTheme.labelLarge?.copyWith(
+            color: theme.colorScheme.primary,
+            fontWeight: FontWeight.bold,
+          ),
+        ),
+      ),
+    );
+  }
+}
+
+class _FrameOverviewCard extends StatelessWidget {
+  const _FrameOverviewCard({
+    required this.frame,
+    required this.now,
+    required this.onConnect,
+  });
+
+  final DemoFrame frame;
+  final DateTime now;
+  final VoidCallback onConnect;
+
+  @override
+  Widget build(BuildContext context) {
+    final theme = Theme.of(context);
+    final colors = theme.colorScheme;
+    return Card.filled(
+      color: colors.secondaryContainer,
+      child: Padding(
+        padding: const EdgeInsets.all(18),
+        child: Column(
+          crossAxisAlignment: CrossAxisAlignment.stretch,
+          children: [
+            Wrap(
+              spacing: 12,
+              runSpacing: 6,
+              alignment: WrapAlignment.spaceBetween,
+              children: [
+                Column(
+                  crossAxisAlignment: CrossAxisAlignment.start,
+                  children: [
+                    Row(
+                      mainAxisSize: MainAxisSize.min,
+                      children: [
+                        Flexible(
+                          child: Text(
+                            DemoFrame.name,
+                            style: theme.textTheme.titleLarge?.copyWith(
+                              color: colors.onSecondaryContainer,
+                            ),
+                          ),
+                        ),
+                        const SizedBox(width: 4),
+                        const IconButton(
+                          tooltip: '设备改名（预留）',
+                          visualDensity: VisualDensity.compact,
+                          onPressed: null,
+                          icon: Icon(Icons.edit_outlined, size: 16),
+                        ),
+                      ],
+                    ),
+                    Text(
+                      '固件版本 ${DemoFrame.firmwareVersion}',
+                      style: theme.textTheme.bodySmall?.copyWith(
+                        color: colors.onSurfaceVariant,
+                      ),
+                    ),
+                  ],
+                ),
+                Padding(
+                  padding: const EdgeInsets.only(top: 10),
+                  child: Row(
+                    mainAxisSize: MainAxisSize.min,
+                    children: [
+                      Icon(
+                        frame.connection.icon,
+                        size: 16,
+                        color: colors.onSecondaryContainer,
+                      ),
+                      const SizedBox(width: 4),
+                      Flexible(
+                        child: Text(
+                          frame.connection.label,
+                          style: theme.textTheme.labelMedium?.copyWith(
+                            color: colors.onSecondaryContainer,
+                          ),
+                        ),
+                      ),
+                    ],
+                  ),
+                ),
+              ],
+            ),
+            Divider(
+              height: 24,
+              color: colors.onSecondaryContainer.withValues(alpha: 0.18),
+            ),
+            Wrap(
+              alignment: WrapAlignment.spaceBetween,
+              crossAxisAlignment: WrapCrossAlignment.center,
+              spacing: 12,
+              children: [
+                Column(
+                  crossAxisAlignment: CrossAxisAlignment.start,
+                  children: [
+                    Text(
+                      '记录同步',
+                      style: theme.textTheme.bodySmall?.copyWith(
+                        color: colors.onSurfaceVariant,
+                      ),
+                    ),
+                    const SizedBox(height: 2),
+                    Text(
+                      frame.syncLabel(now),
+                      style: theme.textTheme.titleSmall?.copyWith(
+                        color: colors.onSecondaryContainer,
+                      ),
+                    ),
+                  ],
+                ),
+                Wrap(
+                  spacing: 8,
+                  children: [
+                    TextButton.icon(
+                      onPressed: frame.isConnected && !frame.isSyncing
+                          ? frame.syncHistory
+                          : null,
+                      icon: const Icon(Icons.sync_rounded, size: 18),
+                      label: const Text('手动同步'),
+                    ),
+                    if (!frame.isConnected)
+                      OutlinedButton.icon(
+                        onPressed: onConnect,
+                        icon: const Icon(Icons.bluetooth_rounded),
+                        label: const Text('重新连接'),
+                      ),
+                  ],
+                ),
+              ],
+            ),
+          ],
+        ),
+      ),
+    );
+  }
+}
+
 class _PairingCard extends StatelessWidget {
   const _PairingCard({required this.onConnect});
 
@@ -98,9 +273,10 @@ class _PairingCard extends StatelessWidget {
 
   @override
   Widget build(BuildContext context) {
-    return Card.outlined(
+    return Card.filled(
+      color: Theme.of(context).colorScheme.secondaryContainer,
       child: Padding(
-        padding: const EdgeInsets.all(20),
+        padding: const EdgeInsets.all(18),
         child: Column(
           crossAxisAlignment: CrossAxisAlignment.start,
           children: [
@@ -208,8 +384,26 @@ class _LocationCard extends StatelessWidget {
   final DemoFrame frame;
 
   void _apply(BuildContext context, String? city) {
+    if (!frame.isConnected) return;
     frame.setCity(city);
-    showFeedback(context, city == null ? '已跳过位置设置' : '演示位置已同步');
+    showFeedback(context, city == null ? '已清除位置' : '演示位置已同步');
+  }
+
+  Future<void> _chooseCity(BuildContext context) async {
+    final city = await showDialog<String>(
+      context: context,
+      builder: (context) => SimpleDialog(
+        title: const Text('选择城市'),
+        children: [
+          for (final city in DemoFrame.cities)
+            SimpleDialogOption(
+              onPressed: () => Navigator.pop(context, city),
+              child: Text(city),
+            ),
+        ],
+      ),
+    );
+    if (city != null && context.mounted) _apply(context, city);
   }
 
   @override
@@ -217,64 +411,66 @@ class _LocationCard extends StatelessWidget {
     final theme = Theme.of(context);
     final city = frame.city;
     return Card.outlined(
-      child: Padding(
-        padding: const EdgeInsets.all(20),
-        child: Column(
-          crossAxisAlignment: CrossAxisAlignment.start,
-          children: [
-            Text('同步位置', style: theme.textTheme.titleLarge),
-            const SizedBox(height: 10),
-            Chip(
-              avatar: const Icon(Icons.place_outlined),
-              label: Text(city ?? '尚未设置位置'),
-            ),
-            const SizedBox(height: 15),
-            Wrap(
-              spacing: 10,
-              runSpacing: 8,
+      child: Column(
+        crossAxisAlignment: CrossAxisAlignment.stretch,
+        children: [
+          Padding(
+            padding: const EdgeInsets.fromLTRB(20, 10, 16, 10),
+            child: Wrap(
+              alignment: WrapAlignment.spaceBetween,
+              crossAxisAlignment: WrapCrossAlignment.center,
+              spacing: 12,
+              runSpacing: 4,
               children: [
-                FilledButton.tonalIcon(
+                Column(
+                  crossAxisAlignment: CrossAxisAlignment.start,
+                  children: [
+                    Text(
+                      '当前城市',
+                      style: theme.textTheme.labelSmall?.copyWith(
+                        color: theme.colorScheme.onSurfaceVariant,
+                      ),
+                    ),
+                    const SizedBox(height: 2),
+                    Text(city ?? '尚未设置位置', style: theme.textTheme.titleMedium),
+                  ],
+                ),
+                if (city != null)
+                  TextButton(
+                    onPressed: frame.isConnected
+                        ? () => _apply(context, null)
+                        : null,
+                    child: const Text('清除位置'),
+                  ),
+              ],
+            ),
+          ),
+          const Divider(height: 1, indent: 20, endIndent: 20),
+          Padding(
+            padding: const EdgeInsets.fromLTRB(12, 4, 12, 6),
+            child: OverflowBar(
+              alignment: MainAxisAlignment.spaceBetween,
+              overflowAlignment: OverflowBarAlignment.start,
+              spacing: 8,
+              children: [
+                TextButton.icon(
                   onPressed: frame.isConnected
                       ? () => _apply(context, DemoFrame.cities.first)
                       : null,
-                  icon: const Icon(Icons.my_location_rounded),
+                  icon: const Icon(Icons.my_location_rounded, size: 18),
                   label: const Text('使用当前位置'),
                 ),
-                OutlinedButton.icon(
+                TextButton.icon(
                   onPressed: frame.isConnected
-                      ? () async {
-                          final city = await showDialog<String>(
-                            context: context,
-                            builder: (context) => SimpleDialog(
-                              title: const Text('选择城市'),
-                              children: [
-                                for (final city in DemoFrame.cities)
-                                  SimpleDialogOption(
-                                    onPressed: () =>
-                                        Navigator.pop(context, city),
-                                    child: Text(city),
-                                  ),
-                              ],
-                            ),
-                          );
-                          if (city != null && context.mounted) {
-                            _apply(context, city);
-                          }
-                        }
+                      ? () => _chooseCity(context)
                       : null,
-                  icon: const Icon(Icons.location_city_outlined),
+                  icon: const Icon(Icons.location_city_outlined, size: 18),
                   label: const Text('手动选城市'),
-                ),
-                TextButton(
-                  onPressed: frame.isConnected
-                      ? () => _apply(context, null)
-                      : null,
-                  child: Text(city == null ? '跳过' : '清除位置'),
                 ),
               ],
             ),
-          ],
-        ),
+          ),
+        ],
       ),
     );
   }
