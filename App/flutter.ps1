@@ -42,6 +42,12 @@ $processEnv = @{
     PATH = "$(Join-Path $sdk 'bin');$env:PATH"
 }
 
+# Pub checks out Git dependencies inside the project cache on Windows.
+$gitConfigIndex = [int]$env:GIT_CONFIG_COUNT
+$processEnv["GIT_CONFIG_KEY_$gitConfigIndex"] = 'core.longpaths'
+$processEnv["GIT_CONFIG_VALUE_$gitConfigIndex"] = 'true'
+$processEnv.GIT_CONFIG_COUNT = [string]($gitConfigIndex + 1)
+
 # Keep ADB keys and Android debug signing in the user's Android SDK home.
 # Resolve it before replacing USERPROFILE for Flutter's project-local state.
 if (!$env:ANDROID_USER_HOME -and $env:USERPROFILE) {

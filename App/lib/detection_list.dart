@@ -4,6 +4,7 @@ import 'package:url_launcher/url_launcher.dart';
 
 import 'bird_catalog.dart';
 import 'demo_data.dart';
+import 'network_access.dart';
 
 class DetectionList extends StatelessWidget {
   const DetectionList({
@@ -88,8 +89,10 @@ class DetectionList extends StatelessWidget {
                     color: theme.colorScheme.onSurfaceVariant,
                   ),
                 ),
-                const SizedBox(height: 12),
-                _BirdPhotoGallery(bird: entry.bird),
+                if (AppNetworkAccess.of(context).allowed) ...[
+                  const SizedBox(height: 12),
+                  _BirdPhotoGallery(bird: entry.bird),
+                ],
                 const Divider(height: 1),
                 Row(
                   children: [

@@ -114,6 +114,9 @@ class _RecognitionCoverage extends StatelessWidget {
   Widget build(BuildContext context) {
     final theme = Theme.of(context);
     final colors = theme.colorScheme;
+    final activeColor = frame.recognitionStopped
+        ? colors.onSurface.withValues(alpha: 0.38)
+        : colors.primary;
     final intervals = frame.recognitionCoverage.toList();
     const day = Duration.minutesPerDay;
     final coverageLabel = switch (intervals) {
@@ -151,7 +154,7 @@ class _RecognitionCoverage extends StatelessWidget {
                             day,
                         top: 0,
                         bottom: 0,
-                        child: ColoredBox(color: colors.primary),
+                        child: ColoredBox(color: activeColor),
                       ),
                     for (final hour in _ticks.skip(1).take(3))
                       Positioned(

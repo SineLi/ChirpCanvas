@@ -11,6 +11,12 @@ dependencies:
     sdk: flutter
   flutter_localizations:
     sdk: flutter
+  mobile_scanner: 7.2.0
+  shared_preferences:
+    git:
+      url: https://gitcode.com/CPF-Flutter/flutter_packages.git
+      ref: shared_preferences-v2.5.3-ohos-1.0.0
+      path: packages/shared_preferences/shared_preferences
   url_launcher: ^6.3.3
 
 dev_dependencies:

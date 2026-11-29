@@ -14,13 +14,11 @@ class HomePage extends StatefulWidget {
     super.key,
     required this.frame,
     required this.openHistory,
-    required this.openSettings,
     required this.demoMenu,
   });
 
   final DemoFrame frame;
   final VoidCallback openHistory;
-  final VoidCallback openSettings;
   final Widget demoMenu;
 
   @override
@@ -141,15 +139,7 @@ class _HomePageState extends State<HomePage> {
                 ),
               ],
             ),
-            actions: [
-              if (!frame.isConnected)
-                IconButton(
-                  icon: Icon(connection.icon),
-                  tooltip: '打开相框设置',
-                  onPressed: widget.openSettings,
-                ),
-              widget.demoMenu,
-            ],
+            actions: [widget.demoMenu],
           ),
           SliverToBoxAdapter(
             child: PageContent(

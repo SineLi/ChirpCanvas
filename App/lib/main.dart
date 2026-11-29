@@ -1,12 +1,37 @@
+import 'package:flutter/foundation.dart';
 import 'package:flutter/material.dart';
 import 'package:flutter_localizations/flutter_localizations.dart';
+import 'package:mobile_scanner/mobile_scanner.dart';
+import 'package:shared_preferences/shared_preferences.dart';
 
 import 'demo_data.dart';
 import 'frame_page.dart';
 import 'history_page.dart';
 import 'home_page.dart';
+import 'network_access.dart';
+import 'onboarding_page.dart';
+import 'privacy_policy.dart';
 
-void main() => runApp(const ChirpCanvasApp());
+const _networkPreferenceKey = 'allow_app_network';
+const _privacyVersionKey = 'accepted_privacy_policy_version';
+const _startupPairingKey = 'first_launch_device_paired';
+
+Future<void> main() async {
+  WidgetsFlutterBinding.ensureInitialized();
+  if (kIsWeb) {
+    // Ship the browser decoder with the app so scanning needs no third-party CDN.
+    MobileScannerPlatform.instance.setBarcodeLibraryScriptUrl(
+      'vendor/zxing-0.21.3.min.js',
+    );
+  }
+  SharedPreferences? preferences;
+  try {
+    preferences = await SharedPreferences.getInstance();
+  } catch (_) {
+    // The onboarding choices can still be applied to this session.
+  }
+  runApp(ChirpCanvasApp(preferences: preferences));
+}
 
 const _destinations = [
   (label: '首页', icon: Icons.home_outlined, selectedIcon: Icons.home),
@@ -15,7 +40,9 @@ const _destinations = [
 ];
 
 class ChirpCanvasApp extends StatefulWidget {
-  const ChirpCanvasApp({super.key});
+  const ChirpCanvasApp({super.key, this.preferences});
+
+  final SharedPreferences? preferences;
 
   @override
   State<ChirpCanvasApp> createState() => _ChirpCanvasAppState();
@@ -23,6 +50,70 @@ class ChirpCanvasApp extends StatefulWidget {
 
 class _ChirpCanvasAppState extends State<ChirpCanvasApp> {
   ThemeMode _themeMode = ThemeMode.light;
+  late bool _privacyAccepted =
+      widget.preferences?.getInt(_privacyVersionKey) == privacyPolicyVersion;
+  late bool? _startupPaired = widget.preferences?.getBool(_startupPairingKey);
+  late bool _allowNetwork =
+      _privacyAccepted &&
+      (widget.preferences?.getBool(_networkPreferenceKey) ?? false);
+  bool _finishingPairing = false;
+  bool _savingNetworkSetting = false;
+  bool _networkSaveFailed = false;
+
+  Future<bool> _savePreference(
+    Future<bool> Function(SharedPreferences) save,
+  ) async {
+    final preferences = widget.preferences;
+    if (preferences == null) return false;
+    try {
+      return await save(preferences);
+    } catch (_) {
+      return false;
+    }
+  }
+
+  Future<void> _setNetworkAllowed(bool enabled) async {
+    setState(() {
+      _allowNetwork = enabled;
+      _savingNetworkSetting = true;
+      _networkSaveFailed = false;
+    });
+    final saved = await _savePreference(
+      (preferences) => preferences.setBool(_networkPreferenceKey, enabled),
+    );
+    if (!mounted) return;
+    setState(() {
+      _savingNetworkSetting = false;
+      _networkSaveFailed = !saved;
+    });
+  }
+
+  Future<void> _confirmWelcome(bool allowNetwork) async {
+    await _setNetworkAllowed(allowNetwork);
+    if (!mounted) return;
+    if (!_networkSaveFailed) {
+      await _savePreference(
+        (preferences) =>
+            preferences.setInt(_privacyVersionKey, privacyPolicyVersion),
+      );
+    }
+    if (mounted) setState(() => _privacyAccepted = true);
+  }
+
+  Future<void> _completePairing(bool paired) async {
+    if (_finishingPairing) return;
+    setState(() => _finishingPairing = true);
+    await _savePreference(
+      (preferences) => preferences.setBool(_startupPairingKey, paired),
+    );
+    if (mounted) setState(() => _startupPaired = paired);
+  }
+
+  Future<void> _rememberDevicePairing() async {
+    await _savePreference(
+      (preferences) => preferences.setBool(_startupPairingKey, true),
+    );
+  }
 
   ThemeData _theme(Brightness brightness) => ThemeData(
     useMaterial3: true,
@@ -34,6 +125,7 @@ class _ChirpCanvasAppState extends State<ChirpCanvasApp> {
 
   @override
   Widget build(BuildContext context) {
+    final paired = _startupPaired;
     return MaterialApp(
       title: 'ChirpCanvas',
       debugShowCheckedModeBanner: false,
@@ -42,18 +134,41 @@ class _ChirpCanvasAppState extends State<ChirpCanvasApp> {
       theme: _theme(Brightness.light),
       darkTheme: _theme(Brightness.dark),
       themeMode: _themeMode,
-      home: _Shell(
-        onDarkModeChanged: (enabled) => setState(() {
-          _themeMode = enabled ? ThemeMode.dark : ThemeMode.light;
-        }),
+      builder: (context, child) => AppNetworkAccess(
+        allowed: _privacyAccepted && _allowNetwork,
+        onChanged: _savingNetworkSetting ? null : _setNetworkAllowed,
+        saveFailed: _networkSaveFailed,
+        child: child!,
       ),
+      home: _privacyAccepted && paired != null
+          ? _Shell(
+              initiallyPaired: paired,
+              onFramePaired: _rememberDevicePairing,
+              onDarkModeChanged: (enabled) => setState(() {
+                _themeMode = enabled ? ThemeMode.dark : ThemeMode.light;
+              }),
+            )
+          : OnboardingFlow(
+              showPairing: _privacyAccepted,
+              onAccept: _confirmWelcome,
+              onPaired: _finishingPairing ? null : () => _completePairing(true),
+              onSkip: _finishingPairing ? null : () => _completePairing(false),
+            ),
     );
   }
 }
 
-class _Shell extends StatefulWidget {
-  const _Shell({required this.onDarkModeChanged});
+enum _DemoAction { paired, unpaired, onboarding }
 
+class _Shell extends StatefulWidget {
+  const _Shell({
+    required this.initiallyPaired,
+    required this.onFramePaired,
+    required this.onDarkModeChanged,
+  });
+
+  final bool initiallyPaired;
+  final VoidCallback onFramePaired;
   final ValueChanged<bool> onDarkModeChanged;
 
   @override
@@ -61,8 +176,8 @@ class _Shell extends StatefulWidget {
 }
 
 class _ShellState extends State<_Shell> {
-  final _frame = DemoFrame();
-  int _index = 0;
+  late final _frame = DemoFrame()..preview(paired: widget.initiallyPaired);
+  late int _index = widget.initiallyPaired ? 0 : 2;
 
   @override
   void dispose() {
@@ -71,6 +186,44 @@ class _ShellState extends State<_Shell> {
   }
 
   void _navigate(int index) => setState(() => _index = index);
+
+  void _selectDemoAction(_DemoAction action) {
+    switch (action) {
+      case _DemoAction.paired:
+      case _DemoAction.unpaired:
+        final paired = action == _DemoAction.paired;
+        _frame.preview(paired: paired);
+        _navigate(paired ? 0 : 2);
+      case _DemoAction.onboarding:
+        _previewOnboarding();
+    }
+  }
+
+  void _previewOnboarding() {
+    var showPairing = false;
+    Navigator.of(context).push<void>(
+      MaterialPageRoute(
+        builder: (routeContext) {
+          void close() {
+            if (routeContext.mounted &&
+                ModalRoute.isCurrentOf(routeContext) == true) {
+              Navigator.of(routeContext).pop();
+            }
+          }
+
+          return StatefulBuilder(
+            builder: (_, setPreviewState) => OnboardingFlow(
+              showPairing: showPairing,
+              onAccept: (_) async => setPreviewState(() => showPairing = true),
+              onPaired: close,
+              onSkip: close,
+              onClose: close,
+            ),
+          );
+        },
+      ),
+    );
+  }
 
   @override
   Widget build(BuildContext context) {
@@ -100,23 +253,29 @@ class _ShellState extends State<_Shell> {
             child: ListenableBuilder(
               listenable: _frame,
               builder: (context, _) {
-                final demoMenu = PopupMenuButton<bool>(
+                final demoMenu = PopupMenuButton<_DemoAction>(
                   icon: const Icon(Icons.science_outlined),
                   tooltip: '切换演示状态',
-                  onSelected: (paired) {
-                    _frame.preview(paired: paired);
-                    _navigate(paired ? 0 : 2);
-                  },
+                  onSelected: _selectDemoAction,
                   itemBuilder: (_) => const [
-                    PopupMenuItem(value: true, child: Text('预览已配对状态')),
-                    PopupMenuItem(value: false, child: Text('预览首次配对')),
+                    PopupMenuItem(
+                      value: _DemoAction.paired,
+                      child: Text('预览已配对状态'),
+                    ),
+                    PopupMenuItem(
+                      value: _DemoAction.unpaired,
+                      child: Text('预览未配对状态'),
+                    ),
+                    PopupMenuItem(
+                      value: _DemoAction.onboarding,
+                      child: Text('预览 OOBE'),
+                    ),
                   ],
                 );
                 if (_index == 0) {
                   return HomePage(
                     frame: _frame,
                     openHistory: () => _navigate(1),
-                    openSettings: () => _navigate(2),
                     demoMenu: demoMenu,
                   );
                 }
@@ -127,6 +286,7 @@ class _ShellState extends State<_Shell> {
                   frame: _frame,
                   demoMenu: demoMenu,
                   onDarkModeChanged: widget.onDarkModeChanged,
+                  onPaired: widget.onFramePaired,
                 );
               },
             ),
