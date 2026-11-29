@@ -3,7 +3,7 @@ import 'dart:async';
 import 'package:flutter/material.dart';
 
 import 'demo_data.dart';
-import 'frame_pairing.dart';
+import 'onboarding_page.dart';
 import 'network_access.dart';
 import 'recognition_schedule_card.dart';
 import 'ui.dart';
@@ -36,7 +36,7 @@ class FramePage extends StatelessWidget {
           _FrameOverviewCard(
             frame: frame,
             now: DateTime.now(),
-            onConnect: () => _connect(context),
+            onConnect: () => _pair(context),
           ),
         const _SettingsSectionHeader(title: '位置与隐私'),
         if (paired) ...[_LocationCard(frame: frame), const SizedBox(height: 8)],
@@ -96,6 +96,18 @@ class FramePage extends StatelessWidget {
         ],
       ),
     );
+  }
+
+  Future<void> _pair(BuildContext context) async {
+    final paired = await Navigator.of(context).push<bool>(
+      MaterialPageRoute(
+        builder: (routeContext) => DevicePairingPage(
+          showBack: true,
+          onPaired: () => Navigator.of(routeContext).pop(true),
+        ),
+      ),
+    );
+    if (paired == true && context.mounted) _connect(context);
   }
 
   void _connect(BuildContext context) {
@@ -359,7 +371,14 @@ class _FrameOverviewCard extends StatelessWidget {
                 ],
               )
             else
-              FramePairingActions(onPaired: onConnect),
+              Align(
+                alignment: AlignmentDirectional.centerStart,
+                child: FilledButton.tonalIcon(
+                  onPressed: onConnect,
+                  icon: const Icon(Icons.bluetooth_searching_rounded, size: 18),
+                  label: const Text('配对相框'),
+                ),
+              ),
           ],
         ),
       ),

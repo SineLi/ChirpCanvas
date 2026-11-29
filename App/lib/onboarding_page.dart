@@ -1,9 +1,6 @@
-import 'dart:async';
-
 import 'package:flutter/material.dart';
 import 'package:mobile_scanner/mobile_scanner.dart';
 
-import 'demo_data.dart';
 import 'frame_pairing.dart';
 import 'privacy_policy.dart';
 
@@ -165,13 +162,17 @@ class DevicePairingPage extends StatefulWidget {
   const DevicePairingPage({
     super.key,
     required this.onPaired,
-    required this.onSkip,
+    this.onSkip,
     this.onClose,
+    this.showBack = false,
+    this.transport = const DemoFramePairingTransport(),
   });
 
   final VoidCallback? onPaired;
   final VoidCallback? onSkip;
   final VoidCallback? onClose;
+  final bool showBack;
+  final FramePairingTransport transport;
 
   @override
   State<DevicePairingPage> createState() => _DevicePairingPageState();
@@ -179,17 +180,47 @@ class DevicePairingPage extends StatefulWidget {
 
 class _DevicePairingPageState extends State<DevicePairingPage> {
   _PairingMethod _method = _PairingMethod.nearby;
-  bool _invalidCode = false;
+  bool _connecting = false;
+  String? _failure;
+
+  Future<void> _pair(PairingCandidate candidate) async {
+    if (_connecting || widget.onPaired == null) return;
+    setState(() {
+      _connecting = true;
+      _failure = null;
+    });
+    String? error;
+    try {
+      await widget.transport.pair(candidate);
+    } on FramePairingFailure catch (failure) {
+      error = failure.message;
+    } catch (_) {
+      error = FramePairingFailure.connectionFailed.message;
+    }
+    if (!mounted) return;
+    if (error == null) {
+      widget.onPaired?.call();
+    } else {
+      setState(() {
+        _connecting = false;
+        _failure = error;
+      });
+    }
+  }
 
   void _onCodeDetected(BarcodeCapture capture) {
-    if (_method != _PairingMethod.qrCode || widget.onPaired == null) return;
-    final codes = capture.barcodes.where(
-      (code) => code.format == BarcodeFormat.qrCode,
-    );
-    if (codes.any((code) => code.rawValue == DemoFrame.pairingCode)) {
-      widget.onPaired?.call();
-    } else if (!_invalidCode && codes.isNotEmpty) {
-      setState(() => _invalidCode = true);
+    if (!mounted || _connecting || _method != _PairingMethod.qrCode) return;
+    for (final code in capture.barcodes) {
+      if (code.format != BarcodeFormat.qrCode || code.rawValue == null) {
+        continue;
+      }
+      final candidate = widget.transport.fromCode(code.rawValue!);
+      if (candidate != null) {
+        _pair(candidate);
+        return;
+      }
+      const invalidCode = '未识别为相框配对码，请重试。';
+      if (_failure == null) setState(() => _failure = invalidCode);
     }
   }
 
@@ -200,21 +231,35 @@ class _DevicePairingPageState extends State<DevicePairingPage> {
     return _OnboardingLayout(
       title: '配对相框',
       onClose: widget.onClose,
-      footer: TextButton(onPressed: widget.onSkip, child: const Text('稍后配对')),
+      showBack: widget.showBack,
+      footer: widget.onSkip == null
+          ? null
+          : TextButton(onPressed: widget.onSkip, child: const Text('稍后配对')),
       centeredChild: useQr
           ? Column(
               mainAxisSize: MainAxisSize.min,
               children: [
                 ConstrainedBox(
                   constraints: const BoxConstraints(maxWidth: 344),
-                  child: FramePairingCamera(onDetect: _onCodeDetected),
+                  child: _connecting
+                      ? const AspectRatio(
+                          aspectRatio: 1,
+                          child: Card.filled(
+                            child: Center(
+                              child: CircularProgressIndicator(
+                                semanticsLabel: '正在连接并配对',
+                              ),
+                            ),
+                          ),
+                        )
+                      : FramePairingCamera(onDetect: _onCodeDetected),
                 ),
                 const SizedBox(height: 12),
                 Text(
-                  _invalidCode ? '未识别为相框配对码，请重试。' : '将相框上的配对二维码对准取景框。',
+                  _failure ?? (_connecting ? '正在连接并配对…' : '将相框上的配对二维码对准取景框。'),
                   textAlign: TextAlign.center,
                   style: theme.textTheme.bodyMedium?.copyWith(
-                    color: _invalidCode
+                    color: _failure != null
                         ? theme.colorScheme.error
                         : theme.colorScheme.onSurfaceVariant,
                   ),
@@ -238,94 +283,30 @@ class _DevicePairingPageState extends State<DevicePairingPage> {
           ],
           showSelectedIcon: false,
           selected: {_method},
-          onSelectionChanged: widget.onPaired == null
+          onSelectionChanged: _connecting || widget.onPaired == null
               ? null
               : (selected) => setState(() {
                   _method = selected.single;
-                  _invalidCode = false;
+                  _failure = null;
                 }),
         ),
         if (!useQr) ...[
           const SizedBox(height: 24),
-          _NearbyFramesCard(onPaired: widget.onPaired),
+          if (_failure case final String failure)
+            Padding(
+              padding: const EdgeInsets.only(bottom: 12),
+              child: Text(
+                failure,
+                style: TextStyle(color: theme.colorScheme.error),
+              ),
+            ),
+          NearbyFramesCard(
+            transport: widget.transport,
+            onCandidate: widget.onPaired == null ? null : _pair,
+            connecting: _connecting,
+          ),
         ],
       ],
-    );
-  }
-}
-
-class _NearbyFramesCard extends StatefulWidget {
-  const _NearbyFramesCard({required this.onPaired});
-
-  final VoidCallback? onPaired;
-
-  @override
-  State<_NearbyFramesCard> createState() => _NearbyFramesCardState();
-}
-
-class _NearbyFramesCardState extends State<_NearbyFramesCard> {
-  Timer? _scan;
-
-  Timer _startDemoScan() => Timer(
-    const Duration(milliseconds: 750),
-    () => setState(() => _scan = null),
-  );
-
-  @override
-  void initState() {
-    super.initState();
-    _scan = _startDemoScan();
-  }
-
-  @override
-  void dispose() {
-    _scan?.cancel();
-    super.dispose();
-  }
-
-  @override
-  Widget build(BuildContext context) {
-    final scanning = _scan != null;
-    return Card.outlined(
-      margin: EdgeInsets.zero,
-      clipBehavior: Clip.antiAlias,
-      semanticContainer: false,
-      child: Column(
-        children: [
-          Padding(
-            padding: const EdgeInsetsDirectional.only(start: 16, end: 4),
-            child: Row(
-              children: [
-                Expanded(
-                  child: Text(
-                    '附近设备',
-                    style: Theme.of(context).textTheme.labelLarge,
-                  ),
-                ),
-                IconButton(
-                  onPressed: scanning || widget.onPaired == null
-                      ? null
-                      : () => setState(() => _scan = _startDemoScan()),
-                  tooltip: '重新搜索',
-                  icon: const Icon(Icons.refresh_rounded),
-                ),
-              ],
-            ),
-          ),
-          if (scanning)
-            const LinearProgressIndicator()
-          else
-            const Divider(height: 4),
-          if (scanning)
-            const ListTile(
-              minTileHeight: 72,
-              leading: Icon(Icons.bluetooth_searching_rounded),
-              title: Text('正在搜索附近设备…'),
-            )
-          else
-            NearbyDemoFrameTile(onTap: widget.onPaired),
-        ],
-      ),
     );
   }
 }
