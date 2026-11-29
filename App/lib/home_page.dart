@@ -15,11 +15,13 @@ class HomePage extends StatefulWidget {
     super.key,
     required this.frame,
     required this.openHistory,
+    required this.openSettings,
     required this.demoMenu,
   });
 
   final DemoFrame frame;
   final VoidCallback openHistory;
+  final VoidCallback openSettings;
   final Widget demoMenu;
 
   @override
@@ -29,18 +31,24 @@ class HomePage extends StatefulWidget {
 class _HomePageState extends State<HomePage> {
   DateTime _now = DateTime.now();
   int? _selectedHour;
-  late final Timer _clock;
+  late Timer _clock;
 
   @override
   void initState() {
     super.initState();
-    // Refresh the time marker even while the simulated frame is idle.
-    _clock = Timer.periodic(const Duration(minutes: 1), (_) {
+    _scheduleClockTick();
+  }
+
+  void _scheduleClockTick() {
+    const minute = Duration.millisecondsPerMinute;
+    final elapsed = DateTime.now().millisecondsSinceEpoch % minute;
+    _clock = Timer(Duration(milliseconds: minute - elapsed), () {
       final now = DateTime.now();
       setState(() {
         if (!DateUtils.isSameDay(_now, now)) _selectedHour = null;
         _now = now;
       });
+      _scheduleClockTick();
     });
   }
 
@@ -151,6 +159,20 @@ class _HomePageState extends State<HomePage> {
                   selectedHour: selectedHour,
                   onHourSelected: _selectHour,
                 ),
+                if (!frame.isConnected) ...[
+                  const SizedBox(height: 10),
+                  Card.outlined(
+                    child: ListTile(
+                      title: Text(switch (connection) {
+                        DemoConnection.unpaired => '配对相框后可同步识别记录',
+                        DemoConnection.pairingError => '配对信息失效，请重新配对',
+                        _ => '未收到相框信号',
+                      }),
+                      trailing: const Icon(Icons.chevron_right_rounded),
+                      onTap: widget.openSettings,
+                    ),
+                  ),
+                ],
                 const SizedBox(height: 20),
                 Padding(
                   padding: const EdgeInsets.symmetric(horizontal: 4),
@@ -164,6 +186,12 @@ class _HomePageState extends State<HomePage> {
                           style: theme.textTheme.titleLarge,
                         ),
                       ),
+                      if (frame.isConnected &&
+                          MediaQuery.sizeOf(context).width >= 800)
+                        TextButton(
+                          onPressed: frame.isSyncing ? null : frame.syncHistory,
+                          child: const Text('同步记录'),
+                        ),
                       TextButton(
                         onPressed: widget.openHistory,
                         child: const Text('查看历史'),

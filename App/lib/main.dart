@@ -18,6 +18,7 @@ const _privacyVersionKey = 'accepted_privacy_policy_version';
 const _startupPairingKey = 'first_launch_device_paired';
 const _locationPendingKey = 'first_launch_location_pending';
 const _locationKey = 'frame_location_id';
+const _darkModeKey = 'dark_mode';
 
 Future<void> main() async {
   WidgetsFlutterBinding.ensureInitialized();
@@ -52,7 +53,9 @@ class ChirpCanvasApp extends StatefulWidget {
 }
 
 class _ChirpCanvasAppState extends State<ChirpCanvasApp> {
-  ThemeMode _themeMode = ThemeMode.light;
+  late ThemeMode _themeMode = widget.preferences?.getBool(_darkModeKey) == true
+      ? ThemeMode.dark
+      : ThemeMode.light;
   late bool _privacyAccepted =
       widget.preferences?.getInt(_privacyVersionKey) == privacyPolicyVersion;
   late bool? _startupPaired = widget.preferences?.getBool(_startupPairingKey);
@@ -160,6 +163,13 @@ class _ChirpCanvasAppState extends State<ChirpCanvasApp> {
     );
   }
 
+  Future<void> _setDarkMode(bool enabled) async {
+    setState(() => _themeMode = enabled ? ThemeMode.dark : ThemeMode.light);
+    await _savePreference(
+      (preferences) => preferences.setBool(_darkModeKey, enabled),
+    );
+  }
+
   ThemeData _theme(Brightness brightness) => ThemeData(
     useMaterial3: true,
     colorScheme: ColorScheme.fromSeed(
@@ -175,7 +185,8 @@ class _ChirpCanvasAppState extends State<ChirpCanvasApp> {
       title: 'ChirpCanvas',
       debugShowCheckedModeBanner: false,
       localizationsDelegates: GlobalMaterialLocalizations.delegates,
-      supportedLocales: const [Locale('zh', 'CN'), Locale('en')],
+      locale: const Locale('zh', 'CN'),
+      supportedLocales: const [Locale('zh', 'CN')],
       theme: _theme(Brightness.light),
       darkTheme: _theme(Brightness.dark),
       themeMode: _themeMode,
@@ -191,9 +202,7 @@ class _ChirpCanvasAppState extends State<ChirpCanvasApp> {
               location: _location,
               onLocationChanged: _setLocation,
               onFramePaired: _rememberDevicePairing,
-              onDarkModeChanged: (enabled) => setState(() {
-                _themeMode = enabled ? ThemeMode.dark : ThemeMode.light;
-              }),
+              onDarkModeChanged: _setDarkMode,
             )
           : OnboardingFlow(
               step: !_privacyAccepted
@@ -251,7 +260,11 @@ class _ShellState extends State<_Shell> {
     super.dispose();
   }
 
-  void _navigate(int index) => setState(() => _index = index);
+  void _navigate(int index) {
+    if (_index == index) return;
+    FocusManager.instance.primaryFocus?.unfocus();
+    setState(() => _index = index);
+  }
 
   void _selectDemoAction(_DemoAction action) {
     switch (action) {
@@ -367,22 +380,34 @@ class _ShellState extends State<_Shell> {
                     ),
                   ],
                 );
-                if (_index == 0) {
-                  return HomePage(
+                final pages = [
+                  HomePage(
                     frame: _frame,
                     openHistory: () => _navigate(1),
+                    openSettings: () => _navigate(2),
                     demoMenu: demoMenu,
-                  );
-                }
-                if (_index == 1) {
-                  return HistoryPage(frame: _frame, demoMenu: demoMenu);
-                }
-                return FramePage(
-                  frame: _frame,
-                  demoMenu: demoMenu,
-                  onDarkModeChanged: widget.onDarkModeChanged,
-                  onPaired: widget.onFramePaired,
-                  onLocationChanged: widget.onLocationChanged,
+                  ),
+                  HistoryPage(frame: _frame, demoMenu: demoMenu),
+                  FramePage(
+                    frame: _frame,
+                    demoMenu: demoMenu,
+                    onDarkModeChanged: widget.onDarkModeChanged,
+                    onPaired: widget.onFramePaired,
+                    onLocationChanged: widget.onLocationChanged,
+                  ),
+                ];
+                return IndexedStack(
+                  index: _index,
+                  children: [
+                    for (final (index, page) in pages.indexed)
+                      TickerMode(
+                        enabled: index == _index,
+                        child: ExcludeFocus(
+                          excluding: index != _index,
+                          child: page,
+                        ),
+                      ),
+                  ],
                 );
               },
             ),

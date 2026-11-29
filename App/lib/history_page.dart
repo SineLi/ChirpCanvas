@@ -35,30 +35,44 @@ class _HistoryPageState extends State<HistoryPage>
     ..addListener(_unfocusSearchOnTabChange);
   final _search = TextEditingController();
   final _searchFocus = FocusNode();
+  final _speciesSearch = TextEditingController();
+  final _speciesSearchFocus = FocusNode();
   _Range _range = _Range.today;
   DateTimeRange? _custom;
   bool _searchOpen = false;
+  bool _speciesSearchOpen = false;
 
   void _unfocusSearchOnTabChange() {
-    if (_tabs.index != 0) _searchFocus.unfocus();
+    if (_tabs.index == 0) {
+      _speciesSearchFocus.unfocus();
+    } else {
+      _searchFocus.unfocus();
+    }
   }
 
   void _toggleSearch(BuildContext headerContext, bool listScrolled) {
-    if (_searchOpen) {
-      _searchFocus.unfocus();
-      _search.clear();
+    final onLog = _tabs.index == 0;
+    final open = onLog ? _searchOpen : _speciesSearchOpen;
+    final search = onLog ? _search : _speciesSearch;
+    final focus = onLog ? _searchFocus : _speciesSearchFocus;
+    if (open) {
+      focus.unfocus();
+      search.clear();
     } else if (listScrolled) {
-      // Return to the filters within the list while keeping the header pinned.
       final scroll = headerContext
           .findAncestorStateOfType<NestedScrollViewState>();
       scroll?.innerController.jumpTo(0);
     }
-    setState(() => _searchOpen = !_searchOpen);
-    if (_searchOpen) {
+    setState(() {
+      if (onLog) {
+        _searchOpen = !open;
+      } else {
+        _speciesSearchOpen = !open;
+      }
+    });
+    if (!open) {
       WidgetsBinding.instance.addPostFrameCallback((_) {
-        if (mounted && _tabs.index == 0 && _searchOpen) {
-          _searchFocus.requestFocus();
-        }
+        if (mounted && (_tabs.index == 0) == onLog) focus.requestFocus();
       });
     }
   }
@@ -89,16 +103,16 @@ class _HistoryPageState extends State<HistoryPage>
         key: const PageStorageKey('history'),
         headerSliverBuilder: (context, innerBoxIsScrolled) {
           final onLog = _tabs.index == 0;
+          final searchOpen = onLog ? _searchOpen : _speciesSearchOpen;
           final actions = [
             widget.demoMenu,
-            if (onLog)
-              IconButton(
-                tooltip: _searchOpen ? '关闭搜索' : '搜索识别记录',
-                onPressed: () => _toggleSearch(context, innerBoxIsScrolled),
-                icon: Icon(
-                  _searchOpen ? Icons.search_off_rounded : Icons.search_rounded,
-                ),
+            IconButton(
+              tooltip: searchOpen ? '关闭搜索' : (onLog ? '搜索识别记录' : '搜索我的鸟种'),
+              onPressed: () => _toggleSearch(context, innerBoxIsScrolled),
+              icon: Icon(
+                searchOpen ? Icons.search_off_rounded : Icons.search_rounded,
               ),
+            ),
           ];
           final tabs = TabBar(
             controller: _tabs,
@@ -130,7 +144,11 @@ class _HistoryPageState extends State<HistoryPage>
             builder: (context, value, _) =>
                 _buildLog(context, log, value.text.trim()),
           ),
-          _buildSpecies(log),
+          ValueListenableBuilder(
+            valueListenable: _speciesSearch,
+            builder: (context, value, _) =>
+                _buildSpecies(log, value.text.trim().toLowerCase()),
+          ),
         ],
       ),
     );
@@ -158,44 +176,11 @@ class _HistoryPageState extends State<HistoryPage>
       SliverToBoxAdapter(
         child: PageContent(
           children: [
-            AnimatedSize(
-              alignment: Alignment.topCenter,
-              duration: const Duration(milliseconds: 200),
-              curve: Curves.easeOutCubic,
-              child: _searchOpen
-                  ? Padding(
-                      padding: const EdgeInsets.only(bottom: 8),
-                      child: SearchBar(
-                        controller: _search,
-                        focusNode: _searchFocus,
-
-                        hintText: '搜索鸟名或学名',
-                        leading: const Icon(Icons.search),
-                        textInputAction: TextInputAction.search,
-                        onSubmitted: (_) => _searchFocus.unfocus(),
-                        trailing: [
-                          if (_search.text.isNotEmpty)
-                            IconButton(
-                              tooltip: '清除搜索',
-                              icon: const Icon(Icons.close_rounded, size: 20),
-                              onPressed: () {
-                                _search.clear();
-                                _searchFocus.requestFocus();
-                              },
-                            ),
-                        ],
-                        elevation: const WidgetStatePropertyAll(0),
-                        shape: WidgetStatePropertyAll(
-                          RoundedRectangleBorder(
-                            borderRadius: BorderRadius.circular(12),
-                          ),
-                        ),
-                        backgroundColor: WidgetStatePropertyAll(
-                          theme.colorScheme.surfaceContainerHigh,
-                        ),
-                      ),
-                    )
-                  : const SizedBox.shrink(),
+            _searchField(
+              context,
+              open: _searchOpen,
+              search: _search,
+              focus: _searchFocus,
             ),
             Wrap(
               spacing: 8,
@@ -251,6 +236,50 @@ class _HistoryPageState extends State<HistoryPage>
     ]);
   }
 
+  Widget _searchField(
+    BuildContext context, {
+    required bool open,
+    required TextEditingController search,
+    required FocusNode focus,
+  }) => AnimatedSize(
+    alignment: Alignment.topCenter,
+    duration: MediaQuery.disableAnimationsOf(context)
+        ? Duration.zero
+        : const Duration(milliseconds: 200),
+    curve: Curves.easeOutCubic,
+    child: open
+        ? Padding(
+            padding: const EdgeInsets.only(bottom: 8),
+            child: SearchBar(
+              controller: search,
+              focusNode: focus,
+              hintText: '搜索鸟名或学名',
+              leading: const Icon(Icons.search),
+              textInputAction: TextInputAction.search,
+              onSubmitted: (_) => focus.unfocus(),
+              trailing: [
+                if (search.text.isNotEmpty)
+                  IconButton(
+                    tooltip: '清除搜索',
+                    icon: const Icon(Icons.close_rounded, size: 20),
+                    onPressed: () {
+                      search.clear();
+                      focus.requestFocus();
+                    },
+                  ),
+              ],
+              elevation: const WidgetStatePropertyAll(0),
+              shape: WidgetStatePropertyAll(
+                RoundedRectangleBorder(borderRadius: BorderRadius.circular(12)),
+              ),
+              backgroundColor: WidgetStatePropertyAll(
+                Theme.of(context).colorScheme.surfaceContainerHigh,
+              ),
+            ),
+          )
+        : const SizedBox.shrink(),
+  );
+
   bool _matches(BirdSpecies bird, String query) =>
       bird.label.toLowerCase().contains(query) ||
       bird.scientificName.toLowerCase().contains(query) ||
@@ -261,25 +290,42 @@ class _HistoryPageState extends State<HistoryPage>
     _tabs.dispose();
     _searchFocus.dispose();
     _search.dispose();
+    _speciesSearchFocus.dispose();
+    _speciesSearch.dispose();
     super.dispose();
   }
 
-  Widget _buildSpecies(DetectionLog log) {
-    final species = log.firstBySpecies.values.toList()
-      ..sort((a, b) {
-        final byTime = b.time.compareTo(a.time);
-        return byTime == 0
-            ? a.bird.deploymentIndex.compareTo(b.bird.deploymentIndex)
-            : byTime;
-      });
+  Widget _buildSpecies(DetectionLog log, String query) {
+    final species =
+        log.firstBySpecies.values
+            .where((entry) => _matches(entry.bird, query))
+            .toList()
+          ..sort((a, b) {
+            final byTime = b.time.compareTo(a.time);
+            return byTime == 0
+                ? a.bird.deploymentIndex.compareTo(b.bird.deploymentIndex)
+                : byTime;
+          });
     return Builder(
       builder: (context) => _historyScroll(context, 'history-species', [
         SliverToBoxAdapter(
           child: PageContent(
             children: [
-              Text('已发现 ${species.length} / ${deploymentSpecies.length} 种'),
+              _searchField(
+                context,
+                open: _speciesSearchOpen,
+                search: _speciesSearch,
+                focus: _speciesSearchFocus,
+              ),
+              Text(
+                '已发现 ${log.firstBySpecies.length} / ${deploymentSpecies.length} 种',
+              ),
               if (species.isEmpty)
-                const Card.outlined(child: ListTile(title: Text('暂无已识别鸟种'))),
+                Card.outlined(
+                  child: ListTile(
+                    title: Text(query.isEmpty ? '暂无已识别鸟种' : '没有符合条件的鸟种'),
+                  ),
+                ),
             ],
           ),
         ),

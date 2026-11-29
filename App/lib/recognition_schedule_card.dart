@@ -234,15 +234,18 @@ class _RecognitionScheduleDetails extends StatelessWidget {
           title: Text('识别时间'),
           expandedHeight: pageAppBarExpandedHeight,
         ),
-        SliverToBoxAdapter(
-          child: PageContent(
-            children: [
-              ListenableBuilder(
-                listenable: frame,
-                builder: (context, _) =>
-                    _RecognitionScheduleEditor(frame: frame),
-              ),
-            ],
+        SliverSafeArea(
+          top: false,
+          sliver: SliverToBoxAdapter(
+            child: PageContent(
+              children: [
+                ListenableBuilder(
+                  listenable: frame,
+                  builder: (context, _) =>
+                      _RecognitionScheduleEditor(frame: frame),
+                ),
+              ],
+            ),
           ),
         ),
       ],
@@ -268,6 +271,14 @@ class _RecognitionScheduleEditor extends StatelessWidget {
           crossAxisAlignment: CrossAxisAlignment.stretch,
           children: [
             Text('每日安排', style: theme.textTheme.titleLarge),
+            if (!canEdit)
+              const ListTile(
+                contentPadding: EdgeInsets.zero,
+                leading: Icon(Icons.info_outline_rounded),
+                title: Text('相框未连接，重新连接后可编辑安排。'),
+              ),
+            const SizedBox(height: 12),
+            _RecognitionCoverage(frame: frame),
             const SizedBox(height: 12),
             SegmentedButton<RecognitionScheduleMode>(
               expandedInsets: EdgeInsets.zero,
@@ -290,6 +301,16 @@ class _RecognitionScheduleEditor extends StatelessWidget {
                   : null,
             ),
             const SizedBox(height: 8),
+            if (windows.isEmpty)
+              Padding(
+                padding: const EdgeInsets.symmetric(vertical: 10),
+                child: Text(
+                  mode == RecognitionScheduleMode.recognizeWithin
+                      ? '未添加识别时段，计划全天暂停。'
+                      : '未添加暂停时段，计划全天识别。',
+                  style: theme.textTheme.bodyMedium,
+                ),
+              ),
             for (final (index, window) in windows.indexed)
               ListTile(
                 dense: true,
@@ -324,10 +345,10 @@ class _RecognitionScheduleEditor extends StatelessWidget {
   }
 
   Future<void> _editWindow(BuildContext context, [int? index]) async {
-    final windows = [...frame.recognitionWindows];
+    final mode = frame.recognitionScheduleMode;
     final initial = index != null
-        ? windows[index]
-        : switch (frame.recognitionScheduleMode) {
+        ? frame.recognitionWindows[index]
+        : switch (mode) {
             RecognitionScheduleMode.pauseWithin => const RecognitionWindow(
               TimeOfDay(hour: 22, minute: 0),
               TimeOfDay(hour: 7, minute: 0),
@@ -417,10 +438,29 @@ class _RecognitionScheduleEditor extends StatelessWidget {
       ),
     );
     if (window == null || !context.mounted) return;
-    if (index == null) {
+    if (!frame.isConnected) {
+      showFeedback(context, '相框已断开，时段未保存。');
+      return;
+    }
+    final windows = [...frame.recognitionWindows];
+    final target = index == null ? null : windows.indexOf(initial);
+    if (frame.recognitionScheduleMode != mode || target == -1) {
+      showFeedback(context, '识别安排已变更，请重新编辑。');
+      return;
+    }
+    if (windows.indexed.any(
+      (item) =>
+          item.$1 != target &&
+          item.$2.start == window.start &&
+          item.$2.end == window.end,
+    )) {
+      showFeedback(context, '已存在相同的时段。');
+      return;
+    }
+    if (target == null) {
       windows.add(window);
     } else {
-      windows[index] = window;
+      windows[target] = window;
     }
     frame.setRecognitionSchedule(windows);
   }
