@@ -5,6 +5,7 @@ import 'package:mobile_scanner/mobile_scanner.dart';
 import 'package:shared_preferences/shared_preferences.dart';
 
 import 'demo_data.dart';
+import 'frame_location.dart';
 import 'frame_page.dart';
 import 'history_page.dart';
 import 'home_page.dart';
@@ -15,6 +16,8 @@ import 'privacy_policy.dart';
 const _networkPreferenceKey = 'allow_app_network';
 const _privacyVersionKey = 'accepted_privacy_policy_version';
 const _startupPairingKey = 'first_launch_device_paired';
+const _locationPendingKey = 'first_launch_location_pending';
+const _locationKey = 'frame_location_id';
 
 Future<void> main() async {
   WidgetsFlutterBinding.ensureInitialized();
@@ -56,7 +59,13 @@ class _ChirpCanvasAppState extends State<ChirpCanvasApp> {
   late bool _allowNetwork =
       _privacyAccepted &&
       (widget.preferences?.getBool(_networkPreferenceKey) ?? false);
+  late bool _locationPending =
+      widget.preferences?.getBool(_locationPendingKey) ?? false;
+  late FrameLocation? _location = FrameLocation.forId(
+    widget.preferences?.getString(_locationKey),
+  );
   bool _finishingPairing = false;
+  bool _finishingLocation = false;
   bool _savingNetworkSetting = false;
   bool _networkSaveFailed = false;
 
@@ -104,9 +113,45 @@ class _ChirpCanvasAppState extends State<ChirpCanvasApp> {
     if (_finishingPairing) return;
     setState(() => _finishingPairing = true);
     await _savePreference(
-      (preferences) => preferences.setBool(_startupPairingKey, paired),
+      (preferences) => paired
+          ? preferences.setBool(_locationPendingKey, true)
+          : preferences.setBool(_startupPairingKey, false),
     );
-    if (mounted) setState(() => _startupPaired = paired);
+    if (!mounted) return;
+    setState(() {
+      _startupPaired = paired;
+      _locationPending = paired;
+      _finishingPairing = false;
+    });
+  }
+
+  Future<void> _setLocation(FrameLocation? location) async {
+    setState(() => _location = location);
+    await _savePreference(
+      (preferences) => location == null
+          ? preferences.remove(_locationKey)
+          : preferences.setString(_locationKey, location.id),
+    );
+  }
+
+  Future<void> _finishLocation() async {
+    if (_finishingLocation) return;
+    setState(() => _finishingLocation = true);
+    final saved = await _savePreference(
+      (preferences) => preferences.setBool(_startupPairingKey, true),
+    );
+    if (saved) {
+      await _savePreference(
+        (preferences) => preferences.remove(_locationPendingKey),
+      );
+    }
+    if (mounted) {
+      setState(() {
+        _startupPaired = true;
+        _locationPending = false;
+        _finishingLocation = false;
+      });
+    }
   }
 
   Future<void> _rememberDevicePairing() async {
@@ -140,16 +185,25 @@ class _ChirpCanvasAppState extends State<ChirpCanvasApp> {
         saveFailed: _networkSaveFailed,
         child: child!,
       ),
-      home: _privacyAccepted && paired != null
+      home: _privacyAccepted && !_locationPending && paired != null
           ? _Shell(
               initiallyPaired: paired,
+              location: _location,
+              onLocationChanged: _setLocation,
               onFramePaired: _rememberDevicePairing,
               onDarkModeChanged: (enabled) => setState(() {
                 _themeMode = enabled ? ThemeMode.dark : ThemeMode.light;
               }),
             )
           : OnboardingFlow(
-              showPairing: _privacyAccepted,
+              step: !_privacyAccepted
+                  ? OnboardingStep.welcome
+                  : _locationPending
+                  ? OnboardingStep.location
+                  : OnboardingStep.pairing,
+              location: _location,
+              onLocationChanged: _finishingLocation ? null : _setLocation,
+              onLocationDone: _finishingLocation ? null : _finishLocation,
               onAccept: _confirmWelcome,
               onPaired: _finishingPairing ? null : () => _completePairing(true),
               onSkip: _finishingPairing ? null : () => _completePairing(false),
@@ -158,16 +212,27 @@ class _ChirpCanvasAppState extends State<ChirpCanvasApp> {
   }
 }
 
-enum _DemoAction { paired, unpaired, onboarding }
+enum _DemoAction {
+  paired,
+  unpaired,
+  noSignal,
+  pairingError,
+  deviceWarnings,
+  onboarding,
+}
 
 class _Shell extends StatefulWidget {
   const _Shell({
     required this.initiallyPaired,
+    required this.location,
+    required this.onLocationChanged,
     required this.onFramePaired,
     required this.onDarkModeChanged,
   });
 
   final bool initiallyPaired;
+  final FrameLocation? location;
+  final ValueChanged<FrameLocation?> onLocationChanged;
   final VoidCallback onFramePaired;
   final ValueChanged<bool> onDarkModeChanged;
 
@@ -176,7 +241,8 @@ class _Shell extends StatefulWidget {
 }
 
 class _ShellState extends State<_Shell> {
-  late final _frame = DemoFrame()..preview(paired: widget.initiallyPaired);
+  late final _frame = DemoFrame()
+    ..preview(paired: widget.initiallyPaired, savedLocation: widget.location);
   late int _index = widget.initiallyPaired ? 0 : 2;
 
   @override
@@ -192,15 +258,26 @@ class _ShellState extends State<_Shell> {
       case _DemoAction.paired:
       case _DemoAction.unpaired:
         final paired = action == _DemoAction.paired;
-        _frame.preview(paired: paired);
+        _frame.preview(paired: paired, savedLocation: widget.location);
         _navigate(paired ? 0 : 2);
+      case _DemoAction.noSignal:
+      case _DemoAction.pairingError:
+        _frame.preview(paired: true, savedLocation: widget.location);
+        _frame.disconnect(pairingRejected: action == _DemoAction.pairingError);
+        _navigate(2);
+      case _DemoAction.deviceWarnings:
+        _frame.preview(paired: true, savedLocation: widget.location);
+        _frame.lastTimeSyncedAt = null;
+        _frame.storageError = true;
+        _navigate(2);
       case _DemoAction.onboarding:
         _previewOnboarding();
     }
   }
 
   void _previewOnboarding() {
-    var showPairing = false;
+    var step = OnboardingStep.welcome;
+    FrameLocation? location;
     Navigator.of(context).push<void>(
       MaterialPageRoute(
         builder: (routeContext) {
@@ -213,9 +290,15 @@ class _ShellState extends State<_Shell> {
 
           return StatefulBuilder(
             builder: (_, setPreviewState) => OnboardingFlow(
-              showPairing: showPairing,
-              onAccept: (_) async => setPreviewState(() => showPairing = true),
-              onPaired: close,
+              step: step,
+              onAccept: (_) async =>
+                  setPreviewState(() => step = OnboardingStep.pairing),
+              onPaired: () =>
+                  setPreviewState(() => step = OnboardingStep.location),
+              location: location,
+              onLocationChanged: (value) =>
+                  setPreviewState(() => location = value),
+              onLocationDone: close,
               onSkip: close,
               onClose: close,
             ),
@@ -267,6 +350,18 @@ class _ShellState extends State<_Shell> {
                       child: Text('预览未配对状态'),
                     ),
                     PopupMenuItem(
+                      value: _DemoAction.noSignal,
+                      child: Text('预览未收到信号'),
+                    ),
+                    PopupMenuItem(
+                      value: _DemoAction.pairingError,
+                      child: Text('预览连接异常'),
+                    ),
+                    PopupMenuItem(
+                      value: _DemoAction.deviceWarnings,
+                      child: Text('预览相框告警'),
+                    ),
+                    PopupMenuItem(
                       value: _DemoAction.onboarding,
                       child: Text('预览 OOBE'),
                     ),
@@ -287,6 +382,7 @@ class _ShellState extends State<_Shell> {
                   demoMenu: demoMenu,
                   onDarkModeChanged: widget.onDarkModeChanged,
                   onPaired: widget.onFramePaired,
+                  onLocationChanged: widget.onLocationChanged,
                 );
               },
             ),

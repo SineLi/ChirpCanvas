@@ -5,10 +5,12 @@ import 'package:flutter/material.dart';
 import 'bird_catalog.dart';
 
 import 'detection.dart';
+import 'frame_location.dart';
 
 enum DemoConnection {
   connected('已连接', Icons.bluetooth_connected_rounded),
-  disconnected('已断开', Icons.bluetooth_disabled_rounded),
+  disconnected('未收到信号', Icons.bluetooth_disabled_rounded),
+  pairingError('连接异常', Icons.error_outline_rounded),
   unpaired('未配对', Icons.bluetooth_searching_rounded);
 
   const DemoConnection(this.label, this.icon);
@@ -47,7 +49,6 @@ class DemoFrame extends ChangeNotifier {
   static const demoFirmwareVersion = '0.1.0-demo';
   static const pairingCode = '0725';
   static DateTime get referenceDay => DateUtils.dateOnly(DateTime.now());
-  static const cities = ['香港', '广州', '上海', '北京'];
 
   // Anchor the fixture once so existing records keep their dates across midnight.
   static final _sampleDay = referenceDay;
@@ -105,7 +106,10 @@ class DemoFrame extends ChangeNotifier {
   }
 
   DemoConnection connection = DemoConnection.connected;
-  String? city = cities.first;
+  FrameLocation? location;
+  DateTime? lastTimeSyncedAt = DateTime.now();
+  bool storageError = false;
+  bool _syncInterrupted = false;
   DetectionLog log = DetectionLog(_availableSamples());
 
   String get name => demoName;
@@ -188,6 +192,7 @@ class DemoFrame extends ChangeNotifier {
 
   String syncLabel(DateTime now) {
     if (isSyncing) return '同步中';
+    if (_syncInterrupted) return '同步未完成 · 连接已断开';
     final last = _lastSyncedAt;
     if (last == null) return '待同步';
     final minutes = now.difference(last).inMinutes;
@@ -195,19 +200,29 @@ class DemoFrame extends ChangeNotifier {
   }
 
   void connect() {
+    if (connection == DemoConnection.unpaired) {
+      log = DetectionLog(_availableSamples());
+      _lastSyncedAt = DateTime.now();
+    }
+    // The demo acknowledges the time write immediately on each connection.
     connection = DemoConnection.connected;
+    lastTimeSyncedAt = DateTime.now();
     notifyListeners();
   }
 
-  void disconnect() {
+  void disconnect({bool pairingRejected = false}) {
+    _syncInterrupted = _syncInterrupted || isSyncing;
     _cancelSync();
-    connection = DemoConnection.disconnected;
+    connection = pairingRejected
+        ? DemoConnection.pairingError
+        : DemoConnection.disconnected;
     notifyListeners();
   }
 
   Future<void> syncHistory() async {
     if (!isConnected) return;
     if (_syncCompletion case final pending?) return pending.future;
+    _syncInterrupted = false;
     final completion = _syncCompletion = Completer<void>();
     _syncTimer = Timer(const Duration(milliseconds: 450), () {
       log = DetectionLog(_availableSamples());
@@ -219,15 +234,19 @@ class DemoFrame extends ChangeNotifier {
     return completion.future;
   }
 
-  void setCity(String? value) {
-    city = value;
+  void setLocation(FrameLocation? value) {
+    if (!isConnected || location == value) return;
+    location = value;
     notifyListeners();
   }
 
-  void preview({required bool paired}) {
+  void preview({required bool paired, FrameLocation? savedLocation}) {
     _cancelSync();
     connection = paired ? DemoConnection.connected : DemoConnection.unpaired;
-    city = paired ? cities.first : null;
+    location = paired ? savedLocation : null;
+    lastTimeSyncedAt = paired ? DateTime.now() : null;
+    storageError = false;
+    _syncInterrupted = false;
     log = paired ? DetectionLog(_availableSamples()) : DetectionLog.empty;
     _lastSyncedAt = paired ? DateTime.now() : null;
     if (!paired) {

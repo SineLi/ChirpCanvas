@@ -1,20 +1,29 @@
 import 'package:flutter/material.dart';
 import 'package:mobile_scanner/mobile_scanner.dart';
 
+import 'frame_location.dart';
 import 'frame_pairing.dart';
 import 'privacy_policy.dart';
+
+enum OnboardingStep { welcome, pairing, location }
 
 class OnboardingFlow extends StatelessWidget {
   const OnboardingFlow({
     super.key,
-    required this.showPairing,
+    required this.step,
     required this.onAccept,
     required this.onPaired,
     required this.onSkip,
+    this.location,
+    this.onLocationChanged,
+    this.onLocationDone,
     this.onClose,
   });
 
-  final bool showPairing;
+  final OnboardingStep step;
+  final FrameLocation? location;
+  final ValueChanged<FrameLocation?>? onLocationChanged;
+  final VoidCallback? onLocationDone;
   final Future<void> Function(bool allowNetwork) onAccept;
   final VoidCallback? onPaired;
   final VoidCallback? onSkip;
@@ -47,13 +56,23 @@ class OnboardingFlow extends StatelessWidget {
         ?current,
       ],
     ),
-    child: showPairing
-        ? DevicePairingPage(
-            onPaired: onPaired,
-            onSkip: onSkip,
-            onClose: onClose,
-          )
-        : WelcomePage(onAccept: onAccept, onClose: onClose),
+    child: switch (step) {
+      OnboardingStep.welcome => WelcomePage(
+        onAccept: onAccept,
+        onClose: onClose,
+      ),
+      OnboardingStep.pairing => DevicePairingPage(
+        onPaired: onPaired,
+        onSkip: onSkip,
+        onClose: onClose,
+      ),
+      OnboardingStep.location => _LocationSetupPage(
+        location: location,
+        onChanged: onLocationChanged,
+        onDone: onLocationDone,
+        onClose: onClose,
+      ),
+    },
   );
 }
 
@@ -83,7 +102,7 @@ class _WelcomePageState extends State<WelcomePage> {
   void _showPolicy() {
     Navigator.of(
       context,
-    ).push<void>(MaterialPageRoute(builder: (_) => const _PrivacyPolicyPage()));
+    ).push<void>(MaterialPageRoute(builder: (_) => const PrivacyPolicyPage()));
   }
 
   @override
@@ -140,8 +159,8 @@ class _WelcomePageState extends State<WelcomePage> {
   }
 }
 
-class _PrivacyPolicyPage extends StatelessWidget {
-  const _PrivacyPolicyPage();
+class PrivacyPolicyPage extends StatelessWidget {
+  const PrivacyPolicyPage({super.key});
 
   @override
   Widget build(BuildContext context) => _OnboardingLayout(
@@ -152,6 +171,39 @@ class _PrivacyPolicyPage extends StatelessWidget {
         privacyPolicyText.trim(),
         style: Theme.of(context).textTheme.bodyLarge,
       ),
+    ],
+  );
+}
+
+class _LocationSetupPage extends StatelessWidget {
+  const _LocationSetupPage({
+    required this.location,
+    required this.onChanged,
+    required this.onDone,
+    required this.onClose,
+  });
+
+  final FrameLocation? location;
+  final ValueChanged<FrameLocation?>? onChanged;
+  final VoidCallback? onDone;
+  final VoidCallback? onClose;
+
+  @override
+  Widget build(BuildContext context) => _OnboardingLayout(
+    title: '设置相框位置',
+    onClose: onClose,
+    footer: FilledButton(
+      onPressed: onDone,
+      child: Text(location == null ? '跳过位置' : '完成'),
+    ),
+    children: [
+      ListTile(
+        contentPadding: EdgeInsets.zero,
+        leading: const Icon(Icons.schedule_rounded),
+        title: const Text('已自动校时'),
+        subtitle: const Text('位置用于相框计算日出和日落时间。'),
+      ),
+      FrameLocationCard(location: location, onChanged: onChanged),
     ],
   );
 }

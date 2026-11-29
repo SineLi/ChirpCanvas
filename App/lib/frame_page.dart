@@ -3,6 +3,7 @@ import 'dart:async';
 import 'package:flutter/material.dart';
 
 import 'demo_data.dart';
+import 'frame_location.dart';
 import 'onboarding_page.dart';
 import 'network_access.dart';
 import 'recognition_schedule_card.dart';
@@ -15,12 +16,14 @@ class FramePage extends StatelessWidget {
     required this.demoMenu,
     required this.onDarkModeChanged,
     required this.onPaired,
+    required this.onLocationChanged,
   });
 
   final DemoFrame frame;
   final Widget demoMenu;
   final ValueChanged<bool> onDarkModeChanged;
   final VoidCallback onPaired;
+  final ValueChanged<FrameLocation?> onLocationChanged;
 
   @override
   Widget build(BuildContext context) {
@@ -31,15 +34,48 @@ class FramePage extends StatelessWidget {
     final content = PageContent(
       children: [
         if (paired)
-          _PairedFrameContent(frame: frame, onConnect: () => _connect(context))
+          _PairedFrameContent(
+            frame: frame,
+            onConnect: frame.connection == DemoConnection.pairingError
+                ? () => _pair(context)
+                : () => _connect(context),
+          )
         else
           _FrameOverviewCard(
             frame: frame,
             now: DateTime.now(),
             onConnect: () => _pair(context),
           ),
+        if (paired)
+          Card.outlined(
+            child: ListTile(
+              leading: const Icon(Icons.settings_backup_restore_rounded),
+              title: const Text('换绑与恢复出厂'),
+              trailing: const Icon(Icons.chevron_right_rounded),
+              onTap: () => _showResetInstructions(context),
+            ),
+          ),
         const _SettingsSectionHeader(title: '位置与隐私'),
-        if (paired) ...[_LocationCard(frame: frame), const SizedBox(height: 8)],
+        if (paired) ...[
+          FrameLocationCard(
+            location: frame.location,
+            onChanged: frame.isConnected
+                ? (location) {
+                    if (!frame.isConnected) {
+                      showFeedback(context, '相框已断开，位置未同步。');
+                      return;
+                    }
+                    frame.setLocation(location);
+                    onLocationChanged(location);
+                    showFeedback(
+                      context,
+                      location == null ? '已清除位置' : '演示位置已同步',
+                    );
+                  }
+                : null,
+          ),
+          const SizedBox(height: 8),
+        ],
         Card.outlined(
           child: SwitchListTile(
             secondary: const Icon(Icons.public_outlined),
@@ -98,6 +134,24 @@ class FramePage extends StatelessWidget {
     );
   }
 
+  void _showResetInstructions(BuildContext context) {
+    showDialog<void>(
+      context: context,
+      builder: (context) => AlertDialog(
+        title: const Text('换绑与恢复出厂'),
+        content: const Text(
+          '换用手机或浏览器前，请在相框上长按复位键恢复出厂。此操作会清除相框的配对、配置和识别记录。相框重新显示二维码后即可配对。',
+        ),
+        actions: [
+          TextButton(
+            onPressed: () => Navigator.pop(context),
+            child: const Text('知道了'),
+          ),
+        ],
+      ),
+    );
+  }
+
   Future<void> _pair(BuildContext context) async {
     final paired = await Navigator.of(context).push<bool>(
       MaterialPageRoute(
@@ -111,9 +165,11 @@ class FramePage extends StatelessWidget {
   }
 
   void _connect(BuildContext context) {
-    final wasUnpaired = frame.connection == DemoConnection.unpaired;
+    final needsPairing =
+        frame.connection == DemoConnection.unpaired ||
+        frame.connection == DemoConnection.pairingError;
     frame.connect();
-    if (wasUnpaired) onPaired();
+    if (needsPairing) onPaired();
     showFeedback(context, '演示相框已连接');
   }
 }
@@ -170,6 +226,8 @@ class _PairedFrameContentState extends State<_PairedFrameContent> {
   }
 }
 
+const _prototypeVersion = '0.1.0';
+
 class _AboutPage extends StatelessWidget {
   const _AboutPage();
 
@@ -195,13 +253,43 @@ class _AboutPage extends StatelessWidget {
                         style: Theme.of(context).textTheme.titleLarge,
                       ),
                       const SizedBox(height: 8),
+                      const Text('版本 $_prototypeVersion · 原型'),
+                      const SizedBox(height: 8),
                       const Text('离线鸟鸣识别相框的配套应用，可用于查看识别记录和管理相框。'),
                     ],
                   ),
                 ),
               ),
+              Card.outlined(
+                child: ListTile(
+                  leading: const Icon(Icons.privacy_tip_outlined),
+                  title: const Text('隐私政策'),
+                  trailing: const Icon(Icons.chevron_right_rounded),
+                  onTap: () => Navigator.of(context).push<void>(
+                    MaterialPageRoute(
+                      builder: (_) => const PrivacyPolicyPage(),
+                    ),
+                  ),
+                ),
+              ),
+              Card.outlined(
+                child: ListTile(
+                  leading: const Icon(Icons.description_outlined),
+                  title: const Text('开源许可'),
+                  trailing: const Icon(Icons.chevron_right_rounded),
+                  onTap: () => showLicensePage(
+                    context: context,
+                    applicationName: 'ChirpCanvas',
+                    applicationVersion: _prototypeVersion,
+                  ),
+                ),
+              ),
             ],
           ),
+        ),
+        const SliverSafeArea(
+          top: false,
+          sliver: SliverToBoxAdapter(child: SizedBox.shrink()),
         ),
       ],
     ),
@@ -248,6 +336,7 @@ class _FrameOverviewCard extends StatelessWidget {
     final theme = Theme.of(context);
     final colors = theme.colorScheme;
     final paired = frame.connection != DemoConnection.unpaired;
+    final lastClockSync = frame.lastTimeSyncedAt;
     return Card.filled(
       color: colors.secondaryContainer,
       child: Padding(
@@ -326,7 +415,17 @@ class _FrameOverviewCard extends StatelessWidget {
               height: 24,
               color: colors.onSecondaryContainer.withValues(alpha: 0.18),
             ),
-            if (paired)
+            if (paired) ...[
+              if (frame.connection == DemoConnection.disconnected)
+                const Padding(
+                  padding: EdgeInsets.only(bottom: 12),
+                  child: Text('请确认相框已通电，将手机靠近后重新连接。'),
+                ),
+              if (frame.connection == DemoConnection.pairingError)
+                const Padding(
+                  padding: EdgeInsets.only(bottom: 12),
+                  child: Text('配对信息失效，建议在相框显示配对二维码后重新配对。'),
+                ),
               Wrap(
                 alignment: WrapAlignment.spaceBetween,
                 crossAxisAlignment: WrapCrossAlignment.center,
@@ -364,13 +463,30 @@ class _FrameOverviewCard extends StatelessWidget {
                         OutlinedButton.icon(
                           onPressed: onConnect,
                           icon: const Icon(Icons.bluetooth_rounded),
-                          label: const Text('重新连接'),
+                          label: Text(
+                            frame.connection == DemoConnection.pairingError
+                                ? '重新配对'
+                                : '重新连接',
+                          ),
                         ),
                     ],
                   ),
                 ],
-              )
-            else
+              ),
+              if (frame.isSyncing) const LinearProgressIndicator(),
+              const Divider(height: 20),
+              Text(
+                lastClockSync != null
+                    ? '最近校时 · ${formatDate(lastClockSync)} ${formatTime(lastClockSync)}'
+                    : '相框时间未确认，连接后会自动校时。',
+                style: theme.textTheme.bodySmall,
+              ),
+              if (frame.storageError)
+                const Padding(
+                  padding: EdgeInsets.only(top: 8),
+                  child: Text('相框的 SD 卡异常，请检查存储卡。'),
+                ),
+            ] else
               Align(
                 alignment: AlignmentDirectional.centerStart,
                 child: FilledButton.tonalIcon(
@@ -381,118 +497,6 @@ class _FrameOverviewCard extends StatelessWidget {
               ),
           ],
         ),
-      ),
-    );
-  }
-}
-
-class _LocationCard extends StatelessWidget {
-  const _LocationCard({required this.frame});
-
-  final DemoFrame frame;
-
-  void _apply(BuildContext context, String? city) {
-    if (!frame.isConnected) return;
-    frame.setCity(city);
-    showFeedback(context, city == null ? '已清除位置' : '演示位置已同步');
-  }
-
-  Future<void> _chooseCity(BuildContext context) async {
-    final city = await showDialog<String>(
-      context: context,
-      builder: (context) => SimpleDialog(
-        title: const Text('选择城市'),
-        children: [
-          for (final city in DemoFrame.cities)
-            SimpleDialogOption(
-              onPressed: () => Navigator.pop(context, city),
-              child: Text(city),
-            ),
-        ],
-      ),
-    );
-    if (city != null && context.mounted) _apply(context, city);
-  }
-
-  @override
-  Widget build(BuildContext context) {
-    final theme = Theme.of(context);
-    final city = frame.city;
-    return Card.outlined(
-      child: Column(
-        crossAxisAlignment: CrossAxisAlignment.stretch,
-        children: [
-          Padding(
-            padding: const EdgeInsets.fromLTRB(20, 10, 16, 10),
-            child: Row(
-              children: [
-                Expanded(
-                  child: Column(
-                    crossAxisAlignment: CrossAxisAlignment.start,
-                    children: [
-                      Text(
-                        '当前城市',
-                        style: theme.textTheme.labelSmall?.copyWith(
-                          color: theme.colorScheme.onSurfaceVariant,
-                        ),
-                      ),
-                      const SizedBox(height: 2),
-                      Text(
-                        city ?? '尚未设置位置',
-                        maxLines: 1,
-                        overflow: TextOverflow.ellipsis,
-                        style: theme.textTheme.titleMedium,
-                      ),
-                    ],
-                  ),
-                ),
-                const SizedBox(width: 8),
-                Flexible(
-                  child: Align(
-                    alignment: AlignmentDirectional.centerEnd,
-                    child: Visibility(
-                      visible: city != null,
-                      maintainSize: true,
-                      maintainAnimation: true,
-                      maintainState: true,
-                      child: TextButton(
-                        onPressed: city != null && frame.isConnected
-                            ? () => _apply(context, null)
-                            : null,
-                        child: const Text('清除位置'),
-                      ),
-                    ),
-                  ),
-                ),
-              ],
-            ),
-          ),
-          const Divider(height: 1, indent: 20, endIndent: 20),
-          Padding(
-            padding: const EdgeInsets.fromLTRB(12, 4, 12, 6),
-            child: OverflowBar(
-              alignment: MainAxisAlignment.spaceBetween,
-              overflowAlignment: OverflowBarAlignment.start,
-              spacing: 8,
-              children: [
-                TextButton.icon(
-                  onPressed: frame.isConnected
-                      ? () => _apply(context, DemoFrame.cities.first)
-                      : null,
-                  icon: const Icon(Icons.my_location_rounded, size: 18),
-                  label: const Text('使用当前位置'),
-                ),
-                TextButton.icon(
-                  onPressed: frame.isConnected
-                      ? () => _chooseCity(context)
-                      : null,
-                  icon: const Icon(Icons.location_city_outlined, size: 18),
-                  label: const Text('手动选城市'),
-                ),
-              ],
-            ),
-          ),
-        ],
       ),
     );
   }
