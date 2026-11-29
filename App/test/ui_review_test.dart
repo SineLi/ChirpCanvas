@@ -73,4 +73,59 @@ void main() {
     await tester.pumpWidget(const SizedBox.shrink());
     await tester.pump();
   });
+
+  testWidgets(
+    'ordinary disconnect stays quiet and an invalid pairing can be retried',
+    (tester) async {
+      tester.view.physicalSize = const Size(390, 740);
+      tester.view.devicePixelRatio = 1;
+      addTearDown(tester.view.resetPhysicalSize);
+      addTearDown(tester.view.resetDevicePixelRatio);
+      SharedPreferences.setMockInitialValues({
+        'accepted_privacy_policy_version': privacyPolicyVersion,
+        'first_launch_device_paired': true,
+      });
+      final preferences = await SharedPreferences.getInstance();
+      await tester.pumpWidget(ChirpCanvasApp(preferences: preferences));
+
+      Future<void> preview(String label) async {
+        await tester.tap(find.byTooltip('切换演示状态'));
+        await tester.pumpAndSettle();
+        expect(find.text('预览相框告警'), findsNothing);
+        await tester.tap(find.text(label));
+        await tester.pumpAndSettle();
+      }
+
+      await tester.tap(find.widgetWithText(NavigationDestination, '相框设置'));
+      await tester.pumpAndSettle();
+      await tester.tap(find.text('手动同步'));
+      await tester.pump();
+      expect(find.text('同步中'), findsWidgets);
+      expect(find.byType(LinearProgressIndicator), findsNothing);
+      await tester.pumpAndSettle(const Duration(milliseconds: 500));
+
+      await preview('预览未连接状态');
+      expect(find.text('未连接'), findsWidgets);
+      expect(find.widgetWithText(TextButton, '重新连接'), findsOneWidget);
+      expect(find.text('手动同步'), findsNothing);
+      expect(find.text('换绑与恢复出厂'), findsNothing);
+      expect(find.textContaining('校时'), findsNothing);
+      expect(find.textContaining('请确认相框已通电'), findsNothing);
+
+      await tester.tap(find.widgetWithText(NavigationDestination, '首页'));
+      await tester.pumpAndSettle();
+      expect(find.text('未连接'), findsWidgets);
+      expect(find.text('未收到相框信号'), findsNothing);
+
+      await preview('预览连接异常');
+      expect(find.text('连接异常'), findsOneWidget);
+      expect(find.widgetWithText(TextButton, '重新配对'), findsOneWidget);
+      expect(find.text('手动同步'), findsNothing);
+
+      await preview('预览未配对状态');
+      expect(find.widgetWithText(TextButton, '配对相框'), findsOneWidget);
+      await tester.pumpWidget(const SizedBox.shrink());
+      await tester.pump();
+    },
+  );
 }

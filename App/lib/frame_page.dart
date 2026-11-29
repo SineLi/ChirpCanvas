@@ -46,15 +46,6 @@ class FramePage extends StatelessWidget {
             now: DateTime.now(),
             onConnect: () => _pair(context),
           ),
-        if (paired)
-          Card.outlined(
-            child: ListTile(
-              leading: const Icon(Icons.settings_backup_restore_rounded),
-              title: const Text('换绑与恢复出厂'),
-              trailing: const Icon(Icons.chevron_right_rounded),
-              onTap: () => _showResetInstructions(context),
-            ),
-          ),
         const _SettingsSectionHeader(title: '位置与隐私'),
         if (paired) ...[
           FrameLocationCard(
@@ -128,24 +119,6 @@ class FramePage extends StatelessWidget {
               ),
               child: Align(alignment: Alignment.topCenter, child: content),
             ),
-          ),
-        ],
-      ),
-    );
-  }
-
-  void _showResetInstructions(BuildContext context) {
-    showDialog<void>(
-      context: context,
-      builder: (context) => AlertDialog(
-        title: const Text('换绑与恢复出厂'),
-        content: const Text(
-          '换用手机或浏览器前，请在相框上长按复位键恢复出厂。此操作会清除相框的配对、配置和识别记录。相框重新显示二维码后即可配对。',
-        ),
-        actions: [
-          TextButton(
-            onPressed: () => Navigator.pop(context),
-            child: const Text('知道了'),
           ),
         ],
       ),
@@ -336,7 +309,6 @@ class _FrameOverviewCard extends StatelessWidget {
     final theme = Theme.of(context);
     final colors = theme.colorScheme;
     final paired = frame.connection != DemoConnection.unpaired;
-    final lastClockSync = frame.lastTimeSyncedAt;
     return Card.filled(
       color: colors.secondaryContainer,
       child: Padding(
@@ -415,17 +387,7 @@ class _FrameOverviewCard extends StatelessWidget {
               height: 24,
               color: colors.onSecondaryContainer.withValues(alpha: 0.18),
             ),
-            if (paired) ...[
-              if (frame.connection == DemoConnection.disconnected)
-                const Padding(
-                  padding: EdgeInsets.only(bottom: 12),
-                  child: Text('请确认相框已通电，将手机靠近后重新连接。'),
-                ),
-              if (frame.connection == DemoConnection.pairingError)
-                const Padding(
-                  padding: EdgeInsets.only(bottom: 12),
-                  child: Text('配对信息失效，建议在相框显示配对二维码后重新配对。'),
-                ),
+            if (paired)
               Wrap(
                 alignment: WrapAlignment.spaceBetween,
                 crossAxisAlignment: WrapCrossAlignment.center,
@@ -449,50 +411,29 @@ class _FrameOverviewCard extends StatelessWidget {
                       ),
                     ],
                   ),
-                  Wrap(
-                    spacing: 8,
-                    children: [
-                      TextButton.icon(
-                        onPressed: frame.isConnected && !frame.isSyncing
-                            ? frame.syncHistory
-                            : null,
-                        icon: const Icon(Icons.sync_rounded, size: 18),
-                        label: const Text('手动同步'),
+                  if (frame.isConnected)
+                    TextButton.icon(
+                      onPressed: frame.isSyncing ? null : frame.syncHistory,
+                      icon: const Icon(Icons.sync_rounded, size: 18),
+                      label: const Text('手动同步'),
+                    )
+                  else
+                    TextButton(
+                      onPressed: onConnect,
+                      child: Text(
+                        frame.connection == DemoConnection.pairingError
+                            ? '重新配对'
+                            : '重新连接',
                       ),
-                      if (!frame.isConnected)
-                        OutlinedButton.icon(
-                          onPressed: onConnect,
-                          icon: const Icon(Icons.bluetooth_rounded),
-                          label: Text(
-                            frame.connection == DemoConnection.pairingError
-                                ? '重新配对'
-                                : '重新连接',
-                          ),
-                        ),
-                    ],
-                  ),
+                    ),
                 ],
-              ),
-              if (frame.isSyncing) const LinearProgressIndicator(),
-              const Divider(height: 20),
-              Text(
-                lastClockSync != null
-                    ? '最近校时 · ${formatDate(lastClockSync)} ${formatTime(lastClockSync)}'
-                    : '相框时间未确认，连接后会自动校时。',
-                style: theme.textTheme.bodySmall,
-              ),
-              if (frame.storageError)
-                const Padding(
-                  padding: EdgeInsets.only(top: 8),
-                  child: Text('相框的 SD 卡异常，请检查存储卡。'),
-                ),
-            ] else
+              )
+            else
               Align(
                 alignment: AlignmentDirectional.centerStart,
-                child: FilledButton.tonalIcon(
+                child: TextButton(
                   onPressed: onConnect,
-                  icon: const Icon(Icons.bluetooth_searching_rounded, size: 18),
-                  label: const Text('配对相框'),
+                  child: const Text('配对相框'),
                 ),
               ),
           ],

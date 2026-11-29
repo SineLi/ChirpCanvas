@@ -104,53 +104,87 @@ class FrameLocationCard extends StatelessWidget {
   }
 
   @override
-  Widget build(BuildContext context) => Card.outlined(
-    semanticContainer: false,
-    child: Column(
-      crossAxisAlignment: CrossAxisAlignment.stretch,
-      children: [
-        ListTile(
-          leading: const Icon(Icons.location_on_outlined),
-          title: Text(location?.city ?? '未设置位置'),
-          subtitle: Text(
-            location == null
-                ? '相框隐藏日出和日落时间，背景按 07:00 / 18:00 切换。'
-                : location!.timeZone,
+  Widget build(BuildContext context) {
+    final theme = Theme.of(context);
+    final city = location?.city;
+    final change = onChanged;
+    return Card.outlined(
+      semanticContainer: false,
+      child: Column(
+        crossAxisAlignment: CrossAxisAlignment.stretch,
+        children: [
+          Padding(
+            padding: const EdgeInsets.fromLTRB(20, 10, 16, 10),
+            child: Row(
+              children: [
+                Expanded(
+                  child: Column(
+                    crossAxisAlignment: CrossAxisAlignment.start,
+                    children: [
+                      Text(
+                        '当前城市',
+                        style: theme.textTheme.labelSmall?.copyWith(
+                          color: theme.colorScheme.onSurfaceVariant,
+                        ),
+                      ),
+                      const SizedBox(height: 2),
+                      Text(
+                        city ?? '尚未设置位置',
+                        maxLines: 1,
+                        overflow: TextOverflow.ellipsis,
+                        style: theme.textTheme.titleMedium,
+                      ),
+                    ],
+                  ),
+                ),
+                const SizedBox(width: 8),
+                Flexible(
+                  child: Align(
+                    alignment: AlignmentDirectional.centerEnd,
+                    child: Visibility(
+                      visible: city != null,
+                      maintainSize: true,
+                      maintainAnimation: true,
+                      maintainState: true,
+                      child: TextButton(
+                        onPressed: city != null && change != null
+                            ? () => change(null)
+                            : null,
+                        child: const Text('清除位置'),
+                      ),
+                    ),
+                  ),
+                ),
+              ],
+            ),
           ),
-          trailing: IconButton(
-            tooltip: '清除位置',
-            icon: const Icon(Icons.location_off_outlined),
-            onPressed: location != null && onChanged != null
-                ? () => onChanged!(null)
-                : null,
+          const Divider(height: 1, indent: 20, endIndent: 20),
+          Padding(
+            padding: const EdgeInsets.fromLTRB(12, 4, 12, 6),
+            child: OverflowBar(
+              alignment: MainAxisAlignment.spaceBetween,
+              overflowAlignment: OverflowBarAlignment.start,
+              spacing: 8,
+              children: [
+                TextButton.icon(
+                  onPressed: change == null
+                      ? null
+                      : () => change(frameCities.first),
+                  icon: const Icon(Icons.my_location_rounded, size: 18),
+                  label: const Text('使用演示定位'),
+                ),
+                TextButton.icon(
+                  onPressed: change == null ? null : () => _chooseCity(context),
+                  icon: const Icon(Icons.location_city_outlined, size: 18),
+                  label: const Text('手动选城市'),
+                ),
+              ],
+            ),
           ),
-        ),
-        const Divider(height: 1),
-        Padding(
-          padding: const EdgeInsets.all(8),
-          child: OverflowBar(
-            spacing: 8,
-            children: [
-              TextButton.icon(
-                onPressed: onChanged == null
-                    ? null
-                    : () => onChanged!(frameCities.first),
-                icon: const Icon(Icons.my_location_rounded),
-                label: const Text('使用演示定位'),
-              ),
-              TextButton.icon(
-                onPressed: onChanged == null
-                    ? null
-                    : () => _chooseCity(context),
-                icon: const Icon(Icons.location_city_rounded),
-                label: const Text('手动选城市'),
-              ),
-            ],
-          ),
-        ),
-      ],
-    ),
-  );
+        ],
+      ),
+    );
+  }
 }
 
 class _CityPickerPage extends StatefulWidget {
@@ -196,7 +230,6 @@ class _CityPickerPageState extends State<_CityPickerPage> {
                         final location = matches[index];
                         return ListTile(
                           title: Text(location.city),
-                          subtitle: Text(location.timeZone),
                           onTap: () => Navigator.of(context).pop(location),
                         );
                       },

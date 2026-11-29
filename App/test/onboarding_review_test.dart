@@ -1,4 +1,5 @@
 import 'package:chirpcanvas/demo_data.dart';
+import 'package:chirpcanvas/frame_location.dart';
 import 'package:chirpcanvas/main.dart';
 import 'package:chirpcanvas/onboarding_page.dart';
 import 'package:flutter/material.dart';
@@ -31,7 +32,8 @@ void main() {
     await tester.pumpAndSettle();
     await tester.tap(find.text(DemoFrame.demoName));
     await tester.pumpAndSettle();
-    expect(find.text('已自动校时'), findsOneWidget);
+    expect(find.byType(FrameLocationCard), findsOneWidget);
+    expect(find.text('已自动校时'), findsNothing);
     expect(preferences.getBool('first_launch_location_pending'), isTrue);
 
     await tester.pumpWidget(const SizedBox.shrink());
@@ -40,12 +42,17 @@ void main() {
     await tester.pumpAndSettle();
     expect(find.byType(DevicePairingPage), findsNothing);
     expect(find.text('跳过位置'), findsOneWidget);
+    final card = find.byType(FrameLocationCard);
+    final unselectedHeight = tester.getSize(card).height;
     await tester.tap(find.text('手动选城市'));
     await tester.pumpAndSettle();
     await tester.enterText(find.byType(SearchBar), 'TOKYO');
     await tester.pumpAndSettle();
     await tester.tap(find.text('东京'));
     await tester.pumpAndSettle();
+    expect(tester.getSize(card).height, unselectedHeight);
+    expect(find.text('Asia/Tokyo'), findsNothing);
+    expect(find.text('清除位置').hitTestable(), findsOneWidget);
     await tester.tap(find.text('完成'));
     await tester.pumpAndSettle();
     expect(preferences.getBool('first_launch_device_paired'), isTrue);

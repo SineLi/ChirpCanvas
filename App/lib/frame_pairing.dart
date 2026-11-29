@@ -11,7 +11,7 @@ enum FramePairingFailure implements Exception {
   bluetoothOff('请开启蓝牙后重新搜索。'),
   permissionDenied('请允许蓝牙权限后重试。'),
   noDevices('没有找到相框。请确认相框已通电、在附近并显示配对二维码。'),
-  boundElsewhere('此相框已与其他客户端配对。若要换绑，请在相框上长按恢复出厂，这会清除相框上的数据。'),
+  boundElsewhere('此相框已与其他客户端配对。'),
   connectionFailed('未能完成配对。请靠近相框后重试。'),
   unsupported(
     '当前浏览器无法使用 Web Bluetooth。请在 Android 或 Windows 的 Chrome 中通过 HTTPS 打开。',

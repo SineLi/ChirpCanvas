@@ -46,12 +46,6 @@ class DetectionDistribution extends StatelessWidget {
                   '现在 ${formatTime(now)}',
                   style: theme.textTheme.labelMedium,
                 ),
-                if (species.isNotEmpty)
-                  IconButton(
-                    tooltip: '鸟种颜色图例',
-                    onPressed: () => _showLegend(context, species),
-                    icon: const Icon(Icons.palette_outlined, size: 20),
-                  ),
               ],
             ),
             const SizedBox(height: 10),
@@ -298,38 +292,4 @@ class _ScatterPainter extends CustomPainter {
       entries != old.entries ||
       brightness != old.brightness ||
       inset != old.inset;
-}
-
-void _showLegend(BuildContext context, List<BirdSpecies> species) {
-  showModalBottomSheet<void>(
-    context: context,
-    useSafeArea: true,
-    showDragHandle: true,
-    builder: (context) {
-      final theme = Theme.of(context);
-      return SafeArea(
-        top: false,
-        child: ListView.builder(
-          shrinkWrap: true,
-          itemCount: species.length + 1,
-          itemBuilder: (context, index) {
-            if (index == 0) {
-              return ListTile(
-                title: Text('鸟种颜色图例', style: theme.textTheme.titleMedium),
-              );
-            }
-            final bird = species[index - 1];
-            return ListTile(
-              dense: true,
-              leading: Icon(
-                Icons.circle,
-                color: _pointColor(bird, theme.brightness),
-              ),
-              title: Text(bird.label),
-            );
-          },
-        ),
-      );
-    },
-  );
 }

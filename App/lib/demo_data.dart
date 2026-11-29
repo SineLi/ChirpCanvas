@@ -9,7 +9,7 @@ import 'frame_location.dart';
 
 enum DemoConnection {
   connected('已连接', Icons.bluetooth_connected_rounded),
-  disconnected('未收到信号', Icons.bluetooth_disabled_rounded),
+  disconnected('未连接', Icons.bluetooth_disabled_rounded),
   pairingError('连接异常', Icons.error_outline_rounded),
   unpaired('未配对', Icons.bluetooth_searching_rounded);
 
@@ -108,7 +108,6 @@ class DemoFrame extends ChangeNotifier {
   DemoConnection connection = DemoConnection.connected;
   FrameLocation? location;
   DateTime? lastTimeSyncedAt = DateTime.now();
-  bool storageError = false;
   bool _syncInterrupted = false;
   DetectionLog log = DetectionLog(_availableSamples());
 
@@ -192,7 +191,7 @@ class DemoFrame extends ChangeNotifier {
 
   String syncLabel(DateTime now) {
     if (isSyncing) return '同步中';
-    if (_syncInterrupted) return '同步未完成 · 连接已断开';
+    if (_syncInterrupted) return '同步未完成';
     final last = _lastSyncedAt;
     if (last == null) return '待同步';
     final minutes = now.difference(last).inMinutes;
@@ -245,7 +244,6 @@ class DemoFrame extends ChangeNotifier {
     connection = paired ? DemoConnection.connected : DemoConnection.unpaired;
     location = paired ? savedLocation : null;
     lastTimeSyncedAt = paired ? DateTime.now() : null;
-    storageError = false;
     _syncInterrupted = false;
     log = paired ? DetectionLog(_availableSamples()) : DetectionLog.empty;
     _lastSyncedAt = paired ? DateTime.now() : null;

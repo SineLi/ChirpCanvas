@@ -30,7 +30,7 @@ void main() {
     expect(log.firstBySpecies[b.bird], a);
   });
 
-  testWidgets('dense scatter stays selectable and has a species legend', (
+  testWidgets('dense scatter stays selectable without a separate legend', (
     tester,
   ) async {
     int? selected;
@@ -58,9 +58,7 @@ void main() {
     await tester.tap(find.bySemanticsLabel('08:00–10:00 识别记录'));
     expect(selected, 8);
     semantics.dispose();
-    await tester.tap(find.byTooltip('鸟种颜色图例'));
-    await tester.pumpAndSettle();
-    expect(find.text('苍鹰'), findsOneWidget);
+    expect(find.byTooltip('鸟种颜色图例'), findsNothing);
     expect(tester.takeException(), isNull);
   });
 

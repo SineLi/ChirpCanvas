@@ -159,15 +159,16 @@ class _HomePageState extends State<HomePage> {
                   selectedHour: selectedHour,
                   onHourSelected: _selectHour,
                 ),
-                if (!frame.isConnected) ...[
+                if (connection == DemoConnection.unpaired ||
+                    connection == DemoConnection.pairingError) ...[
                   const SizedBox(height: 10),
                   Card.outlined(
                     child: ListTile(
-                      title: Text(switch (connection) {
-                        DemoConnection.unpaired => '配对相框后可同步识别记录',
-                        DemoConnection.pairingError => '配对信息失效，请重新配对',
-                        _ => '未收到相框信号',
-                      }),
+                      title: Text(
+                        connection == DemoConnection.unpaired
+                            ? '配对相框后可同步识别记录'
+                            : '配对信息失效，请重新配对',
+                      ),
                       trailing: const Icon(Icons.chevron_right_rounded),
                       onTap: widget.openSettings,
                     ),

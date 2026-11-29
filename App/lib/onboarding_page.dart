@@ -196,15 +196,7 @@ class _LocationSetupPage extends StatelessWidget {
       onPressed: onDone,
       child: Text(location == null ? '跳过位置' : '完成'),
     ),
-    children: [
-      ListTile(
-        contentPadding: EdgeInsets.zero,
-        leading: const Icon(Icons.schedule_rounded),
-        title: const Text('已自动校时'),
-        subtitle: const Text('位置用于相框计算日出和日落时间。'),
-      ),
-      FrameLocationCard(location: location, onChanged: onChanged),
-    ],
+    children: [FrameLocationCard(location: location, onChanged: onChanged)],
   );
 }
 

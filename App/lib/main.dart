@@ -221,14 +221,7 @@ class _ChirpCanvasAppState extends State<ChirpCanvasApp> {
   }
 }
 
-enum _DemoAction {
-  paired,
-  unpaired,
-  noSignal,
-  pairingError,
-  deviceWarnings,
-  onboarding,
-}
+enum _DemoAction { paired, unpaired, disconnected, pairingError, onboarding }
 
 class _Shell extends StatefulWidget {
   const _Shell({
@@ -273,15 +266,10 @@ class _ShellState extends State<_Shell> {
         final paired = action == _DemoAction.paired;
         _frame.preview(paired: paired, savedLocation: widget.location);
         _navigate(paired ? 0 : 2);
-      case _DemoAction.noSignal:
+      case _DemoAction.disconnected:
       case _DemoAction.pairingError:
         _frame.preview(paired: true, savedLocation: widget.location);
         _frame.disconnect(pairingRejected: action == _DemoAction.pairingError);
-        _navigate(2);
-      case _DemoAction.deviceWarnings:
-        _frame.preview(paired: true, savedLocation: widget.location);
-        _frame.lastTimeSyncedAt = null;
-        _frame.storageError = true;
         _navigate(2);
       case _DemoAction.onboarding:
         _previewOnboarding();
@@ -363,16 +351,12 @@ class _ShellState extends State<_Shell> {
                       child: Text('预览未配对状态'),
                     ),
                     PopupMenuItem(
-                      value: _DemoAction.noSignal,
-                      child: Text('预览未收到信号'),
+                      value: _DemoAction.disconnected,
+                      child: Text('预览未连接状态'),
                     ),
                     PopupMenuItem(
                       value: _DemoAction.pairingError,
                       child: Text('预览连接异常'),
-                    ),
-                    PopupMenuItem(
-                      value: _DemoAction.deviceWarnings,
-                      child: Text('预览相框告警'),
                     ),
                     PopupMenuItem(
                       value: _DemoAction.onboarding,
