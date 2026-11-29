@@ -14,8 +14,23 @@ const _destinations = [
   (label: '相框设置', icon: Icons.settings_outlined, selectedIcon: Icons.settings),
 ];
 
-class ChirpCanvasApp extends StatelessWidget {
+class ChirpCanvasApp extends StatefulWidget {
   const ChirpCanvasApp({super.key});
+
+  @override
+  State<ChirpCanvasApp> createState() => _ChirpCanvasAppState();
+}
+
+class _ChirpCanvasAppState extends State<ChirpCanvasApp> {
+  ThemeMode _themeMode = ThemeMode.light;
+
+  ThemeData _theme(Brightness brightness) => ThemeData(
+    useMaterial3: true,
+    colorScheme: ColorScheme.fromSeed(
+      seedColor: const Color(0xff295641),
+      brightness: brightness,
+    ),
+  );
 
   @override
   Widget build(BuildContext context) {
@@ -24,17 +39,22 @@ class ChirpCanvasApp extends StatelessWidget {
       debugShowCheckedModeBanner: false,
       localizationsDelegates: GlobalMaterialLocalizations.delegates,
       supportedLocales: const [Locale('zh', 'CN'), Locale('en')],
-      theme: ThemeData(
-        useMaterial3: true,
-        colorScheme: ColorScheme.fromSeed(seedColor: const Color(0xff295641)),
+      theme: _theme(Brightness.light),
+      darkTheme: _theme(Brightness.dark),
+      themeMode: _themeMode,
+      home: _Shell(
+        onDarkModeChanged: (enabled) => setState(() {
+          _themeMode = enabled ? ThemeMode.dark : ThemeMode.light;
+        }),
       ),
-      home: const _Shell(),
     );
   }
 }
 
 class _Shell extends StatefulWidget {
-  const _Shell();
+  const _Shell({required this.onDarkModeChanged});
+
+  final ValueChanged<bool> onDarkModeChanged;
 
   @override
   State<_Shell> createState() => _ShellState();
@@ -103,7 +123,11 @@ class _ShellState extends State<_Shell> {
                 if (_index == 1) {
                   return HistoryPage(frame: _frame, demoMenu: demoMenu);
                 }
-                return FramePage(frame: _frame, demoMenu: demoMenu);
+                return FramePage(
+                  frame: _frame,
+                  demoMenu: demoMenu,
+                  onDarkModeChanged: widget.onDarkModeChanged,
+                );
               },
             ),
           ),

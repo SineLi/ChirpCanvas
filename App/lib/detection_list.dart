@@ -33,7 +33,7 @@ class DetectionList extends StatelessWidget {
       for (final entry in entries)
         ListTile(
           leading: Badge(
-            backgroundColor: entry.bird.markerColor,
+            backgroundColor: entry.bird.markerColorFor(theme.brightness),
             smallSize: 9,
             alignment: Alignment.bottomRight,
             offset: const Offset(-2, -8),
@@ -206,7 +206,9 @@ class _RecentBirdDistribution extends StatelessWidget {
                           SizedBox(
                             width: 12,
                             height: 52.0 * entry.value / peak,
-                            child: ColoredBox(color: bird.markerColor),
+                            child: ColoredBox(
+                              color: bird.markerColorFor(theme.brightness),
+                            ),
                           ),
                           const Divider(height: 1),
                           const SizedBox(height: 4),

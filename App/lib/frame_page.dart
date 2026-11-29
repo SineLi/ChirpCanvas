@@ -8,20 +8,49 @@ import 'recognition_schedule_card.dart';
 import 'ui.dart';
 
 class FramePage extends StatelessWidget {
-  const FramePage({super.key, required this.frame, required this.demoMenu});
+  const FramePage({
+    super.key,
+    required this.frame,
+    required this.demoMenu,
+    required this.onDarkModeChanged,
+  });
 
   final DemoFrame frame;
   final Widget demoMenu;
+  final ValueChanged<bool> onDarkModeChanged;
 
   @override
   Widget build(BuildContext context) {
     const toolbarHeight = 64.0;
     final topPadding = MediaQuery.paddingOf(context).top;
-    final content = frame.connection == DemoConnection.unpaired
-        ? PageContent(
-            children: [_PairingCard(onConnect: () => _connect(context))],
-          )
-        : _PairedFrameContent(frame: frame, onConnect: () => _connect(context));
+    final content = PageContent(
+      children: [
+        if (frame.connection == DemoConnection.unpaired)
+          _PairingCard(onConnect: () => _connect(context))
+        else
+          _PairedFrameContent(frame: frame, onConnect: () => _connect(context)),
+        const _SettingsSectionHeader(title: '外观'),
+        Card.outlined(
+          child: SwitchListTile(
+            secondary: const Icon(Icons.dark_mode_outlined),
+            title: const Text('暗色模式'),
+            value: Theme.of(context).brightness == Brightness.dark,
+            onChanged: onDarkModeChanged,
+          ),
+        ),
+        const _SettingsSectionHeader(title: '关于'),
+        Card.outlined(
+          child: ListTile(
+            leading: const Icon(Icons.info_outline_rounded),
+            title: const Text('关于 ChirpCanvas'),
+            trailing: const Icon(Icons.chevron_right_rounded),
+            onTap: () => Navigator.of(
+              context,
+            ).push<void>(MaterialPageRoute(builder: (_) => const _AboutPage())),
+          ),
+        ),
+      ],
+    );
     return LayoutBuilder(
       builder: (context, viewport) => CustomScrollView(
         key: const PageStorageKey('frame'),
@@ -90,7 +119,8 @@ class _PairedFrameContentState extends State<_PairedFrameContent> {
   @override
   Widget build(BuildContext context) {
     final now = DateTime.now();
-    return PageContent(
+    return Column(
+      crossAxisAlignment: CrossAxisAlignment.stretch,
       children: [
         _FrameOverviewCard(
           frame: widget.frame,
@@ -104,6 +134,44 @@ class _PairedFrameContentState extends State<_PairedFrameContent> {
       ],
     );
   }
+}
+
+class _AboutPage extends StatelessWidget {
+  const _AboutPage();
+
+  @override
+  Widget build(BuildContext context) => Scaffold(
+    body: CustomScrollView(
+      slivers: [
+        const SliverAppBar.large(
+          title: Text('关于'),
+          expandedHeight: pageAppBarExpandedHeight,
+        ),
+        SliverToBoxAdapter(
+          child: PageContent(
+            children: [
+              Card.outlined(
+                child: Padding(
+                  padding: const EdgeInsets.all(20),
+                  child: Column(
+                    crossAxisAlignment: CrossAxisAlignment.start,
+                    children: [
+                      Text(
+                        'ChirpCanvas',
+                        style: Theme.of(context).textTheme.titleLarge,
+                      ),
+                      const SizedBox(height: 8),
+                      const Text('离线鸟鸣识别相框的配套应用，可用于查看识别记录和管理相框。'),
+                    ],
+                  ),
+                ),
+              ),
+            ],
+          ),
+        ),
+      ],
+    ),
+  );
 }
 
 class _SettingsSectionHeader extends StatelessWidget {

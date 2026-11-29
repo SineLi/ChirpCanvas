@@ -334,7 +334,11 @@ class _DetectionPointState extends State<_DetectionPoint> {
           },
           child: SizedBox.square(
             dimension: _pointTarget,
-            child: Icon(Icons.circle, size: 9, color: entry.bird.markerColor),
+            child: Icon(
+              Icons.circle,
+              size: 9,
+              color: entry.bird.markerColorFor(Theme.of(context).brightness),
+            ),
           ),
         ),
       ),
