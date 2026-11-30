@@ -7,9 +7,14 @@
 !/nano/
 
 /docs/*
-!/docs/business/
 /nano/*
 !/nano/firmware/
+
+# Project documents are kept locally and not tracked.
+/App/README.md
+/docs/business/
+/nano/firmware/README.md
+/nano/firmware/docs/
 
 # Keep local build outputs, caches, model binaries and signing files out.
 __pycache__/
