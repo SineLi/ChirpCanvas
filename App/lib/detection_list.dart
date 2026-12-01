@@ -459,7 +459,8 @@ class _BirdAvatar extends StatelessWidget {
     final width = diameter * portrait.widthScale;
     final height = width / portrait.aspectRatio;
     return CircleAvatar(
-      backgroundColor: bird.tint,
+      backgroundColor:
+          bird.tint ?? Theme.of(context).colorScheme.surfaceContainerHigh,
       child: ClipOval(
         child: SizedBox.square(
           dimension: diameter,

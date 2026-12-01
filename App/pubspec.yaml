@@ -35,5 +35,5 @@ dev_dependencies:
 flutter:
   uses-material-design: true
   assets:
-    - assets/demo/
+    - assets/birds/
     - assets/oobe/welcome.svg

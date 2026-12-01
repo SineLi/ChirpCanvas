@@ -1,6 +1,7 @@
 import 'package:flutter/material.dart';
 
 part 'deployment_species.g.dart';
+part 'bird_portraits.g.dart';
 
 /// A stable species identity from the frame's deployment catalog.
 class BirdSpecies {
@@ -27,7 +28,7 @@ class BirdSpecies {
 extension BirdPresentation on BirdSpecies {
   _BirdPresentation? get _presentation => _presentations[deploymentIndex];
 
-  BirdPortrait? get portrait => _presentation?.portrait;
+  BirdPortrait? get portrait => _bundledBirdPortraits[deploymentIndex];
   List<BirdPhoto> get photos => _presentation?.photos ?? const [];
   Color? get tint => _presentation?.tint;
 
@@ -57,25 +58,21 @@ extension BirdPresentation on BirdSpecies {
 class _BirdPresentation {
   const _BirdPresentation(
     this.dongniaoId,
-    this.portrait,
     this.photos,
     this.tint,
     this.markerColor,
   );
 
   final int dongniaoId;
-  final BirdPortrait portrait;
   final List<BirdPhoto> photos;
   final Color tint;
   final Color markerColor;
 }
 
-// Only bundled illustrations with a verified crop and reference credits are
-// listed here. Other catalog entries use the app's illustration fallback.
+// 增补已核对的参考照片、百科和主题颜色。全体鸟种的离线简图在生成目录中。
 const _presentations = <int, _BirdPresentation>{
   212: _BirdPresentation(
     7201,
-    BirdPortrait('assets/demo/bulbul.png', Offset(0.66, 0.38), 1.35, 192 / 175),
     [
       BirdPhoto(329427285, 'Kalvin Chan'),
       BirdPhoto(426347288, 'Jiao Sun (孙娇)'),
@@ -85,12 +82,6 @@ const _presentations = <int, _BirdPresentation>{
   ),
   211: _BirdPresentation(
     7199,
-    BirdPortrait(
-      'assets/demo/red-whiskered.png',
-      Offset(0.66, 0.28),
-      1.23,
-      192 / 257,
-    ),
     [
       BirdPhoto(30951212, 'Sam Kieschnick', extension: 'jpeg'),
       BirdPhoto(30951215, 'Sam Kieschnick', extension: 'jpeg'),
@@ -100,12 +91,6 @@ const _presentations = <int, _BirdPresentation>{
   ),
   255: _BirdPresentation(
     10892,
-    BirdPortrait(
-      'assets/demo/white-eye.png',
-      Offset(0.655, 0.385),
-      1.33,
-      192 / 175,
-    ),
     [
       BirdPhoto(267693518, 'tlaloc27'),
       BirdPhoto(470601689, 'Millie Basden', extension: 'jpeg'),
@@ -115,12 +100,6 @@ const _presentations = <int, _BirdPresentation>{
   ),
   14: _BirdPresentation(
     3334,
-    BirdPortrait(
-      'assets/demo/kingfisher.png',
-      Offset(0.62, 0.44),
-      1.2,
-      192 / 175,
-    ),
     [
       BirdPhoto(163772236, 'Alexis Lours'),
       BirdPhoto(163772175, 'Alexis Lours'),

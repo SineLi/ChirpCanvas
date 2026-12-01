@@ -1,3 +1,5 @@
+import 'dart:ui' as ui;
+
 import 'package:chirpcanvas/bird_catalog.dart';
 import 'package:chirpcanvas/demo_data.dart';
 import 'package:chirpcanvas/frame_dates.dart';
@@ -7,9 +9,11 @@ import 'package:chirpcanvas/detection_list.dart';
 import 'package:chirpcanvas/home_page.dart';
 import 'package:chirpcanvas/network_access.dart';
 import 'package:flutter/material.dart';
+import 'package:flutter/services.dart';
 import 'package:flutter_test/flutter_test.dart';
 
 void main() {
+  TestWidgetsFlutterBinding.ensureInitialized();
   final time = DateTime(2026, 11, 29, 9);
 
   test('catalog identity and recognition snapshot survive decoded rows', () {
@@ -65,36 +69,76 @@ void main() {
     expect(tester.takeException(), isNull);
   });
 
-  testWidgets('records build lazily and missing images open offline', (
-    tester,
-  ) async {
-    final events = [
-      for (final bird in deploymentSpecies)
-        Detection(eventSeq: bird.deploymentIndex, bird: bird, time: time),
-    ];
-    await tester.pumpWidget(
-      AppNetworkAccess(
-        allowed: false,
-        onChanged: null,
-        saveFailed: false,
-        child: MaterialApp(
-          home: Scaffold(
-            body: CustomScrollView(
-              slivers: [
-                DetectionList(entries: events, log: DetectionLog(events)),
-              ],
+  test(
+    'all deployment birds have a distinct, decodable bundled portrait',
+    () async {
+      final manifest = await AssetManifest.loadFromAssetBundle(rootBundle);
+      final paths = manifest
+          .listAssets()
+          .where((path) => path.startsWith('assets/birds/'))
+          .toSet();
+      expect(paths, hasLength(deploymentSpecies.length));
+      for (final bird in deploymentSpecies) {
+        final portrait = bird.portrait!;
+        expect(
+          paths.remove(portrait.asset),
+          isTrue,
+          reason: bird.scientificName,
+        );
+        final bytes = await rootBundle.load(portrait.asset);
+        final codec = await ui.instantiateImageCodec(
+          bytes.buffer.asUint8List(),
+        );
+        final frame = await codec.getNextFrame();
+        expect(frame.image.width / frame.image.height, portrait.aspectRatio);
+        frame.image.dispose();
+        codec.dispose();
+      }
+      expect(paths, isEmpty);
+    },
+  );
+
+  testWidgets(
+    'records build lazily and the full bird illustration opens offline',
+    (tester) async {
+      final events = [
+        for (final bird in deploymentSpecies)
+          Detection(eventSeq: bird.deploymentIndex, bird: bird, time: time),
+      ];
+      await tester.pumpWidget(
+        AppNetworkAccess(
+          allowed: false,
+          onChanged: null,
+          saveFailed: false,
+          child: MaterialApp(
+            home: Scaffold(
+              body: CustomScrollView(
+                slivers: [
+                  DetectionList(entries: events, log: DetectionLog(events)),
+                ],
+              ),
             ),
           ),
         ),
-      ),
-    );
-    expect(find.byType(ListTile).evaluate().length, lessThan(30));
-    await tester.tap(find.text('苍鹰'));
-    await tester.pumpAndSettle();
-    expect(find.text('查看鸟种百科'), findsOneWidget);
-    expect(find.byIcon(Icons.flutter_dash_rounded), findsWidgets);
-    expect(tester.takeException(), isNull);
-  });
+      );
+      expect(find.byType(ListTile).evaluate().length, lessThan(30));
+      await tester.tap(find.text('苍鹰'));
+      await tester.pumpAndSettle();
+      expect(find.text('查看鸟种百科'), findsOneWidget);
+      final illustration = find.descendant(
+        of: find.byType(BottomSheet),
+        matching: find.byWidgetPredicate(
+          (widget) =>
+              widget is Image &&
+              widget.image is AssetImage &&
+              (widget.image as AssetImage).assetName ==
+                  deploymentSpecies.first.portrait!.asset,
+        ),
+      );
+      expect(illustration, findsOneWidget);
+      expect(tester.takeException(), isNull);
+    },
+  );
 
   testWidgets('single detection list card renders without errors', (
     tester,
