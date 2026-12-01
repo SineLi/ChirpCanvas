@@ -26,7 +26,7 @@ public:
     HitLogPage read(const HitLogRequest& request, std::size_t block_wire_budget) override;
     bool reset_generation() override;
     // Periodic retention, including days when no bird was heard.
-    bool prune(std::optional<std::uint64_t> now_utc_ms);
+    bool prune(std::optional<std::uint64_t> now_utc_ms) override;
 
 private:
     struct State;

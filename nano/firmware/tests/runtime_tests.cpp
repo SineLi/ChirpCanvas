@@ -33,7 +33,7 @@ public:
         out.sequence = seq;
         out.submitted_ms = end;
         out.ready_outputs = kModelOutputs;
-        return InferenceError::Ok;
+        return seq == fail_sequence ? InferenceError::RuntimeFailed : InferenceError::Ok;
     }
     struct Window {
         std::uint64_t sequence;
@@ -51,6 +51,7 @@ public:
         released_ = n;
         wake_.notify_all();
     }
+    std::uint64_t fail_sequence = 0;
 private:
     std::mutex mutex_;
     std::condition_variable wake_;
@@ -59,12 +60,12 @@ private:
 };
 
 struct Fixture {
-    explicit Fixture(std::uint16_t hop = 3000)
+    explicit Fixture(std::uint16_t hop = 3000, UtcSeconds utc = kUtc)
         : core(config, events, {}, {}, nullptr, HitLogFormat{3000, hop}),
           reset(config, core, binding, {10, 1}),
           runtime(std::make_unique<DeviceRuntime>(core, reset, session, inference, confirm)) {
         std::iota(pcm.begin(), pcm.end(), 0);
-        CHECK(runtime->start(1000, {}, {kUtc, TimeValidity::Valid}));
+        CHECK(runtime->start(1000, {}, {utc, TimeValidity::Valid}));
     }
 
     static std::size_t confirm(const InferenceWindowResult&, std::array<SpeciesId, kSpeciesCount>& ids) {
@@ -196,6 +197,40 @@ void gap_discards_a_partial_window() {
     f.settle(1, 5600);
     CHECK(f.runtime->stats().audio_gaps == 1);
 }
+
+void a_stalled_loop_does_not_keep_windows_across_a_scheduled_pause() {
+    constexpr UtcSeconds midnight = kUtc - (kUtc + 8 * 3600) % 86400;
+    Fixture f(3000, midnight);
+    f.bind();
+    RecognitionPlan plan;
+    plan.segment_count = 1;
+    plan.segments[0] = {1, 2};
+    f.set_plan(1000, plan);
+    f.feed(0, 96000, 4000);
+    f.inference.wait_for(1);
+    f.settle(1, 122000);
+    CHECK(f.runtime->stats().discarded == 1);
+    f.feed(0, 96000, 122000);
+    CHECK(f.runtime->stats().submitted == 1);
+    f.feed(96000, 96000, 125000);
+    CHECK(f.inference.wait_for(2).first == 96000);
+    f.settle(2, 125100);
+    CHECK(f.runtime->stats().accepted_hits == 1);
+}
+
+void inference_failure_reports_unavailable_and_a_success_recovers() {
+    Fixture f;
+    f.inference.fail_sequence = 1;
+    f.feed(0, 96000, 4000);
+    f.inference.wait_for(1);
+    f.settle(1, 4200);
+    CHECK(f.core.recognition_state() == RecognitionState::Unavailable);
+    f.feed(96000, 96000, 7000);
+    f.inference.wait_for(2);
+    f.settle(2, 7200);
+    CHECK(f.core.recognition_state() == RecognitionState::Running);
+    CHECK(f.runtime->stats().inference_errors == 1 && f.runtime->stats().accepted_hits == 1);
+}
 }  // namespace
 
 int main() {
@@ -203,5 +238,7 @@ int main() {
     time_sync_discards_old_work_and_trims_old_samples();
     pause_and_reset_keep_old_hits_out();
     gap_discards_a_partial_window();
+    a_stalled_loop_does_not_keep_windows_across_a_scheduled_pause();
+    inference_failure_reports_unavailable_and_a_success_recovers();
     std::cout << "runtime tests passed\n";
 }

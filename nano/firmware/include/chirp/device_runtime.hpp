@@ -1,5 +1,6 @@
 #pragma once
 
+#include "chirp/hit_log_writer.hpp"
 #include "chirp/inference_worker.hpp"
 #include "chirp/session.hpp"
 
@@ -38,7 +39,7 @@ public:
 
     bool start(MonotonicMs now, const std::array<AssetInfo, kSpeciesCount>& assets,
                DeviceNow rtc = {});
-    void stop();
+    bool stop();
 
     std::optional<RefreshRequest> poll(MonotonicMs now);
     bool refresh_complete(MonotonicMs now, bool success);
@@ -53,6 +54,7 @@ public:
     void push_audio(const std::int32_t* pcm, std::size_t count, MonotonicMs end_ms);
     void audio_gap();
     RuntimeStats stats() const { return stats_; }
+    HitLogWriterStats log_stats() const { return writer_ ? writer_->stats() : HitLogWriterStats{}; }
 
 private:
     enum class Slot { Idle, Queued, Running, Complete };
@@ -80,6 +82,8 @@ private:
     bool started_ = false;
     bool stopped_ = false;
     bool seal_requested_ = false;
+    bool logs_flushed_ = true;
+    std::unique_ptr<HitLogWriter> writer_;
     RuntimeStats stats_{};
     std::size_t ring_head_ = 0;
     std::size_t until_window_ = kPcmWindowSamples;

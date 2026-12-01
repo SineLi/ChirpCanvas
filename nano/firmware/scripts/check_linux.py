@@ -57,8 +57,9 @@ def main() -> None:
     run(common + link_sources + ["-x", "c", "src/frontend/integer_frontend.c", "-x", "c++",
                                  "tests/link_tests.cpp", "-o", str(build / "chirp_link_tests")])
     run([str(build / "chirp_link_tests")])
-    runtime_sources = link_sources + ["src/device_runtime.cpp"]
+    runtime_sources = link_sources + ["src/device_runtime.cpp", "src/hit_log_writer.cpp"]
     for main_file, name in [("tests/runtime_tests.cpp", "chirp_runtime_tests"),
+                            ("tests/hit_log_writer_tests.cpp", "chirp_hit_log_writer_tests"),
                             ("app/sim_main.cpp", "chirpcanvas_sim")]:
         run(common + runtime_sources + [main_file, "-o", str(build / name)])
         run([str(build / name)])

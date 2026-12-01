@@ -74,7 +74,9 @@ Message DeviceSession::handle(const Message& request) {
         }
         case MsgType::GetStatus: {
             StatusBody status;
-            status.recognition_state = static_cast<std::uint8_t>(core_.recognition_state());
+            const auto recognition = reset_.reset_pending() ? RecognitionState::Unavailable
+                                                            : core_.recognition_state();
+            status.recognition_state = static_cast<std::uint8_t>(recognition);
             status.time_valid = core_.time().validity() == TimeValidity::Valid ? 1 : 0;
             status.location_set = core_.location().read().set ? 1 : 0;
             status.bound = binding_.bound() ? 1 : 0;

@@ -64,6 +64,7 @@ public:
     // The byte budget includes each Protobuf tag and length, but excludes bounds and cursors.
     virtual HitLogPage read(const HitLogRequest& request, std::size_t block_wire_budget) = 0;
     virtual bool reset_generation() = 0;
+    virtual bool prune(std::optional<std::uint64_t>) { return true; }
 };
 
 // The capture loop only assembles bounded blocks and enqueues them. The I/O
@@ -76,7 +77,9 @@ public:
     bool close_due_block(MonotonicMs now);
     bool seal();
     bool pending() const;
+    bool idle() const;
     bool write_one();
+    bool prune_if_idle(std::uint64_t now_utc_ms);
 
     HitLogStore& store() { return store_; }
     void set_reset_pending(bool pending);

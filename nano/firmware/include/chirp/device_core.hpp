@@ -70,6 +70,7 @@ public:
     SunTimes today_sun() const { return sun_; }
     Selection displayed_scene() const { return displayed_selection_; }
     RecognitionState recognition_state() const;
+    RecognitionState recognition_plan_state() const;
 
     TimeService& time() { return time_; }
     LocationService& location() { return location_; }

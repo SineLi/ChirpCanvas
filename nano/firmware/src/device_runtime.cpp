@@ -6,6 +6,7 @@
 namespace chirp {
 namespace {
 constexpr MonotonicMs kResetRetryMs = 1000;
+constexpr MonotonicMs kPlanMinuteMs = 60000;
 
 bool changes_capture_epoch(MsgType type) {
     return type == MsgType::SyncTime || type == MsgType::SetPlan || type == MsgType::SetTimezone;
@@ -25,6 +26,10 @@ bool DeviceRuntime::start(MonotonicMs now, const std::array<AssetInfo, kSpeciesC
         (hop_samples_ != kAudioSampleRate && hop_samples_ != kPcmWindowSamples)) return false;
     now_ = now;
     core_.boot(now, assets, rtc);
+    if (core_.hit_log()) {
+        writer_ = std::make_unique<HitLogWriter>(*core_.hit_log());
+        writer_->invalidate_prune(now);
+    }
     const bool ready = inference_.ready() && static_cast<bool>(confirm_);
     if (ready) worker_ = std::thread(&DeviceRuntime::inference_loop, this);
     core_.set_inference_ready(ready);
@@ -33,8 +38,8 @@ bool DeviceRuntime::start(MonotonicMs now, const std::array<AssetInfo, kSpeciesC
     return true;
 }
 
-void DeviceRuntime::stop() {
-    if (!started_ || stopped_) return;
+bool DeviceRuntime::stop() {
+    if (!started_ || stopped_) return logs_flushed_;
     stopped_ = true;
     invalidate_audio();
     {
@@ -44,18 +49,25 @@ void DeviceRuntime::stop() {
     available_.notify_one();
     if (worker_.joinable()) worker_.join();
     core_.set_inference_ready(false);
+    if (writer_) logs_flushed_ = writer_->drain_and_stop();
+    return logs_flushed_;
 }
 
 bool DeviceRuntime::advance(MonotonicMs now) {
     if (!started_ || stopped_ || now < now_) return false;
+    const auto elapsed = now - now_;
     now_ = now;
+    // A stalled loop can miss a whole minute-wide pause and see Running
+    // both before and after it. Rebuild the window after such a stall.
+    if (elapsed >= kPlanMinuteMs) invalidate_audio();
     core_.time().advance_to(now);
     update_recognition();
     return true;
 }
 
 void DeviceRuntime::update_recognition() {
-    const bool allowed = !reset_.reset_pending() && core_.recognition_state() == RecognitionState::Running;
+    const bool allowed = worker_.joinable() && !reset_.reset_pending() &&
+                         core_.recognition_plan_state() == RecognitionState::Running;
     if (allowed == capturing_) return;
     capturing_ = allowed;
     invalidate_audio();
@@ -83,7 +95,9 @@ std::optional<RefreshRequest> DeviceRuntime::poll(MonotonicMs now) {
     }
     if (seal_requested_) seal_requested_ = !core_.hit_log()->seal();
     collect_result();
-    return core_.tick(now);
+    const auto refresh = core_.tick(now);
+    if (writer_) writer_->service(now, core_.time().utc_ms_at(now));
+    return refresh;
 }
 
 bool DeviceRuntime::refresh_complete(MonotonicMs now, bool success) {
@@ -97,6 +111,7 @@ Message DeviceRuntime::handle(MonotonicMs now, const Message& request) {
         invalidate_audio();
         if (request.type == MsgType::SyncTime && core_.hit_log()) {
             seal_requested_ = !core_.hit_log()->seal();
+            writer_->invalidate_prune(now);
         }
     }
     update_recognition();
@@ -106,6 +121,7 @@ Message DeviceRuntime::handle(MonotonicMs now, const Message& request) {
 void DeviceRuntime::feed_reset_button(MonotonicMs now, bool pressed) {
     if (!advance(now) || !reset_.feed_button(now, pressed)) return;
     next_reset_attempt_ = now;
+    if (writer_) writer_->invalidate_prune(now);
     session_.clear_owner();
     update_recognition();
 }
@@ -184,8 +200,10 @@ void DeviceRuntime::collect_result() {
     if (result_status_ != InferenceError::Ok || result_.ready_outputs != kModelOutputs ||
         result_.sequence != window_sequence_ || result_.submitted_ms != window_end_) {
         ++stats_.inference_errors;
+        core_.set_inference_ready(false);
         return;
     }
+    core_.set_inference_ready(true);
     ++stats_.processed;
     stats_.max_window_latency_ms = std::max(stats_.max_window_latency_ms, now_ - window_end_);
     std::array<SpeciesId, kSpeciesCount> ids{};

@@ -60,6 +60,10 @@ RecognitionState DeviceCore::recognition_state() const {
     // backend outranks the master switch, so the app sees "state unknown"
     // rather than a confident 识别已停止 while the backend is down.
     if (!inference_ready_) return RecognitionState::Unavailable;
+    return recognition_plan_state();
+}
+
+RecognitionState DeviceCore::recognition_plan_state() const {
     const auto plan = plan_.read();
     if (!plan) return RecognitionState::Unavailable;
     if (!plan->enabled) return RecognitionState::Stopped;

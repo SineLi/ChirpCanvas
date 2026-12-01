@@ -120,6 +120,11 @@ bool HitLogRecorder::pending() const {
     return queued_ != 0;
 }
 
+bool HitLogRecorder::idle() const {
+    std::lock_guard<std::mutex> lock(queue_lock_);
+    return !queued_ && !windows_ && !reset_pending_;
+}
+
 bool HitLogRecorder::write_one() {
     std::lock_guard<std::mutex> worker(writer_lock_);
     HitLogBlock block;
@@ -149,6 +154,12 @@ void HitLogRecorder::set_reset_pending(bool pending) {
 bool HitLogRecorder::reset_generation() {
     std::lock_guard<std::mutex> worker(writer_lock_);
     return store_.reset_generation();
+}
+
+bool HitLogRecorder::prune_if_idle(std::uint64_t now_utc_ms) {
+    std::lock_guard<std::mutex> worker(writer_lock_);
+    // Keep the writer/reset order, but release the capture lock before I/O.
+    return !idle() || store_.prune(now_utc_ms);
 }
 
 }  // namespace chirp

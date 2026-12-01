@@ -19,6 +19,7 @@ add_library(chirp_core
     src/factory_reset.cpp
     src/fuzzy_clock.cpp
     src/hit_log.cpp
+    src/hit_log_writer.cpp
     src/inference_worker.cpp
     src/location.cpp
     src/protocol.cpp
@@ -124,9 +125,12 @@ include(CTest)
 if(BUILD_TESTING)
     add_executable(chirp_runtime_tests tests/runtime_tests.cpp)
     target_link_libraries(chirp_runtime_tests PRIVATE chirp_core)
+    add_executable(chirp_hit_log_writer_tests tests/hit_log_writer_tests.cpp)
+    target_link_libraries(chirp_hit_log_writer_tests PRIVATE chirp_core)
     if(NOT CMAKE_CROSSCOMPILING)
         add_test(NAME runtime COMMAND chirp_runtime_tests)
-        set_tests_properties(runtime PROPERTIES TIMEOUT 30)
+        add_test(NAME hit_log_writer COMMAND chirp_hit_log_writer_tests)
+        set_tests_properties(runtime hit_log_writer PROPERTIES TIMEOUT 30)
     endif()
 endif()
 if(BUILD_TESTING AND NOT CMAKE_CROSSCOMPILING)
