@@ -4,9 +4,6 @@ import 'package:flutter/foundation.dart';
 import 'package:flutter/material.dart';
 import 'package:mobile_scanner/mobile_scanner.dart';
 
-import 'demo_data.dart';
-import 'web_bluetooth.dart';
-
 enum FramePairingFailure implements Exception {
   bluetoothOff('请开启蓝牙后重新搜索。'),
   permissionDenied('请允许蓝牙权限后重试。'),
@@ -22,43 +19,29 @@ enum FramePairingFailure implements Exception {
 }
 
 class PairingCandidate {
-  const PairingCandidate(this.id, this.name);
+  const PairingCandidate(this.id, this.name, {this.subtitle});
 
   final String id;
   final String name;
+  final String? subtitle;
 }
 
-/// Transport boundary shared by onboarding and settings.
+/// 首次引导与设置共用的配对接口。搜索和扫码应把同一相框交给同一个绑定操作。
 abstract class FramePairingTransport {
   const FramePairingTransport();
 
+  /// Web Bluetooth 选择器须在用户点击时直接打开。
+  bool get scanRequiresUserGesture => false;
+  List<PairingCandidate> get initialCandidates => const [];
+
+  /// 演示 Web 选择流程，仅返回浏览器选中的名称供展示。
+  Future<String?> Function()? get previewBrowserChooser => null;
+
   Future<List<PairingCandidate>> scan();
   PairingCandidate? fromCode(String value);
+
+  /// 绑定成功后更新同一相框控制器的会话状态，再通知页面继续。
   Future<void> pair(PairingCandidate candidate);
-}
-
-class DemoFramePairingTransport extends FramePairingTransport {
-  const DemoFramePairingTransport();
-
-  static const candidate = PairingCandidate('demo-frame', DemoFrame.demoName);
-
-  @override
-  Future<List<PairingCandidate>> scan() async {
-    await Future<void>.delayed(const Duration(milliseconds: 600));
-    return const [candidate];
-  }
-
-  @override
-  PairingCandidate? fromCode(String value) =>
-      value == DemoFrame.pairingCode ? candidate : null;
-
-  @override
-  Future<void> pair(PairingCandidate candidate) async {
-    await Future<void>.delayed(const Duration(milliseconds: 400));
-    if (candidate.id != DemoFramePairingTransport.candidate.id) {
-      throw FramePairingFailure.connectionFailed;
-    }
-  }
 }
 
 enum _SearchPhase { scanning, ready, connecting }
@@ -87,7 +70,8 @@ class _NearbyFramesCardState extends State<NearbyFramesCard> {
   @override
   void initState() {
     super.initState();
-    if (!kIsWeb) _scan();
+    _candidates = widget.transport.initialCandidates;
+    if (!widget.transport.scanRequiresUserGesture) _scan();
   }
 
   Future<void> _scan() async {
@@ -115,13 +99,15 @@ class _NearbyFramesCardState extends State<NearbyFramesCard> {
     }
   }
 
-  Future<void> _chooseInBrowser() async {
+  Future<void> _previewBrowserSelection(
+    Future<String?> Function() choose,
+  ) async {
     setState(() {
       _scanning = true;
       _message = null;
     });
     try {
-      final name = await selectBrowserFrame();
+      final name = await choose();
       if (!mounted) return;
       setState(() {
         _message = name == null
@@ -143,6 +129,8 @@ class _NearbyFramesCardState extends State<NearbyFramesCard> {
 
   @override
   Widget build(BuildContext context) {
+    final clickToScan = widget.transport.scanRequiresUserGesture;
+    final previewChooser = widget.transport.previewBrowserChooser;
     final phase = _scanning
         ? _SearchPhase.scanning
         : widget.connecting
@@ -157,7 +145,7 @@ class _NearbyFramesCardState extends State<NearbyFramesCard> {
         children: [
           ListTile(
             title: const Text('附近设备'),
-            trailing: kIsWeb
+            trailing: clickToScan
                 ? null
                 : IconButton(
                     onPressed: canSelect ? _scan : null,
@@ -172,7 +160,7 @@ class _NearbyFramesCardState extends State<NearbyFramesCard> {
           if (phase == _SearchPhase.scanning)
             ListTile(
               leading: const Icon(Icons.bluetooth_searching_rounded),
-              title: Text(kIsWeb ? '等待浏览器选择设备…' : '正在搜索附近设备…'),
+              title: Text(clickToScan ? '等待浏览器选择设备…' : '正在搜索附近设备…'),
             )
           else if (phase == _SearchPhase.connecting)
             const ListTile(title: Text('正在连接并配对…'))
@@ -181,22 +169,23 @@ class _NearbyFramesCardState extends State<NearbyFramesCard> {
               ListTile(
                 leading: const Icon(Icons.info_outline_rounded),
                 title: Text(message),
-              )
-            else if (!kIsWeb)
-              for (final candidate in _candidates)
-                _candidateTile(candidate, canSelect),
-            if (kIsWeb) ...[
+              ),
+            if (clickToScan)
               Padding(
                 padding: const EdgeInsets.all(12),
                 child: FilledButton.tonalIcon(
-                  onPressed: canSelect ? _chooseInBrowser : null,
+                  onPressed: !canSelect
+                      ? null
+                      : previewChooser == null
+                      ? _scan
+                      : () => _previewBrowserSelection(previewChooser),
                   icon: const Icon(Icons.bluetooth_searching_rounded),
                   label: const Text('在浏览器中选择相框'),
                 ),
               ),
-              if (widget.transport is DemoFramePairingTransport)
-                _candidateTile(DemoFramePairingTransport.candidate, canSelect),
-            ],
+            if (_message == null || previewChooser != null)
+              for (final candidate in _candidates)
+                _candidateTile(candidate, canSelect),
           ],
         ],
       ),
@@ -206,9 +195,7 @@ class _NearbyFramesCardState extends State<NearbyFramesCard> {
   Widget _candidateTile(PairingCandidate candidate, bool enabled) => ListTile(
     leading: const Icon(Icons.bluetooth_rounded),
     title: Text(candidate.name),
-    subtitle: candidate.id == DemoFramePairingTransport.candidate.id
-        ? const Text('演示相框')
-        : null,
+    subtitle: candidate.subtitle == null ? null : Text(candidate.subtitle!),
     trailing: const Icon(Icons.chevron_right_rounded),
     onTap: enabled ? () => widget.onCandidate?.call(candidate) : null,
   );

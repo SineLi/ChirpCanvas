@@ -3,7 +3,7 @@ import 'dart:math' as math;
 import 'package:flutter/material.dart';
 
 import 'bird_catalog.dart';
-import 'demo_data.dart';
+import 'frame_dates.dart';
 import 'detection.dart';
 
 const _pointRadius = 3.5;

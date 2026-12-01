@@ -5,7 +5,7 @@ import 'package:flutter/services.dart';
 import 'package:url_launcher/url_launcher.dart';
 
 import 'bird_catalog.dart';
-import 'demo_data.dart';
+import 'frame_dates.dart';
 import 'detection.dart';
 import 'network_access.dart';
 
@@ -217,7 +217,7 @@ class _RecentBirdDistribution extends StatelessWidget {
   @override
   Widget build(BuildContext context) {
     final theme = Theme.of(context);
-    final today = DemoFrame.referenceDay;
+    final today = localToday;
     final counts = {
       for (var offset = -6; offset <= 0; offset++)
         DateUtils.addDaysToDate(today, offset): 0,
@@ -564,8 +564,11 @@ class _CardItemBorderPainter extends CustomPainter {
         ..lineTo(left, size.height - r)
         ..arcToPoint(Offset(r, bottom), radius: arcRadius, clockwise: false)
         ..lineTo(size.width - r, bottom)
-        ..arcToPoint(Offset(right, size.height - r),
-            radius: arcRadius, clockwise: false)
+        ..arcToPoint(
+          Offset(right, size.height - r),
+          radius: arcRadius,
+          clockwise: false,
+        )
         ..lineTo(right, 0);
     } else {
       path

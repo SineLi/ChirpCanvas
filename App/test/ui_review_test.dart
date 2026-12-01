@@ -1,4 +1,5 @@
 import 'package:chirpcanvas/demo_data.dart';
+import 'package:chirpcanvas/frame_controller.dart';
 import 'package:chirpcanvas/main.dart';
 import 'package:chirpcanvas/privacy_policy.dart';
 import 'package:flutter/material.dart';

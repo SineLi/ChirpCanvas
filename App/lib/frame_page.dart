@@ -2,49 +2,54 @@ import 'dart:async';
 
 import 'package:flutter/material.dart';
 
-import 'demo_data.dart';
+import 'frame_controller.dart';
 import 'frame_location.dart';
+import 'frame_pairing.dart';
 import 'onboarding_page.dart';
 import 'network_access.dart';
 import 'recognition_schedule_card.dart';
 import 'ui.dart';
 
-class FramePage extends StatelessWidget {
+class FramePage extends StatefulWidget {
   const FramePage({
     super.key,
     required this.frame,
-    required this.demoMenu,
+    this.toolbarAction,
     required this.onDarkModeChanged,
     required this.onPaired,
     required this.onLocationChanged,
   });
 
-  final DemoFrame frame;
-  final Widget demoMenu;
+  final FrameController frame;
+  final Widget? toolbarAction;
   final ValueChanged<bool> onDarkModeChanged;
   final VoidCallback onPaired;
   final ValueChanged<FrameLocation?> onLocationChanged;
+
+  @override
+  State<FramePage> createState() => _FramePageState();
+}
+
+class _FramePageState extends State<FramePage> {
+  bool _connecting = false;
+  FrameController get frame => widget.frame;
 
   @override
   Widget build(BuildContext context) {
     const toolbarHeight = 64.0;
     final topPadding = MediaQuery.paddingOf(context).top;
     final network = AppNetworkAccess.of(context);
-    final paired = frame.connection != DemoConnection.unpaired;
+    final paired = frame.connection != FrameConnection.unpaired;
+    final onConnect = _connecting ? null : _connectFrame;
     final content = PageContent(
       children: [
         if (paired)
-          _PairedFrameContent(
-            frame: frame,
-            onConnect: frame.connection == DemoConnection.pairingError
-                ? () => _pair(context)
-                : () => _connect(context),
-          )
+          _PairedFrameContent(frame: frame, onConnect: onConnect)
         else
           _FrameOverviewCard(
             frame: frame,
             now: DateTime.now(),
-            onConnect: () => _pair(context),
+            onConnect: onConnect,
           ),
         const _SettingsSectionHeader(title: '位置与隐私'),
         if (paired) ...[
@@ -57,11 +62,8 @@ class FramePage extends StatelessWidget {
                       return;
                     }
                     frame.setLocation(location);
-                    onLocationChanged(location);
-                    showFeedback(
-                      context,
-                      location == null ? '已清除位置' : '演示位置已同步',
-                    );
+                    widget.onLocationChanged(location);
+                    showFeedback(context, location == null ? '已清除位置' : '位置已同步');
                   }
                 : null,
           ),
@@ -84,7 +86,7 @@ class FramePage extends StatelessWidget {
             secondary: const Icon(Icons.dark_mode_outlined),
             title: const Text('暗色模式'),
             value: Theme.of(context).brightness == Brightness.dark,
-            onChanged: onDarkModeChanged,
+            onChanged: widget.onDarkModeChanged,
           ),
         ),
         const _SettingsSectionHeader(title: '关于'),
@@ -108,7 +110,7 @@ class FramePage extends StatelessWidget {
             expandedHeight: pageAppBarExpandedHeight,
             toolbarHeight: toolbarHeight,
             title: const Text('相框设置'),
-            actions: [demoMenu],
+            actions: [?widget.toolbarAction],
           ),
           SliverToBoxAdapter(
             child: ConstrainedBox(
@@ -125,33 +127,42 @@ class FramePage extends StatelessWidget {
     );
   }
 
-  Future<void> _pair(BuildContext context) async {
-    final paired = await Navigator.of(context).push<bool>(
-      MaterialPageRoute(
-        builder: (routeContext) => DevicePairingPage(
-          showBack: true,
-          onPaired: () => Navigator.of(routeContext).pop(true),
-        ),
-      ),
-    );
-    if (paired == true && context.mounted) _connect(context);
+  Future<void> _connectFrame() async {
+    // 设置页的一次操作只开启一个配对页面或发起一次重连。
+    if (_connecting || frame.isConnected) return;
+    setState(() => _connecting = true);
+    try {
+      if (frame.connection == FrameConnection.disconnected) {
+        await frame.reconnect();
+      } else {
+        final paired = await _openPairing();
+        if (paired != true || !mounted) return;
+        widget.onPaired();
+      }
+      if (mounted && frame.isConnected) showFeedback(context, '相框已连接');
+    } on FramePairingFailure catch (failure) {
+      if (mounted) showFeedback(context, failure.message);
+    } finally {
+      if (mounted) setState(() => _connecting = false);
+    }
   }
 
-  void _connect(BuildContext context) {
-    final needsPairing =
-        frame.connection == DemoConnection.unpaired ||
-        frame.connection == DemoConnection.pairingError;
-    frame.connect();
-    if (needsPairing) onPaired();
-    showFeedback(context, '演示相框已连接');
-  }
+  Future<bool?> _openPairing() => Navigator.of(context).push<bool>(
+    MaterialPageRoute(
+      builder: (routeContext) => DevicePairingPage(
+        transport: frame.pairingTransport,
+        showBack: true,
+        onPaired: () => Navigator.of(routeContext).pop(true),
+      ),
+    ),
+  );
 }
 
 class _PairedFrameContent extends StatefulWidget {
   const _PairedFrameContent({required this.frame, required this.onConnect});
 
-  final DemoFrame frame;
-  final VoidCallback onConnect;
+  final FrameController frame;
+  final VoidCallback? onConnect;
 
   @override
   State<_PairedFrameContent> createState() => _PairedFrameContentState();
@@ -300,15 +311,15 @@ class _FrameOverviewCard extends StatelessWidget {
     required this.onConnect,
   });
 
-  final DemoFrame frame;
+  final FrameController frame;
   final DateTime now;
-  final VoidCallback onConnect;
+  final VoidCallback? onConnect;
 
   @override
   Widget build(BuildContext context) {
     final theme = Theme.of(context);
     final colors = theme.colorScheme;
-    final paired = frame.connection != DemoConnection.unpaired;
+    final paired = frame.connection != FrameConnection.unpaired;
     return Card.filled(
       color: colors.secondaryContainer,
       child: Padding(
@@ -421,7 +432,7 @@ class _FrameOverviewCard extends StatelessWidget {
                     TextButton(
                       onPressed: onConnect,
                       child: Text(
-                        frame.connection == DemoConnection.pairingError
+                        frame.connection == FrameConnection.pairingError
                             ? '重新配对'
                             : '重新连接',
                       ),

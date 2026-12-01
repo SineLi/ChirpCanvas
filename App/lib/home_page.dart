@@ -4,7 +4,8 @@ import 'package:flutter/gestures.dart';
 import 'package:flutter/material.dart';
 
 import 'bird_catalog.dart';
-import 'demo_data.dart';
+import 'frame_controller.dart';
+import 'frame_dates.dart';
 import 'detection.dart';
 import 'detection_distribution.dart';
 import 'detection_list.dart';
@@ -16,13 +17,13 @@ class HomePage extends StatefulWidget {
     required this.frame,
     required this.openHistory,
     required this.openSettings,
-    required this.demoMenu,
+    this.toolbarAction,
   });
 
-  final DemoFrame frame;
+  final FrameController frame;
   final VoidCallback openHistory;
   final VoidCallback openSettings;
-  final Widget demoMenu;
+  final Widget? toolbarAction;
 
   @override
   State<HomePage> createState() => _HomePageState();
@@ -150,7 +151,7 @@ class _HomePageState extends State<HomePage> {
                 ),
               ],
             ),
-            actions: [widget.demoMenu],
+            actions: [?widget.toolbarAction],
           ),
           SliverToBoxAdapter(
             child: PageContent(
@@ -164,13 +165,13 @@ class _HomePageState extends State<HomePage> {
                   selectedHour: selectedHour,
                   onHourSelected: _selectHour,
                 ),
-                if (connection == DemoConnection.unpaired ||
-                    connection == DemoConnection.pairingError) ...[
+                if (connection == FrameConnection.unpaired ||
+                    connection == FrameConnection.pairingError) ...[
                   const SizedBox(height: 10),
                   Card.outlined(
                     child: ListTile(
                       title: Text(
-                        connection == DemoConnection.unpaired
+                        connection == FrameConnection.unpaired
                             ? '配对相框后可同步识别记录'
                             : '配对信息失效，请重新配对',
                       ),

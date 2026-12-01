@@ -12,6 +12,7 @@ class OnboardingFlow extends StatelessWidget {
   const OnboardingFlow({
     super.key,
     required this.step,
+    required this.transport,
     required this.onAccept,
     required this.onPaired,
     required this.onSkip,
@@ -22,6 +23,7 @@ class OnboardingFlow extends StatelessWidget {
   });
 
   final OnboardingStep step;
+  final FramePairingTransport transport;
   final FrameLocation? location;
   final ValueChanged<FrameLocation?>? onLocationChanged;
   final VoidCallback? onLocationDone;
@@ -63,6 +65,7 @@ class OnboardingFlow extends StatelessWidget {
         onClose: onClose,
       ),
       OnboardingStep.pairing => DevicePairingPage(
+        transport: transport,
         onPaired: onPaired,
         onSkip: onSkip,
         onClose: onClose,
@@ -205,10 +208,10 @@ class DevicePairingPage extends StatefulWidget {
   const DevicePairingPage({
     super.key,
     required this.onPaired,
+    required this.transport,
     this.onSkip,
     this.onClose,
     this.showBack = false,
-    this.transport = const DemoFramePairingTransport(),
   });
 
   final VoidCallback? onPaired;
@@ -268,16 +271,25 @@ class _DevicePairingPageState extends State<DevicePairingPage> {
   }
 
   @override
-  Widget build(BuildContext context) {
+  Widget build(BuildContext context) => PopScope(
+    // 绑定可能已经落盘，等待设备回执后再继续或退出流程。
+    canPop: !_connecting,
+    child: _buildPairingLayout(context),
+  );
+
+  Widget _buildPairingLayout(BuildContext context) {
     final theme = Theme.of(context);
     final useQr = _method == _PairingMethod.qrCode;
     return _OnboardingLayout(
       title: '配对相框',
-      onClose: widget.onClose,
+      onClose: _connecting ? null : widget.onClose,
       showBack: widget.showBack,
       footer: widget.onSkip == null
           ? null
-          : TextButton(onPressed: widget.onSkip, child: const Text('稍后配对')),
+          : TextButton(
+              onPressed: _connecting ? null : widget.onSkip,
+              child: const Text('稍后配对'),
+            ),
       centeredChild: useQr
           ? Column(
               mainAxisSize: MainAxisSize.min,

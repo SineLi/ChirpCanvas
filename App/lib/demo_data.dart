@@ -1,64 +1,31 @@
 import 'dart:async';
 
-import 'package:flutter/material.dart';
+import 'package:flutter/foundation.dart';
 
 import 'bird_catalog.dart';
-
 import 'detection.dart';
+import 'frame_controller.dart';
+import 'frame_dates.dart';
 import 'frame_location.dart';
+import 'frame_pairing.dart';
+import 'web_bluetooth.dart';
 
-enum DemoConnection {
-  connected('已连接', Icons.bluetooth_connected_rounded),
-  disconnected('未连接', Icons.bluetooth_disabled_rounded),
-  pairingError('连接异常', Icons.error_outline_rounded),
-  unpaired('未配对', Icons.bluetooth_searching_rounded);
-
-  const DemoConnection(this.label, this.icon);
-
-  final String label;
-  final IconData icon;
-}
-
-enum RecognitionScheduleMode {
-  recognizeWithin('时段内识别'),
-  pauseWithin('时段内暂停');
-
-  const RecognitionScheduleMode(this.label);
-  final String label;
-}
-
-class RecognitionWindow {
-  const RecognitionWindow(this.start, this.end);
-
-  final TimeOfDay start;
-  final TimeOfDay end;
-
-  int get _startMinute => start.hour * 60 + start.minute;
-  int get _endMinute => end.hour * 60 + end.minute;
-
-  bool get crossesMidnight => _startMinute > _endMinute;
-
-  bool _containsMinute(int minute) => crossesMidnight
-      ? minute >= _startMinute || minute < _endMinute
-      : minute >= _startMinute && minute < _endMinute;
-
+/// 在没有连板时提供可操作的相框状态与固定历史样例。
+class DemoFrame extends FrameController {
   @override
-  bool operator ==(Object other) =>
-      other is RecognitionWindow && start == other.start && end == other.end;
+  late final pairingTransport = DemoFramePairingTransport(
+    onPaired: () {
+      if (!_disposed) connect();
+    },
+  );
+  bool _disposed = false;
 
-  @override
-  int get hashCode => Object.hash(start, end);
-}
-
-/// In-memory stand-in for pairing, location sync, and the frame's record history.
-class DemoFrame extends ChangeNotifier {
   static const demoName = '窗边相框';
   static const demoFirmwareVersion = '0.1.0-demo';
   static const pairingCode = '0725';
-  static DateTime get referenceDay => DateUtils.dateOnly(DateTime.now());
 
   // Anchor the fixture once so existing records keep their dates across midnight.
-  static final _sampleDay = referenceDay;
+  static final _sampleDay = localToday;
 
   // Match the history reader's newest-first order. Later events become available
   // as the demo clock advances and a sync reads the fixture again.
@@ -112,13 +79,18 @@ class DemoFrame extends ChangeNotifier {
     );
   }
 
-  DemoConnection connection = DemoConnection.connected;
+  @override
+  FrameConnection connection = FrameConnection.connected;
+  @override
   FrameLocation? location;
   DateTime? lastTimeSyncedAt = DateTime.now();
   bool _syncInterrupted = false;
+  @override
   DetectionLog log = DetectionLog(_availableSamples());
 
+  @override
   String get name => demoName;
+  @override
   String get firmwareVersion => demoFirmwareVersion;
   Timer? _syncTimer;
   Completer<void>? _syncCompletion;
@@ -128,14 +100,18 @@ class DemoFrame extends ChangeNotifier {
       RecognitionScheduleMode.pauseWithin;
   late bool _recognitionStopped = false;
 
-  bool get isConnected => connection == DemoConnection.connected;
+  @override
   bool get isSyncing => _syncTimer != null;
 
+  @override
   List<RecognitionWindow> get recognitionWindows => _recognitionWindows;
+  @override
   RecognitionScheduleMode get recognitionScheduleMode =>
       _recognitionScheduleMode;
+  @override
   bool get recognitionStopped => _recognitionStopped;
 
+  @override
   String recognitionLabel(DateTime now) {
     if (!isConnected) return '状态未知';
     if (_recognitionStopped) return '识别已停止';
@@ -146,7 +122,7 @@ class DemoFrame extends ChangeNotifier {
 
   bool _recognitionScheduledAtMinute(int minute) {
     final inWindow = _recognitionWindows.any(
-      (window) => window._containsMinute(minute),
+      (window) => window.containsMinute(minute),
     );
     return switch (_recognitionScheduleMode) {
       RecognitionScheduleMode.recognizeWithin => inWindow,
@@ -155,14 +131,15 @@ class DemoFrame extends ChangeNotifier {
   }
 
   /// Active spans of the daily plan, measured in minutes from midnight.
+  @override
   Iterable<({int start, int end})> get recognitionCoverage sync* {
     const endOfDay = Duration.minutesPerDay;
     final boundaries = {
       0,
       endOfDay,
       for (final window in _recognitionWindows) ...[
-        window._startMinute,
-        window._endMinute,
+        window.startMinute,
+        window.endMinute,
       ],
     }.toList()..sort();
     int? activeStart;
@@ -176,6 +153,7 @@ class DemoFrame extends ChangeNotifier {
     }
   }
 
+  @override
   void setRecognitionSchedule(Iterable<RecognitionWindow> windows) {
     if (!isConnected) return;
     _recognitionWindows = List.unmodifiable(
@@ -184,18 +162,21 @@ class DemoFrame extends ChangeNotifier {
     notifyListeners();
   }
 
+  @override
   void setRecognitionScheduleMode(RecognitionScheduleMode mode) {
     if (!isConnected || mode == _recognitionScheduleMode) return;
     _recognitionScheduleMode = mode;
     notifyListeners();
   }
 
+  @override
   void setRecognitionStopped(bool stopped) {
     if (!isConnected || stopped == _recognitionStopped) return;
     _recognitionStopped = stopped;
     notifyListeners();
   }
 
+  @override
   String syncLabel(DateTime now) {
     if (isSyncing) return '同步中';
     if (_syncInterrupted) return '同步未完成';
@@ -205,13 +186,16 @@ class DemoFrame extends ChangeNotifier {
     return minutes <= 0 ? '刚刚' : '$minutes分钟前';
   }
 
+  @override
+  Future<void> reconnect() async => connect();
+
   void connect() {
-    if (connection == DemoConnection.unpaired) {
+    if (connection == FrameConnection.unpaired) {
       log = DetectionLog(_availableSamples());
       _lastSyncedAt = DateTime.now();
     }
     // The demo acknowledges the time write immediately on each connection.
-    connection = DemoConnection.connected;
+    connection = FrameConnection.connected;
     lastTimeSyncedAt = DateTime.now();
     notifyListeners();
   }
@@ -220,11 +204,12 @@ class DemoFrame extends ChangeNotifier {
     _syncInterrupted = _syncInterrupted || isSyncing;
     _cancelSync();
     connection = pairingRejected
-        ? DemoConnection.pairingError
-        : DemoConnection.disconnected;
+        ? FrameConnection.pairingError
+        : FrameConnection.disconnected;
     notifyListeners();
   }
 
+  @override
   Future<void> syncHistory() async {
     if (!isConnected) return;
     if (_syncCompletion case final pending?) return pending.future;
@@ -240,6 +225,7 @@ class DemoFrame extends ChangeNotifier {
     return completion.future;
   }
 
+  @override
   void setLocation(FrameLocation? value) {
     if (!isConnected || location == value) return;
     location = value;
@@ -248,7 +234,7 @@ class DemoFrame extends ChangeNotifier {
 
   void preview({required bool paired, FrameLocation? savedLocation}) {
     _cancelSync();
-    connection = paired ? DemoConnection.connected : DemoConnection.unpaired;
+    connection = paired ? FrameConnection.connected : FrameConnection.unpaired;
     location = paired ? savedLocation : null;
     lastTimeSyncedAt = paired ? DateTime.now() : null;
     _syncInterrupted = false;
@@ -264,6 +250,7 @@ class DemoFrame extends ChangeNotifier {
 
   @override
   void dispose() {
+    _disposed = true;
     _cancelSync();
     super.dispose();
   }
@@ -276,16 +263,44 @@ class DemoFrame extends ChangeNotifier {
   }
 }
 
-String formatTime(DateTime time) =>
-    '${time.hour.toString().padLeft(2, '0')}:${time.minute.toString().padLeft(2, '0')}';
+class DemoFramePairingTransport extends FramePairingTransport {
+  const DemoFramePairingTransport({this.onPaired});
 
-String formatDate(DateTime time) => '${time.month}月${time.day}日';
+  final VoidCallback? onPaired;
 
-String formatHour(int hour) => '${hour.toString().padLeft(2, '0')}:00';
+  @override
+  bool get scanRequiresUserGesture => kIsWeb;
 
-String formatHourRange(int hour) =>
-    '${formatHour(hour)}–${formatHour(hour + hourBandSize)}';
+  @override
+  List<PairingCandidate> get initialCandidates =>
+      kIsWeb ? const [candidate] : const [];
 
-const hourBandSize = 2;
+  @override
+  Future<String?> Function()? get previewBrowserChooser =>
+      kIsWeb ? selectBrowserFrame : null;
 
-int hourBandStart(int hour) => hour - hour % hourBandSize;
+  static const candidate = PairingCandidate(
+    'demo-frame',
+    DemoFrame.demoName,
+    subtitle: '演示相框',
+  );
+
+  @override
+  Future<List<PairingCandidate>> scan() async {
+    await Future<void>.delayed(const Duration(milliseconds: 600));
+    return const [candidate];
+  }
+
+  @override
+  PairingCandidate? fromCode(String value) =>
+      value == DemoFrame.pairingCode ? candidate : null;
+
+  @override
+  Future<void> pair(PairingCandidate candidate) async {
+    await Future<void>.delayed(const Duration(milliseconds: 400));
+    if (candidate.id != DemoFramePairingTransport.candidate.id) {
+      throw FramePairingFailure.connectionFailed;
+    }
+    onPaired?.call();
+  }
+}

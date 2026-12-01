@@ -1,6 +1,7 @@
 import 'package:flutter/material.dart';
 
-import 'demo_data.dart';
+import 'frame_controller.dart';
+import 'frame_dates.dart';
 import 'ui.dart';
 
 class RecognitionScheduleCard extends StatelessWidget {
@@ -10,7 +11,7 @@ class RecognitionScheduleCard extends StatelessWidget {
     required this.now,
   });
 
-  final DemoFrame frame;
+  final FrameController frame;
   final DateTime now;
 
   @override
@@ -108,7 +109,7 @@ class _RecognitionCoverage extends StatelessWidget {
   const _RecognitionCoverage({required this.frame});
 
   static const _ticks = [0, 6, 12, 18, 24];
-  final DemoFrame frame;
+  final FrameController frame;
 
   @override
   Widget build(BuildContext context) {
@@ -224,7 +225,7 @@ class _RecognitionCoverage extends StatelessWidget {
 class _RecognitionScheduleDetails extends StatelessWidget {
   const _RecognitionScheduleDetails({required this.frame});
 
-  final DemoFrame frame;
+  final FrameController frame;
 
   @override
   Widget build(BuildContext context) => Scaffold(
@@ -256,7 +257,7 @@ class _RecognitionScheduleDetails extends StatelessWidget {
 class _RecognitionScheduleEditor extends StatelessWidget {
   const _RecognitionScheduleEditor({required this.frame});
 
-  final DemoFrame frame;
+  final FrameController frame;
 
   @override
   Widget build(BuildContext context) {

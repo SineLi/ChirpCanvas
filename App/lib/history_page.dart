@@ -1,7 +1,8 @@
 import 'package:flutter/material.dart';
 
 import 'bird_catalog.dart';
-import 'demo_data.dart';
+import 'frame_controller.dart';
+import 'frame_dates.dart';
 import 'detection.dart';
 import 'detection_list.dart';
 import 'ui.dart';
@@ -20,10 +21,10 @@ enum _Range {
 }
 
 class HistoryPage extends StatefulWidget {
-  const HistoryPage({super.key, required this.frame, required this.demoMenu});
+  const HistoryPage({super.key, required this.frame, this.toolbarAction});
 
-  final DemoFrame frame;
-  final Widget demoMenu;
+  final FrameController frame;
+  final Widget? toolbarAction;
 
   @override
   State<HistoryPage> createState() => _HistoryPageState();
@@ -78,7 +79,7 @@ class _HistoryPageState extends State<HistoryPage>
   }
 
   Future<void> _pickDates() async {
-    final today = DemoFrame.referenceDay;
+    final today = localToday;
     var first = DateTime(today.year - 1, today.month, today.day);
     for (final date in widget.frame.log.days.keys) {
       if (date.isBefore(first)) first = date;
@@ -105,7 +106,7 @@ class _HistoryPageState extends State<HistoryPage>
           final onLog = _tabs.index == 0;
           final searchOpen = onLog ? _searchOpen : _speciesSearchOpen;
           final actions = [
-            widget.demoMenu,
+            ?widget.toolbarAction,
             IconButton(
               tooltip: searchOpen ? '关闭搜索' : (onLog ? '搜索识别记录' : '搜索我的鸟种'),
               onPressed: () => _toggleSearch(context, innerBoxIsScrolled),
@@ -156,7 +157,7 @@ class _HistoryPageState extends State<HistoryPage>
 
   Widget _buildLog(BuildContext context, DetectionLog log, String query) {
     final theme = Theme.of(context);
-    final day = DemoFrame.referenceDay;
+    final day = localToday;
     final start = _custom?.start ?? _range.start(day);
     final end = DateUtils.addDaysToDate(_custom?.end ?? day, 1);
     final normalizedQuery = query.toLowerCase();
@@ -367,7 +368,7 @@ class _HistoryPageState extends State<HistoryPage>
     );
   }
 
-  String _dateLabel(DateTime date) => date.year == DemoFrame.referenceDay.year
+  String _dateLabel(DateTime date) => date.year == localToday.year
       ? formatDate(date)
       : '${date.year}年${formatDate(date)}';
 }

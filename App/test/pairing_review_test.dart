@@ -1,10 +1,14 @@
 import 'dart:async';
 
+import 'package:chirpcanvas/demo_data.dart';
 import 'package:chirpcanvas/frame_pairing.dart';
+import 'package:chirpcanvas/main.dart';
 import 'package:chirpcanvas/onboarding_page.dart';
+import 'package:chirpcanvas/privacy_policy.dart';
 import 'package:flutter/material.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:mobile_scanner/mobile_scanner.dart';
+import 'package:shared_preferences/shared_preferences.dart';
 
 class _Camera extends MobileScannerPlatform {
   final events = StreamController<BarcodeCapture?>.broadcast();
@@ -43,6 +47,8 @@ class _Camera extends MobileScannerPlatform {
 }
 
 class _Transport extends DemoFramePairingTransport {
+  _Transport({super.onPaired});
+
   int attempts = 0;
   final binding = Completer<void>();
 
@@ -52,9 +58,26 @@ class _Transport extends DemoFramePairingTransport {
   ];
 
   @override
-  Future<void> pair(PairingCandidate candidate) {
+  Future<void> pair(PairingCandidate candidate) async {
     attempts++;
-    return binding.future;
+    await binding.future;
+    onPaired?.call();
+  }
+}
+
+class _InjectedFrame extends DemoFrame {
+  late final transport = _Transport(onPaired: connect);
+
+  @override
+  FramePairingTransport get pairingTransport => transport;
+  int reconnects = 0;
+  final allowReconnect = Completer<void>();
+
+  @override
+  Future<void> reconnect() async {
+    reconnects++;
+    await allowReconnect.future;
+    await super.reconnect();
   }
 }
 
@@ -119,6 +142,68 @@ void main() {
     transport.binding.complete();
     await tester.pump();
     expect(successes, 1);
+    await tester.pumpWidget(const SizedBox.shrink());
+    await tester.pump();
+  });
+
+  testWidgets('onboarding skip and settings use the same injected controller', (
+    tester,
+  ) async {
+    SharedPreferences.setMockInitialValues({
+      'accepted_privacy_policy_version': privacyPolicyVersion,
+    });
+    final preferences = await SharedPreferences.getInstance();
+    final frame = _InjectedFrame()..preview(paired: false);
+    var created = 0;
+    await tester.pumpWidget(
+      ChirpCanvasApp(
+        preferences: preferences,
+        createFrame: ({required initiallyPaired, required savedLocation}) {
+          created++;
+          expect(initiallyPaired, isFalse);
+          return frame;
+        },
+      ),
+    );
+    await tester.pumpAndSettle();
+    expect(frame.transport.attempts, 0);
+    await tester.tap(find.text('稍后配对'));
+    await tester.pumpAndSettle();
+    expect(frame.isConnected, isFalse);
+
+    await tester.tap(find.widgetWithText(TextButton, '配对相框'));
+    await tester.pumpAndSettle();
+    await tester.tap(find.text(DemoFrame.demoName));
+    await tester.pump();
+    expect(frame.transport.attempts, 1);
+    expect(
+      await Navigator.of(
+        tester.element(find.byType(DevicePairingPage)),
+      ).maybePop(),
+      isTrue,
+    );
+    expect(find.byType(DevicePairingPage), findsOneWidget);
+    frame.transport.binding.complete();
+    await tester.pumpAndSettle();
+    expect(find.byType(DevicePairingPage), findsNothing);
+    expect(frame.isConnected, isTrue);
+    expect(frame.reconnects, 0);
+    expect(created, 1);
+    expect(preferences.getBool('first_launch_device_paired'), isTrue);
+
+    frame.disconnect();
+    await tester.pump();
+    final reconnect = find.widgetWithText(TextButton, '重新连接');
+    final connect = tester.widget<TextButton>(reconnect).onPressed!;
+    connect();
+    connect();
+    await tester.pump();
+    expect(frame.reconnects, 1);
+    expect(tester.widget<TextButton>(reconnect).onPressed, isNull);
+    frame.allowReconnect.complete();
+    await tester.pumpAndSettle();
+    expect(frame.isConnected, isTrue);
+
     await tester.pumpWidget(const SizedBox.shrink());
     await tester.pump();
   });

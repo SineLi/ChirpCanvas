@@ -1,4 +1,5 @@
 import 'package:chirpcanvas/demo_data.dart';
+import 'package:chirpcanvas/frame_controller.dart';
 import 'package:chirpcanvas/frame_location.dart';
 import 'package:chirpcanvas/main.dart';
 import 'package:chirpcanvas/onboarding_page.dart';
@@ -16,9 +17,9 @@ void main() {
       frame.connect();
       expect(frame.lastTimeSyncedAt, isNotNull);
       frame.disconnect();
-      expect(frame.connection, DemoConnection.disconnected);
+      expect(frame.connection, FrameConnection.disconnected);
       frame.disconnect(pairingRejected: true);
-      expect(frame.connection, DemoConnection.pairingError);
+      expect(frame.connection, FrameConnection.pairingError);
     },
   );
 
@@ -35,7 +36,11 @@ void main() {
           expect(cityIds.add(city.id), isTrue, reason: city.id);
           expect(city.province, province.name);
           expect(city.latitude, inInclusiveRange(3.0, 54.0), reason: city.id);
-          expect(city.longitude, inInclusiveRange(73.0, 136.0), reason: city.id);
+          expect(
+            city.longitude,
+            inInclusiveRange(73.0, 136.0),
+            reason: city.id,
+          );
           expect(FrameLocation.forId(city.id), city);
         }
       }

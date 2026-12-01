@@ -1,5 +1,6 @@
 import 'package:chirpcanvas/bird_catalog.dart';
 import 'package:chirpcanvas/demo_data.dart';
+import 'package:chirpcanvas/frame_dates.dart';
 import 'package:chirpcanvas/detection.dart';
 import 'package:chirpcanvas/detection_distribution.dart';
 import 'package:chirpcanvas/detection_list.dart';
@@ -153,7 +154,6 @@ void main() {
               frame: frame,
               openHistory: () {},
               openSettings: () {},
-              demoMenu: const SizedBox.shrink(),
             ),
           ),
         ),

@@ -5,6 +5,7 @@ import 'package:mobile_scanner/mobile_scanner.dart';
 import 'package:shared_preferences/shared_preferences.dart';
 
 import 'demo_data.dart';
+import 'frame_controller.dart';
 import 'frame_location.dart';
 import 'frame_page.dart';
 import 'history_page.dart';
@@ -43,10 +44,19 @@ const _destinations = [
   (label: '相框设置', icon: Icons.settings_outlined, selectedIcon: Icons.settings),
 ];
 
+typedef CreateFrameController =
+    FrameController Function({
+      required bool initiallyPaired,
+      required FrameLocation? savedLocation,
+    });
+
 class ChirpCanvasApp extends StatefulWidget {
-  const ChirpCanvasApp({super.key, this.preferences});
+  const ChirpCanvasApp({super.key, this.preferences, this.createFrame});
 
   final SharedPreferences? preferences;
+
+  /// 注入的控制器由 App 创建和释放，首次引导结束时继续使用原会话。
+  final CreateFrameController? createFrame;
 
   @override
   State<ChirpCanvasApp> createState() => _ChirpCanvasAppState();
@@ -64,13 +74,23 @@ class _ChirpCanvasAppState extends State<ChirpCanvasApp> {
       (widget.preferences?.getBool(_networkPreferenceKey) ?? false);
   late bool _locationPending =
       widget.preferences?.getBool(_locationPendingKey) ?? false;
-  late FrameLocation? _location = FrameLocation.forId(
+  late FrameLocation? _savedLocation = FrameLocation.forId(
     widget.preferences?.getString(_locationKey),
+  );
+  late final FrameController _frame = (widget.createFrame ?? _createDemoFrame)(
+    initiallyPaired: _locationPending || _startupPaired == true,
+    savedLocation: _savedLocation,
   );
   bool _finishingPairing = false;
   bool _finishingLocation = false;
   bool _savingNetworkSetting = false;
   bool _networkSaveFailed = false;
+
+  @override
+  void dispose() {
+    _frame.dispose();
+    super.dispose();
+  }
 
   Future<bool> _savePreference(
     Future<bool> Function(SharedPreferences) save,
@@ -128,13 +148,18 @@ class _ChirpCanvasAppState extends State<ChirpCanvasApp> {
     });
   }
 
-  Future<void> _setLocation(FrameLocation? location) async {
-    setState(() => _location = location);
+  Future<void> _rememberLocation(FrameLocation? location) async {
+    setState(() => _savedLocation = location);
     await _savePreference(
       (preferences) => location == null
           ? preferences.remove(_locationKey)
           : preferences.setString(_locationKey, location.id),
     );
+  }
+
+  void _setOnboardingLocation(FrameLocation? location) {
+    _frame.setLocation(location);
+    _rememberLocation(_frame.location);
   }
 
   Future<void> _finishLocation() async {
@@ -158,6 +183,7 @@ class _ChirpCanvasAppState extends State<ChirpCanvasApp> {
   }
 
   Future<void> _rememberDevicePairing() async {
+    setState(() => _startupPaired = true);
     await _savePreference(
       (preferences) => preferences.setBool(_startupPairingKey, true),
     );
@@ -199,19 +225,23 @@ class _ChirpCanvasAppState extends State<ChirpCanvasApp> {
       home: _privacyAccepted && !_locationPending && paired != null
           ? _Shell(
               initiallyPaired: paired,
-              location: _location,
-              onLocationChanged: _setLocation,
+              frame: _frame,
+              savedLocation: _savedLocation,
+              onLocationChanged: _rememberLocation,
               onFramePaired: _rememberDevicePairing,
               onDarkModeChanged: _setDarkMode,
             )
           : OnboardingFlow(
+              transport: _frame.pairingTransport,
               step: !_privacyAccepted
                   ? OnboardingStep.welcome
                   : _locationPending
                   ? OnboardingStep.location
                   : OnboardingStep.pairing,
-              location: _location,
-              onLocationChanged: _finishingLocation ? null : _setLocation,
+              location: _frame.location,
+              onLocationChanged: _finishingLocation
+                  ? null
+                  : _setOnboardingLocation,
               onLocationDone: _finishingLocation ? null : _finishLocation,
               onAccept: _confirmWelcome,
               onPaired: _finishingPairing ? null : () => _completePairing(true),
@@ -221,19 +251,27 @@ class _ChirpCanvasAppState extends State<ChirpCanvasApp> {
   }
 }
 
+DemoFrame _createDemoFrame({
+  required bool initiallyPaired,
+  required FrameLocation? savedLocation,
+}) =>
+    DemoFrame()..preview(paired: initiallyPaired, savedLocation: savedLocation);
+
 enum _DemoAction { paired, unpaired, disconnected, pairingError, onboarding }
 
 class _Shell extends StatefulWidget {
   const _Shell({
     required this.initiallyPaired,
-    required this.location,
+    required this.frame,
+    required this.savedLocation,
     required this.onLocationChanged,
     required this.onFramePaired,
     required this.onDarkModeChanged,
   });
 
   final bool initiallyPaired;
-  final FrameLocation? location;
+  final FrameController frame;
+  final FrameLocation? savedLocation;
   final ValueChanged<FrameLocation?> onLocationChanged;
   final VoidCallback onFramePaired;
   final ValueChanged<bool> onDarkModeChanged;
@@ -243,15 +281,7 @@ class _Shell extends StatefulWidget {
 }
 
 class _ShellState extends State<_Shell> {
-  late final _frame = DemoFrame()
-    ..preview(paired: widget.initiallyPaired, savedLocation: widget.location);
   late int _index = widget.initiallyPaired ? 0 : 2;
-
-  @override
-  void dispose() {
-    _frame.dispose();
-    super.dispose();
-  }
 
   void _navigate(int index) {
     if (_index == index) return;
@@ -259,58 +289,67 @@ class _ShellState extends State<_Shell> {
     setState(() => _index = index);
   }
 
-  void _selectDemoAction(_DemoAction action) {
+  void _selectDemoAction(DemoFrame frame, _DemoAction action) {
+    final savedLocation = widget.savedLocation;
     switch (action) {
       case _DemoAction.paired:
       case _DemoAction.unpaired:
         final paired = action == _DemoAction.paired;
-        _frame.preview(paired: paired, savedLocation: widget.location);
+        frame.preview(paired: paired, savedLocation: savedLocation);
         _navigate(paired ? 0 : 2);
       case _DemoAction.disconnected:
       case _DemoAction.pairingError:
-        _frame.preview(paired: true, savedLocation: widget.location);
-        _frame.disconnect(pairingRejected: action == _DemoAction.pairingError);
+        frame.preview(paired: true, savedLocation: savedLocation);
+        frame.disconnect(pairingRejected: action == _DemoAction.pairingError);
         _navigate(2);
       case _DemoAction.onboarding:
         _previewOnboarding();
     }
   }
 
-  void _previewOnboarding() {
+  Future<void> _previewOnboarding() async {
+    // 演示首次引导独用一个控制器，避免改动当前会话或首启偏好。
+    final frame = DemoFrame()..preview(paired: false);
     var step = OnboardingStep.welcome;
     FrameLocation? location;
-    Navigator.of(context).push<void>(
-      MaterialPageRoute(
-        builder: (routeContext) {
-          void close() {
-            if (routeContext.mounted &&
-                ModalRoute.isCurrentOf(routeContext) == true) {
-              Navigator.of(routeContext).pop();
+    try {
+      await Navigator.of(context).push<void>(
+        MaterialPageRoute(
+          builder: (routeContext) {
+            void close() {
+              if (routeContext.mounted &&
+                  ModalRoute.isCurrentOf(routeContext) == true) {
+                Navigator.of(routeContext).pop();
+              }
             }
-          }
 
-          return StatefulBuilder(
-            builder: (_, setPreviewState) => OnboardingFlow(
-              step: step,
-              onAccept: (_) async =>
-                  setPreviewState(() => step = OnboardingStep.pairing),
-              onPaired: () =>
-                  setPreviewState(() => step = OnboardingStep.location),
-              location: location,
-              onLocationChanged: (value) =>
-                  setPreviewState(() => location = value),
-              onLocationDone: close,
-              onSkip: close,
-              onClose: close,
-            ),
-          );
-        },
-      ),
-    );
+            return StatefulBuilder(
+              builder: (_, setPreviewState) => OnboardingFlow(
+                transport: frame.pairingTransport,
+                step: step,
+                onAccept: (_) async =>
+                    setPreviewState(() => step = OnboardingStep.pairing),
+                onPaired: () =>
+                    setPreviewState(() => step = OnboardingStep.location),
+                location: location,
+                onLocationChanged: (value) =>
+                    setPreviewState(() => location = value),
+                onLocationDone: close,
+                onSkip: close,
+                onClose: close,
+              ),
+            );
+          },
+        ),
+      );
+    } finally {
+      frame.dispose();
+    }
   }
 
   @override
   Widget build(BuildContext context) {
+    final frame = widget.frame;
     final wide = MediaQuery.sizeOf(context).width >= 800;
     return Scaffold(
       body: Row(
@@ -335,46 +374,49 @@ class _ShellState extends State<_Shell> {
           ],
           Expanded(
             child: ListenableBuilder(
-              listenable: _frame,
+              listenable: frame,
               builder: (context, _) {
-                final demoMenu = PopupMenuButton<_DemoAction>(
-                  icon: const Icon(Icons.science_outlined),
-                  tooltip: '切换演示状态',
-                  onSelected: _selectDemoAction,
-                  itemBuilder: (_) => const [
-                    PopupMenuItem(
-                      value: _DemoAction.paired,
-                      child: Text('预览已配对状态'),
-                    ),
-                    PopupMenuItem(
-                      value: _DemoAction.unpaired,
-                      child: Text('预览未配对状态'),
-                    ),
-                    PopupMenuItem(
-                      value: _DemoAction.disconnected,
-                      child: Text('预览未连接状态'),
-                    ),
-                    PopupMenuItem(
-                      value: _DemoAction.pairingError,
-                      child: Text('预览连接异常'),
-                    ),
-                    PopupMenuItem(
-                      value: _DemoAction.onboarding,
-                      child: Text('预览 OOBE'),
-                    ),
-                  ],
-                );
+                final toolbarAction = frame is DemoFrame
+                    ? PopupMenuButton<_DemoAction>(
+                        icon: const Icon(Icons.science_outlined),
+                        tooltip: '切换演示状态',
+                        onSelected: (action) =>
+                            _selectDemoAction(frame, action),
+                        itemBuilder: (_) => const [
+                          PopupMenuItem(
+                            value: _DemoAction.paired,
+                            child: Text('预览已配对状态'),
+                          ),
+                          PopupMenuItem(
+                            value: _DemoAction.unpaired,
+                            child: Text('预览未配对状态'),
+                          ),
+                          PopupMenuItem(
+                            value: _DemoAction.disconnected,
+                            child: Text('预览未连接状态'),
+                          ),
+                          PopupMenuItem(
+                            value: _DemoAction.pairingError,
+                            child: Text('预览连接异常'),
+                          ),
+                          PopupMenuItem(
+                            value: _DemoAction.onboarding,
+                            child: Text('预览 OOBE'),
+                          ),
+                        ],
+                      )
+                    : null;
                 final pages = [
                   HomePage(
-                    frame: _frame,
+                    frame: frame,
                     openHistory: () => _navigate(1),
                     openSettings: () => _navigate(2),
-                    demoMenu: demoMenu,
+                    toolbarAction: toolbarAction,
                   ),
-                  HistoryPage(frame: _frame, demoMenu: demoMenu),
+                  HistoryPage(frame: frame, toolbarAction: toolbarAction),
                   FramePage(
-                    frame: _frame,
-                    demoMenu: demoMenu,
+                    frame: frame,
+                    toolbarAction: toolbarAction,
                     onDarkModeChanged: widget.onDarkModeChanged,
                     onPaired: widget.onFramePaired,
                     onLocationChanged: widget.onLocationChanged,
