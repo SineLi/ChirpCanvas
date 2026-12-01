@@ -161,6 +161,10 @@ void device_sync_and_reset(const std::string& path) {
     check(store.bounds(cleared) && cleared.generation == 2 && !cleared.oldest && !cleared.newest,
           "new empty generation");
     check(session.handle(request).status == MsgStatus::Unauthorized, "old session lost its binding");
+    owner.fill(8);
+    check(binding.bind(owner) == BindResult::Ok, "rebind a new owner after reset");
+    session.set_owner(owner);
+    check(session.handle(request).status == MsgStatus::LogReset, "new owner cannot read the old page");
     check(store.read({1, 1, 1, false}, 100).status == HitLogReadStatus::Reset, "old generation invalidated");
 }
 

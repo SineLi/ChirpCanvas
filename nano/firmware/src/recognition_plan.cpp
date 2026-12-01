@@ -30,6 +30,9 @@ void sort_segments(RecognitionPlan& plan) noexcept {
 }  // namespace
 
 PlanValidation validate_plan(const RecognitionPlan& plan) noexcept {
+    if (plan.mode != PlanMode::RecognizeWithin && plan.mode != PlanMode::PauseWithin) {
+        return PlanValidation::InvalidMode;
+    }
     if (plan.segment_count > kMaxPlanSegments) return PlanValidation::TooManySegments;
     for (std::size_t i = 0; i < plan.segment_count; ++i) {
         const auto& segment = plan.segments[i];
@@ -58,26 +61,31 @@ bool recognition_active(const RecognitionPlan& plan, std::uint16_t minute_of_day
     return plan.mode == PlanMode::RecognizeWithin ? in_union : !in_union;
 }
 
-RecognitionPlan PlanService::read() const {
-    RecognitionPlan plan;  // prototype default: enabled, PauseWithin, empty
+std::optional<RecognitionPlan> PlanService::read() const {
     std::uint8_t raw[kMaxRecordBytes];
     std::size_t total = 0;
-    if (!store_.read(kRecPlan, raw, sizeof(raw), total)) return plan;
+    const auto status = store_.read_record(kRecPlan, raw, sizeof(raw), total);
+    if (status == ConfigReadStatus::Missing) return RecognitionPlan{};
+    if (status != ConfigReadStatus::Found) return std::nullopt;
+
     std::uint8_t decoded[kMaxRecordBytes];
     std::size_t size = 0;
-    if (!decode_record(raw, total, decoded, sizeof(decoded), size)) return plan;
-    if (decoded[0] != kVersion) return plan;
-    plan.enabled = decoded[1] != 0;
-    plan.mode = decoded[2] == 0 ? PlanMode::RecognizeWithin : PlanMode::PauseWithin;
-    const std::size_t count = decoded[3];
-    if (count > kMaxPlanSegments || size != 4 + count * kSegmentBytes) {
-        return RecognitionPlan{};  // corrupted or foreign payload: fall back to defaults
+    if (!decode_record(raw, total, decoded, sizeof(decoded), size) ||
+        size < 4 || decoded[0] != kVersion || decoded[1] > 1 || decoded[2] > 1) {
+        return std::nullopt;
     }
+    const std::size_t count = decoded[3];
+    if (count > kMaxPlanSegments || size != 4 + count * kSegmentBytes) return std::nullopt;
+
+    RecognitionPlan plan;
+    plan.enabled = decoded[1] != 0;
+    plan.mode = static_cast<PlanMode>(decoded[2]);
     plan.segment_count = static_cast<std::uint8_t>(count);
     for (std::size_t i = 0; i < count; ++i) {
         const std::uint8_t* p = decoded + 4 + i * kSegmentBytes;
         plan.segments[i] = {get_u16(p), get_u16(p + 2)};
     }
+    if (validate_plan(plan) != PlanValidation::Ok) return std::nullopt;
     return plan;
 }
 
@@ -103,8 +111,9 @@ bool PlanService::replace(const RecognitionPlan& candidate) {
 }
 
 bool PlanService::set_enabled(bool enabled) {
-    RecognitionPlan plan = read();
-    plan.enabled = enabled;
-    return replace(plan);
+    auto plan = read();
+    if (!plan) return false;
+    plan->enabled = enabled;
+    return replace(*plan);
 }
 }  // namespace chirp

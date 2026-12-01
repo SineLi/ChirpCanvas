@@ -203,8 +203,8 @@ void recognition_plan_module() {
     chirp::MemoryConfigStore store;
     chirp::PlanService service(store);
     const auto default_plan = service.read();
-    CHECK(default_plan.enabled && default_plan.mode == chirp::PlanMode::PauseWithin &&
-          default_plan.segment_count == 0);
+    CHECK(default_plan && default_plan->enabled && default_plan->mode == chirp::PlanMode::PauseWithin &&
+          default_plan->segment_count == 0);
     chirp::RecognitionPlan custom;
     custom.mode = chirp::PlanMode::RecognizeWithin;
     custom.segments[0] = {420, 1080};
@@ -215,14 +215,28 @@ void recognition_plan_module() {
     bad.segments[2] = {0, 0};
     bad.segment_count = 3;
     CHECK(!service.replace(bad));  // invalid config rejected as a whole
-    CHECK(service.read().segment_count == 2);
+    const auto retained = service.read();
+    CHECK(retained && retained->segment_count == 2);
     chirp::PlanService rebooted(store);
     const auto restored = rebooted.read();
-    CHECK(restored.segment_count == 2 && restored.segments[1].start_minute == 1320);
+    CHECK(restored && restored->segment_count == 2 && restored->segments[1].start_minute == 1320);
     CHECK(rebooted.set_enabled(false));
-    CHECK(!chirp::recognition_active(rebooted.read(), 500));
+    const auto stopped = rebooted.read();
+    CHECK(stopped && !chirp::recognition_active(*stopped, 500));
+
+    store.fail_next_read = true;
+    CHECK(!rebooted.set_enabled(true));  // Cannot replace the saved schedule with defaults.
+    const auto still_stopped = rebooted.read();
+    CHECK(still_stopped && !still_stopped->enabled && still_stopped->segment_count == 2);
     CHECK(rebooted.set_enabled(true));
-    CHECK(chirp::recognition_active(rebooted.read(), 500));
+    const auto running = rebooted.read();
+    CHECK(running && chirp::recognition_active(*running, 500));
+
+    const std::uint8_t truncated[] = {1};
+    std::uint8_t record[chirp::kMaxRecordBytes];
+    const auto size = chirp::encode_record(truncated, sizeof(truncated), record, sizeof(record));
+    CHECK(size && store.write(chirp::kRecPlan, record, size));
+    CHECK(!rebooted.read());  // A CRC-valid record can still have an incomplete header.
 }
 }  // namespace
 

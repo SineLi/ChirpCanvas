@@ -53,6 +53,13 @@ void asset_pack_module() {
     CHECK(!pack.verify_files_with_paths(manifest.string().c_str(), dir.string().c_str()));
     std::ofstream(dir / "bird_5.png", std::ios::binary) << "png:5";
 
+    // Reopening the manifest for verification must account for every loaded ID.
+    const auto incomplete_verification = dir / "incomplete.csv";
+    std::ofstream(incomplete_verification) << "0,l,5,bird_0.png\n";
+    CHECK(!pack.verify_files_with_paths(incomplete_verification.string().c_str(), dir.string().c_str()));
+    std::ofstream(incomplete_verification, std::ios::trunc).close();
+    CHECK(!pack.verify_files_with_paths(incomplete_verification.string().c_str(), dir.string().c_str()));
+
     // Malformed manifests are rejected wholesale.
     std::ofstream(manifest, std::ios::trunc) << "0,l,6,bird_0.png\n0,m,6,bird_1.png\n";
     chirp::AssetPack duplicate;
@@ -151,6 +158,11 @@ void device_core_orchestration() {
     CHECK(core.plan().set_enabled(false));
     CHECK(core.recognition_state() == chirp::RecognitionState::Stopped);
     CHECK(!core.on_window_confirmed(one_hit, 1, 1020000, wall_1000, true));
+    store.fail_next_read = true;
+    CHECK(core.recognition_state() == chirp::RecognitionState::Unavailable);
+    store.fail_next_read = true;
+    CHECK(!core.on_window_confirmed(one_hit, 1, 1020500, wall_1000, true));
+    CHECK(core.recognition_state() == chirp::RecognitionState::Stopped);
     CHECK(core.plan().set_enabled(true));
     CHECK(core.recognition_state() == chirp::RecognitionState::Running);
     CHECK(core.on_window_confirmed(one_hit, 1, 1021000, wall_1000, true));

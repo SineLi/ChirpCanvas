@@ -80,7 +80,7 @@ void factory_reset_flow() {
     chirp::BindingService binding(store);
     chirp::FactoryResetConfig config;
     config.long_press_ms = 1000;
-    chirp::FactoryResetService reset(store, core.log(), binding, config);
+    chirp::FactoryResetService reset(store, core, binding, config);
     CHECK(reset.accepts_new_bindings());
 
     // Set up: bind, configure, log two events.
@@ -130,7 +130,8 @@ void factory_reset_flow() {
     CHECK(binding.authorize(owner_a) == chirp::AuthResult::Unbound);
     CHECK(core.location().read().set);                    // preserved
     CHECK(core.location().read_timezone().set);           // preserved
-    CHECK(core.plan().read().segment_count == 1);         // preserved
+    const auto restored_plan = core.plan().read();
+    CHECK(restored_plan && restored_plan->segment_count == 1);  // preserved
     CHECK(core.log().retained() == 0);
     const auto generation_after = core.log().generation();
     CHECK(generation_after == old_cursor.generation + 1);
@@ -160,7 +161,7 @@ void factory_reset_flow() {
     torn_core.boot(0, assets);
     chirp::BindingService torn_binding(torn);
     CHECK(torn_binding.bind(owner_a) == chirp::BindResult::Ok);
-    chirp::FactoryResetService torn_reset(torn, torn_core.log(), torn_binding, config);
+    chirp::FactoryResetService torn_reset(torn, torn_core, torn_binding, config);
     torn.fail_next_write = true;  // stage record write fails; memory keeps the stage
     CHECK(!torn_reset.feed_button(0, true));
     CHECK(!torn_reset.feed_button(100, true));
@@ -176,13 +177,13 @@ void factory_reset_flow() {
 
     // After power loss, the committed journal blocks a new owner until the
     // next boot has confirmed that the log erase completed.
-    chirp::DetectionLog resumed_log(torn_events, torn);
+    chirp::DeviceCore resumed_core(torn, torn_events);
     torn.fail_next_read = true;  // one failed journal read during reboot
-    chirp::FactoryResetService resumed_reset(torn, resumed_log, torn_binding, config);
+    chirp::FactoryResetService resumed_reset(torn, resumed_core, torn_binding, config);
     CHECK(resumed_reset.stage() == chirp::ResetStage::JournalUnavailable);
     CHECK(resumed_reset.reset_pending() && !resumed_reset.accepts_new_bindings());
     CHECK(resumed_reset.run_pending_reset(0));
-    CHECK(resumed_reset.accepts_new_bindings() && resumed_log.retained() == 0);
+    CHECK(resumed_reset.accepts_new_bindings() && resumed_core.log().retained() == 0);
 }
 
 void pairing_requires_readable_storage() {
@@ -197,14 +198,15 @@ void pairing_requires_readable_storage() {
     CHECK(binding.bind(other) == chirp::BindResult::PersistenceFailed);
     CHECK(binding.authorize(owner) == chirp::AuthResult::OwnerOk);
 
-    chirp::DetectionLog log(events, store);
+    chirp::DeviceCore core(store, events);
+    auto& log = core.log();
     CHECK(log.add_hit(8, 1000, true, 1000));
     const std::uint8_t corrupt = 0x01;
     CHECK(store.write(chirp::kRecResetState, &corrupt, 1));
     chirp::FactoryResetConfig config;
     config.debounce_ms = 40;
     config.long_press_ms = 1000;
-    chirp::FactoryResetService reset(store, log, binding, config);
+    chirp::FactoryResetService reset(store, core, binding, config);
     CHECK(!reset.accepts_new_bindings() && !reset.run_pending_reset(0));
     CHECK(binding.authorize(owner) == chirp::AuthResult::OwnerOk && log.retained() == 1);
 
@@ -425,7 +427,7 @@ void session_end_to_end() {
     core.set_inference_ready(true);
     chirp::BindingService binding(store);
     chirp::FactoryResetConfig config;
-    chirp::FactoryResetService reset(store, core.log(), binding, config);
+    chirp::FactoryResetService reset(store, core, binding, config);
     chirp::DeviceSession session(binding, core, reset, "ChirpCanvas-01", "0.1.0");
 
     const auto owner_a = make_owner(1);

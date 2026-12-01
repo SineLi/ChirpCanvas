@@ -7,18 +7,9 @@ namespace {
 constexpr std::uint8_t kStateVersion = 1;
 }  // namespace
 
-FactoryResetService::FactoryResetService(ConfigStore& store, DetectionLog& log,
-                                         BindingService& binding, const FactoryResetConfig& config)
-    : FactoryResetService(store, log, binding, config, nullptr) {}
-
 FactoryResetService::FactoryResetService(ConfigStore& store, DeviceCore& core,
                                          BindingService& binding, const FactoryResetConfig& config)
-    : FactoryResetService(store, core.log(), binding, config, core.hit_log()) {}
-
-FactoryResetService::FactoryResetService(ConfigStore& store, DetectionLog& log,
-                                         BindingService& binding,
-                                         const FactoryResetConfig& config, HitLogRecorder* hit_log)
-    : store_(store), log_(log), binding_(binding), config_(config), hit_log_(hit_log) {
+    : store_(store), log_(core.log()), binding_(binding), config_(config), hit_log_(core.hit_log()) {
     load_stage();
     if (hit_log_) hit_log_->set_reset_pending(reset_pending());
 }

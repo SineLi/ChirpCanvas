@@ -61,11 +61,12 @@ RecognitionState DeviceCore::recognition_state() const {
     // rather than a confident 识别已停止 while the backend is down.
     if (!inference_ready_) return RecognitionState::Unavailable;
     const auto plan = plan_.read();
-    if (!plan.enabled) return RecognitionState::Stopped;
+    if (!plan) return RecognitionState::Unavailable;
+    if (!plan->enabled) return RecognitionState::Stopped;
     // Without trusted local time the daily plan cannot be evaluated; fail
     // safe means "paused" so no events are produced (待确认 fallback).
     if (time_.validity() != TimeValidity::Valid) return RecognitionState::Paused;
-    return recognition_active(plan, local_minute_of_day()) ? RecognitionState::Running
+    return recognition_active(*plan, local_minute_of_day()) ? RecognitionState::Running
                                                           : RecognitionState::Paused;
 }
 

@@ -207,6 +207,13 @@ void rknn_layout_contract() {
     CHECK(!chirp::validate_input_attr(drifted, chirp::kWindowC, chirp::kWindowH, chirp::kWindowW, &reason));
     CHECK(reason[0] != '\0');
     drifted = input;
+    drifted.w_stride = chirp::kWindowW - 1;
+    drifted.size_with_stride = chirp::kWindowH * drifted.w_stride * chirp::kWindowC;
+    CHECK(!chirp::validate_input_attr(drifted, chirp::kWindowC, chirp::kWindowH, chirp::kWindowW, &reason));
+    drifted = input;
+    drifted.dims[0] = 2;
+    CHECK(!chirp::validate_input_attr(drifted, chirp::kWindowC, chirp::kWindowH, chirp::kWindowW, &reason));
+    drifted = input;
     drifted.zp = 0;
     CHECK(!chirp::validate_input_attr(drifted, chirp::kWindowC, chirp::kWindowH, chirp::kWindowW, &reason));
 

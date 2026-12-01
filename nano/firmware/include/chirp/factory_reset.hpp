@@ -34,8 +34,6 @@ struct FactoryResetConfig {
 
 class FactoryResetService {
 public:
-    FactoryResetService(ConfigStore& store, DetectionLog& log, BindingService& binding,
-                        const FactoryResetConfig& config = {});
     FactoryResetService(ConfigStore& store, DeviceCore& core, BindingService& binding,
                         const FactoryResetConfig& config = {});
 
@@ -57,8 +55,6 @@ public:
     bool accepts_new_bindings() const { return !reset_pending(); }
 
 private:
-    FactoryResetService(ConfigStore& store, DetectionLog& log, BindingService& binding,
-                        const FactoryResetConfig& config, HitLogRecorder* hit_log);
     void load_stage();
     bool save_stage(ResetStage stage);
     void finish();

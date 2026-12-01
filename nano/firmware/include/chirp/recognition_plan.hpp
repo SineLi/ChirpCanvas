@@ -4,6 +4,7 @@
 #include <array>
 #include <cstddef>
 #include <cstdint>
+#include <optional>
 
 namespace chirp {
 // REC-01/REC-02: one persisted master switch plus one daily repeating plan.
@@ -36,6 +37,7 @@ enum class PlanValidation : std::uint8_t {
     TooManySegments,
     SegmentRange,   // start/end outside [0,1440) or start == end
     SegmentRepeat,  // a segment fully duplicates an earlier one
+    InvalidMode,
 };
 
 // Full-config validation (REC-02 suggests whole-config commits so the device
@@ -53,8 +55,9 @@ bool recognition_active(const RecognitionPlan& plan, std::uint16_t minute_of_day
 class PlanService {
 public:
     explicit PlanService(ConfigStore& store) : store_(store) {}
-    // First boot yields: enabled, PauseWithin, empty list (prototype default).
-    RecognitionPlan read() const;
+    // A missing record uses the first-boot default. An unreadable record
+    // cannot tell us whether the owner stopped recognition.
+    std::optional<RecognitionPlan> read() const;
     // Returns false (state unchanged) on invalid plan or persistence failure.
     bool replace(const RecognitionPlan& plan);
     bool set_enabled(bool enabled);

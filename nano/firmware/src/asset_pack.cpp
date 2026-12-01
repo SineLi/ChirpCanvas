@@ -6,7 +6,7 @@
 namespace chirp {
 namespace {
 bool parse_line(const char* line, std::uint16_t& index, AssetPackEntry& entry,
-                char* path, std::size_t path_capacity) {
+                char (&path)[256]) {
     // index,size_class,bytes,path
     unsigned parsed_index = 0;
     char size_class = 0;
@@ -24,7 +24,7 @@ bool parse_line(const char* line, std::uint16_t& index, AssetPackEntry& entry,
     entry.available = true;
     entry.size = size;
     entry.bytes = bytes;
-    return path[0] != '\0' && path_capacity > 0;
+    return path[0] != '\0';
 }
 
 bool file_matches(const char* root, const char* relative, std::uint64_t expected_bytes) {
@@ -58,7 +58,7 @@ bool AssetPack::load_manifest(const char* manifest_path) {
         std::uint16_t index = 0;
         AssetPackEntry entry;
         char path[256];
-        if (!parse_line(line, index, entry, path, sizeof(path))) {
+        if (!parse_line(line, index, entry, path)) {
             ok = false;
             break;
         }
@@ -69,6 +69,7 @@ bool AssetPack::load_manifest(const char* manifest_path) {
         entries_[index] = entry;
         ++resolved_;
     }
+    ok = ok && !std::ferror(file);
     std::fclose(file);
     if (!ok || resolved_ != kAssetPackEntries) {
         entries_.fill(AssetPackEntry{});
@@ -83,17 +84,25 @@ bool AssetPack::verify_files_with_paths(const char* manifest_path, const char* r
     std::FILE* file = std::fopen(manifest_path, "rb");
     if (file == nullptr) return false;
     char line[512];
+    std::array<bool, kAssetPackEntries> seen{};
+    std::size_t verified = 0;
     bool ok = true;
     while (ok && std::fgets(line, sizeof(line), file) != nullptr) {
         if (line[0] == '\0' || line[0] == '#' || line[0] == '\n' || line[0] == '\r') continue;
         std::uint16_t index = 0;
         AssetPackEntry entry;
         char path[256];
-        if (!parse_line(line, index, entry, path, sizeof(path)) || !file_matches(root, path, entry.bytes)) {
+        if (!parse_line(line, index, entry, path) || seen[index] ||
+            entry.bytes != entries_[index].bytes || entry.size != entries_[index].size ||
+            !file_matches(root, path, entry.bytes)) {
             ok = false;
+            break;
         }
+        seen[index] = true;
+        ++verified;
     }
+    ok = ok && !std::ferror(file);
     std::fclose(file);
-    return ok;
+    return ok && verified == kAssetPackEntries;
 }
 }  // namespace chirp

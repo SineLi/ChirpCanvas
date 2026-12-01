@@ -147,7 +147,9 @@ Message DeviceSession::handle(const Message& request) {
             // The plan shapes the device's daily behaviour; protect it like
             // location (review P1).
             if (!authorized()) return reply(request, MsgStatus::Unauthorized);
-            if (!encode_plan(core_.plan().read(), body)) return reply(request, MsgStatus::BadRequest);
+            const auto plan = core_.plan().read();
+            if (!plan) return reply(request, MsgStatus::PersistenceFailed);
+            if (!encode_plan(*plan, body)) return reply(request, MsgStatus::BadRequest);
             return reply(request, MsgStatus::Ok, body);
         }
         case MsgType::SetPlan: {

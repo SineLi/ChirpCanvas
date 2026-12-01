@@ -73,7 +73,14 @@ inline std::size_t native_offset(const TensorAttrView& attr, std::uint32_t n, st
 inline bool validate_input_attr(const TensorAttrView& attr, std::uint32_t c, std::uint32_t h,
                                 std::uint32_t w, const char** reason) noexcept {
     if (reason == nullptr) return false;
-    if (attr.n_dims != 4) { *reason = "input n_dims != 4"; return false; }
+    if (attr.n_dims != 4 || attr.dims[0] != 1) {
+        *reason = "input must have four dimensions with batch size one";
+        return false;
+    }
+    if (attr.fmt_id != kFmtNhwc && attr.fmt_id != kFmtNchw) {
+        *reason = "unsupported input tensor format";
+        return false;
+    }
     std::uint32_t ac, ah, aw;
     if (attr.fmt_id == kFmtNhwc) {
         ac = attr.dims[3];
@@ -89,9 +96,11 @@ inline bool validate_input_attr(const TensorAttrView& attr, std::uint32_t c, std
         return false;
     }
     const std::uint32_t stride = attr.w_stride != 0 ? attr.w_stride : aw;
-    const std::size_t expect = (attr.fmt_id == kFmtNhwc)
-                                   ? static_cast<std::size_t>(h) * stride * c
-                                   : static_cast<std::size_t>(c) * h * stride;
+    if (stride < aw) {
+        *reason = "input width stride is smaller than the logical width";
+        return false;
+    }
+    const auto expect = static_cast<std::uint64_t>(h) * c * stride;
     if (attr.size_with_stride != expect) {
         *reason = "input size_with_stride deviates from stride math";
         return false;
