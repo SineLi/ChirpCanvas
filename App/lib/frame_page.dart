@@ -32,6 +32,7 @@ class FramePage extends StatefulWidget {
 
 class _FramePageState extends State<FramePage> {
   bool _connecting = false;
+  bool _savingLocation = false;
   FrameController get frame => widget.frame;
 
   @override
@@ -55,16 +56,8 @@ class _FramePageState extends State<FramePage> {
         if (paired) ...[
           FrameLocationCard(
             location: frame.location,
-            onChanged: frame.isConnected
-                ? (location) {
-                    if (!frame.isConnected) {
-                      showFeedback(context, '相框已断开，位置未同步。');
-                      return;
-                    }
-                    frame.setLocation(location);
-                    widget.onLocationChanged(location);
-                    showFeedback(context, location == null ? '已清除位置' : '位置已同步');
-                  }
+            onChanged: frame.isConnected && !_savingLocation
+                ? _saveLocation
                 : null,
           ),
           const SizedBox(height: 8),
@@ -125,6 +118,22 @@ class _FramePageState extends State<FramePage> {
         ],
       ),
     );
+  }
+
+  Future<void> _saveLocation(FrameLocation? location) async {
+    if (_savingLocation) return;
+    setState(() => _savingLocation = true);
+    try {
+      final saved = await saveFrameChange(
+        context,
+        () => frame.setLocation(location),
+      );
+      if (!mounted || !saved) return;
+      widget.onLocationChanged(frame.location);
+      showFeedback(context, frame.location == null ? '已清除位置' : '位置已同步');
+    } finally {
+      if (mounted) setState(() => _savingLocation = false);
+    }
   }
 
   Future<void> _connectFrame() async {
@@ -204,7 +213,7 @@ class _PairedFrameContentState extends State<_PairedFrameContent> {
           onConnect: widget.onConnect,
         ),
         const _SettingsSectionHeader(title: '识别设置'),
-        RecognitionScheduleCard(frame: widget.frame, now: now),
+        RecognitionScheduleCard(frame: widget.frame),
       ],
     );
   }

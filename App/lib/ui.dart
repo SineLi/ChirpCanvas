@@ -1,4 +1,9 @@
+import 'dart:async';
+
 import 'package:flutter/material.dart';
+
+import 'frame_controller.dart';
+import 'frame_pairing.dart';
 
 const pageAppBarExpandedHeight = 164.0;
 const _pageMaxWidth = 840.0;
@@ -65,4 +70,20 @@ void showFeedback(BuildContext context, String message) {
     ..showSnackBar(
       SnackBar(content: Text(message), behavior: SnackBarBehavior.floating),
     );
+}
+
+/// 设置页和首次引导共用保存反馈。写入未确认时保留设备读回的值。
+Future<bool> saveFrameChange(
+  BuildContext context,
+  FutureOr<void> Function() save,
+) async {
+  try {
+    await save();
+    return true;
+  } on FrameWriteFailure catch (failure) {
+    if (context.mounted) showFeedback(context, failure.message);
+  } on FramePairingFailure catch (failure) {
+    if (context.mounted) showFeedback(context, failure.message);
+  }
+  return false;
 }

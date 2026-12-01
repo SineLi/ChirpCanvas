@@ -27,8 +27,9 @@ class FrameLocation {
     this.city,
     this.latitude,
     this.longitude,
-    this.timeZone,
-  );
+    this.timeZone, {
+    this.utcOffset = const Duration(hours: 8),
+  });
 
   final String id;
   final String province;
@@ -36,6 +37,9 @@ class FrameLocation {
   final double latitude;
   final double longitude;
   final String timeZone;
+
+  /// 手选目录中的城市均采用固定 UTC+08:00。设备当地日期使用下发偏移。
+  final Duration utcOffset;
 
   static final Map<String, FrameLocation> _byId = {
     for (final province in chinaProvinces)
@@ -271,8 +275,7 @@ class _CityPickerSheetState extends State<_CityPickerSheet> {
         final province = chinaProvinces[index];
         final isDirect = province.isDirectSelection;
         final hasSelection =
-            selected != null &&
-            province.cities.any((city) => city == selected);
+            selected != null && province.cities.any((city) => city == selected);
         return ListTile(
           selected: hasSelection,
           title: Text(province.name),

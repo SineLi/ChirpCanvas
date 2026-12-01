@@ -1,9 +1,12 @@
+import 'dart:async';
+
 import 'package:flutter/material.dart';
 import 'package:mobile_scanner/mobile_scanner.dart';
 
 import 'frame_location.dart';
 import 'frame_pairing.dart';
 import 'privacy_policy.dart';
+import 'ui.dart';
 import 'welcome_illustration.dart';
 
 enum OnboardingStep { welcome, pairing, location }
@@ -25,7 +28,7 @@ class OnboardingFlow extends StatelessWidget {
   final OnboardingStep step;
   final FramePairingTransport transport;
   final FrameLocation? location;
-  final ValueChanged<FrameLocation?>? onLocationChanged;
+  final FutureOr<void> Function(FrameLocation?)? onLocationChanged;
   final VoidCallback? onLocationDone;
   final Future<void> Function(bool allowNetwork) onAccept;
   final VoidCallback? onPaired;
@@ -180,7 +183,7 @@ class _LocationSetupPage extends StatelessWidget {
   });
 
   final FrameLocation? location;
-  final ValueChanged<FrameLocation?>? onChanged;
+  final FutureOr<void> Function(FrameLocation?)? onChanged;
   final VoidCallback? onDone;
   final VoidCallback? onClose;
 
@@ -195,7 +198,9 @@ class _LocationSetupPage extends StatelessWidget {
     children: [
       FrameLocationCard(
         location: location,
-        onChanged: onChanged,
+        onChanged: onChanged == null
+            ? null
+            : (value) => saveFrameChange(context, () => onChanged!(value)),
         margin: EdgeInsets.zero,
       ),
     ],

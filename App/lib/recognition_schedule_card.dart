@@ -5,14 +5,9 @@ import 'frame_dates.dart';
 import 'ui.dart';
 
 class RecognitionScheduleCard extends StatelessWidget {
-  const RecognitionScheduleCard({
-    super.key,
-    required this.frame,
-    required this.now,
-  });
+  const RecognitionScheduleCard({super.key, required this.frame});
 
   final FrameController frame;
-  final DateTime now;
 
   @override
   Widget build(BuildContext context) {
@@ -41,7 +36,7 @@ class RecognitionScheduleCard extends StatelessWidget {
                     ),
                     const SizedBox(height: 2),
                     Text(
-                      frame.recognitionLabel(now),
+                      frame.recognitionLabel,
                       style: theme.textTheme.titleMedium,
                     ),
                   ],
@@ -60,7 +55,10 @@ class RecognitionScheduleCard extends StatelessWidget {
                       Switch(
                         value: !frame.recognitionStopped,
                         onChanged: frame.isConnected
-                            ? (enabled) => frame.setRecognitionStopped(!enabled)
+                            ? (enabled) => saveFrameChange(
+                                context,
+                                () => frame.setRecognitionStopped(!enabled),
+                              )
                             : null,
                       ),
                     ],
@@ -265,6 +263,8 @@ class _RecognitionScheduleEditor extends StatelessWidget {
     final windows = frame.recognitionWindows;
     final canEdit = frame.isConnected;
     final mode = frame.recognitionScheduleMode;
+    final limit = frame.recognitionWindowLimit;
+    final canAdd = canEdit && (limit == null || windows.length < limit);
     return Card.outlined(
       child: Padding(
         padding: const EdgeInsets.fromLTRB(20, 16, 20, 8),
@@ -297,8 +297,10 @@ class _RecognitionScheduleEditor extends StatelessWidget {
               ],
               selected: {mode},
               onSelectionChanged: canEdit
-                  ? (selection) =>
-                        frame.setRecognitionScheduleMode(selection.single)
+                  ? (selection) => saveFrameChange(
+                      context,
+                      () => frame.setRecognitionScheduleMode(selection.single),
+                    )
                   : null,
             ),
             const SizedBox(height: 8),
@@ -324,8 +326,11 @@ class _RecognitionScheduleEditor extends StatelessWidget {
                   tooltip: '删除时段 ${_windowLabel(context, window)}',
                   icon: const Icon(Icons.delete_outline),
                   onPressed: canEdit
-                      ? () => frame.setRecognitionSchedule(
-                          [...windows]..removeAt(index),
+                      ? () => saveFrameChange(
+                          context,
+                          () => frame.setRecognitionSchedule(
+                            [...windows]..removeAt(index),
+                          ),
                         )
                       : null,
                 ),
@@ -334,9 +339,9 @@ class _RecognitionScheduleEditor extends StatelessWidget {
             Align(
               alignment: AlignmentDirectional.centerStart,
               child: TextButton.icon(
-                onPressed: canEdit ? () => _editWindow(context) : null,
+                onPressed: canAdd ? () => _editWindow(context) : null,
                 icon: const Icon(Icons.add, size: 18),
-                label: const Text('添加时段'),
+                label: Text(canEdit && !canAdd ? '已达相框时段上限' : '添加时段'),
               ),
             ),
           ],
@@ -463,7 +468,7 @@ class _RecognitionScheduleEditor extends StatelessWidget {
     } else {
       windows[target] = window;
     }
-    frame.setRecognitionSchedule(windows);
+    await saveFrameChange(context, () => frame.setRecognitionSchedule(windows));
   }
 }
 

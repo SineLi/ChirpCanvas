@@ -10,14 +10,32 @@ import 'frame_location.dart';
 import 'frame_pairing.dart';
 import 'hit_log_projection.dart';
 import 'hit_log_sync.dart';
+import 'simulated_frame_device.dart';
 import 'web_bluetooth.dart';
 
 /// 在没有连板时提供可操作的相框状态与固定历史样例。
 class DemoFrame extends FrameController {
-  DemoFrame({HitLogSynchronizer? historySync, bool historyUnavailable = false})
-    : _historySync = historySync,
-      _historyUnavailable = historyUnavailable;
+  DemoFrame({
+    HitLogSynchronizer? historySync,
+    bool historyUnavailable = false,
+    SimulatedFrameDevice? device,
+    String clientId = 'demo-client',
+    DateTime Function()? utcNow,
+  }) : _historySync = historySync,
+       _historyUnavailable = historyUnavailable,
+       _device = device ?? SimulatedFrameDevice(),
+       _clientId = clientId,
+       _utcNow = utcNow ?? DateTime.now {
+    if (device == null) connect();
+  }
 
+  final SimulatedFrameDevice _device;
+  final String _clientId;
+  final DateTime Function() _utcNow;
+  Object? _session;
+  FrameConnection _connection = FrameConnection.unpaired;
+  FramePosition _position = const FramePosition(null, null);
+  RecognitionPlan _plan = RecognitionPlan();
   final HitLogSynchronizer? _historySync;
   final bool _historyUnavailable;
   int _connectionRevision = 0;
@@ -91,104 +109,78 @@ class DemoFrame extends FrameController {
   }
 
   @override
-  FrameConnection connection = FrameConnection.connected;
+  FrameConnection get connection =>
+      _connection == FrameConnection.connected &&
+          !_device.isAuthorized(_session)
+      ? FrameConnection.disconnected
+      : _connection;
+
   @override
-  FrameLocation? location;
-  DateTime? lastTimeSyncedAt = DateTime.now();
+  FrameLocation? get location => _position.location;
+
+  @override
+  Duration? get fixedUtcOffset => _position.utcOffset;
+
+  DateTime? lastTimeSyncedAt;
   bool _syncInterrupted = false;
+
   @override
-  late DetectionLog log = _hasDemoSummaries
+  late DetectionLog log = _hasDemoSummaries && isConnected
       ? DetectionLog(_availableSamples())
       : DetectionLog.empty;
 
   @override
-  String get name => demoName;
+  String get name => _device.name;
+
   @override
-  String get firmwareVersion => demoFirmwareVersion;
+  String get firmwareVersion => _device.firmwareVersion;
+
   Timer? _syncTimer;
   Completer<void>? _syncCompletion;
-  late DateTime? _lastSyncedAt = _hasDemoSummaries ? DateTime.now() : null;
-  late List<RecognitionWindow> _recognitionWindows = const [];
-  late RecognitionScheduleMode _recognitionScheduleMode =
-      RecognitionScheduleMode.pauseWithin;
-  late bool _recognitionStopped = false;
+  DateTime? _lastSyncedAt;
 
   @override
   bool get isSyncing => _syncTimer != null || _hitSyncInProgress != null;
+
   @override
   bool get canSyncHistory => isConnected && !_historyUnavailable;
+
   bool get _hasDemoSummaries => _historySync == null && !_historyUnavailable;
 
   @override
-  List<RecognitionWindow> get recognitionWindows => _recognitionWindows;
-  @override
-  RecognitionScheduleMode get recognitionScheduleMode =>
-      _recognitionScheduleMode;
-  @override
-  bool get recognitionStopped => _recognitionStopped;
+  List<RecognitionWindow> get recognitionWindows => _plan.windows;
 
   @override
-  String recognitionLabel(DateTime now) {
-    if (!isConnected) return '状态未知';
-    if (_recognitionStopped) return '识别已停止';
-    return _recognitionScheduledAtMinute(now.hour * 60 + now.minute)
-        ? '正在识别'
-        : '识别已暂停';
-  }
-
-  bool _recognitionScheduledAtMinute(int minute) {
-    final inWindow = _recognitionWindows.any(
-      (window) => window.containsMinute(minute),
-    );
-    return switch (_recognitionScheduleMode) {
-      RecognitionScheduleMode.recognizeWithin => inWindow,
-      RecognitionScheduleMode.pauseWithin => !inWindow,
-    };
-  }
-
-  /// Active spans of the daily plan, measured in minutes from midnight.
-  @override
-  Iterable<({int start, int end})> get recognitionCoverage sync* {
-    const endOfDay = Duration.minutesPerDay;
-    final boundaries = {
-      0,
-      endOfDay,
-      for (final window in _recognitionWindows) ...[
-        window.startMinute,
-        window.endMinute,
-      ],
-    }.toList()..sort();
-    int? activeStart;
-    for (final minute in boundaries) {
-      if (minute < endOfDay && _recognitionScheduledAtMinute(minute)) {
-        activeStart ??= minute;
-      } else if (activeStart != null) {
-        yield (start: activeStart, end: minute);
-        activeStart = null;
-      }
-    }
-  }
+  RecognitionScheduleMode get recognitionScheduleMode => _plan.mode;
 
   @override
-  void setRecognitionSchedule(Iterable<RecognitionWindow> windows) {
-    if (!isConnected) return;
-    _recognitionWindows = List.unmodifiable(
-      windows.where((window) => window.start != window.end),
-    );
-    notifyListeners();
-  }
+  bool get recognitionStopped => !_plan.enabled;
 
   @override
-  void setRecognitionScheduleMode(RecognitionScheduleMode mode) {
-    if (!isConnected || mode == _recognitionScheduleMode) return;
-    _recognitionScheduleMode = mode;
-    notifyListeners();
-  }
+  int get recognitionWindowLimit => _device.planWindowLimit;
 
   @override
-  void setRecognitionStopped(bool stopped) {
-    if (!isConnected || stopped == _recognitionStopped) return;
-    _recognitionStopped = stopped;
+  String get recognitionLabel => isConnected
+      ? _device.readRecognition(_session).label
+      : DeviceRecognition.unavailable.label;
+
+  @override
+  Iterable<({int start, int end})> get recognitionCoverage => _plan.coverage;
+
+  @override
+  void setRecognitionSchedule(Iterable<RecognitionWindow> windows) =>
+      _applyRecognitionPlan(_plan.copyWith(windows: windows));
+
+  @override
+  void setRecognitionScheduleMode(RecognitionScheduleMode mode) =>
+      _applyRecognitionPlan(_plan.copyWith(mode: mode));
+
+  @override
+  void setRecognitionStopped(bool stopped) =>
+      _applyRecognitionPlan(_plan.copyWith(enabled: !stopped));
+
+  void _applyRecognitionPlan(RecognitionPlan plan) {
+    _plan = _device.writePlan(_session, plan);
     notifyListeners();
   }
 
@@ -204,25 +196,44 @@ class DemoFrame extends FrameController {
   }
 
   @override
-  Future<void> reconnect() async => connect();
+  Future<void> reconnect() async {
+    try {
+      _acceptSession(_device.reconnect(_clientId));
+    } on FramePairingFailure {
+      disconnect(pairingRejected: true);
+      rethrow;
+    }
+  }
 
-  void connect() {
-    _connectionRevision++;
-    if (connection == FrameConnection.unpaired && _hasDemoSummaries) {
+  void connect() => _acceptSession(_device.bind(_clientId));
+
+  /// 配对和重连通过授权后先独立校时，再读回设备真正生效的位置和计划。
+  void _acceptSession(Object session) {
+    if (_connection == FrameConnection.unpaired && _hasDemoSummaries) {
       log = DetectionLog(_availableSamples());
       _lastSyncedAt = DateTime.now();
     }
-    // The demo acknowledges the time write immediately on each connection.
-    connection = FrameConnection.connected;
-    lastTimeSyncedAt = DateTime.now();
+    _connectionRevision++;
+    _session = session;
+    final utc = _utcNow().toUtc();
+    if (_device.syncUtc(session, utc)) {
+      lastTimeSyncedAt = utc;
+    } else {
+      debugPrint('相框未确认 UTC 校时');
+    }
+    _position = _device.readPosition(session);
+    _plan = _device.readPlan(session);
+    _connection = FrameConnection.connected;
     notifyListeners();
   }
 
   void disconnect({bool pairingRejected = false}) {
     _connectionRevision++;
+    _device.disconnect(_session);
+    _session = null;
     _syncInterrupted = _syncInterrupted || isSyncing;
     _cancelSync();
-    connection = pairingRejected
+    _connection = pairingRejected
         ? FrameConnection.pairingError
         : FrameConnection.disconnected;
     notifyListeners();
@@ -297,26 +308,27 @@ class DemoFrame extends FrameController {
 
   @override
   void setLocation(FrameLocation? value) {
-    if (!isConnected || location == value) return;
-    location = value;
+    _position = _device.writePosition(_session, value);
     notifyListeners();
   }
 
   void preview({required bool paired, FrameLocation? savedLocation}) {
     _connectionRevision++;
     _cancelSync();
-    connection = paired ? FrameConnection.connected : FrameConnection.unpaired;
-    location = paired ? savedLocation : null;
-    lastTimeSyncedAt = paired ? DateTime.now() : null;
     _syncInterrupted = false;
-    if (_hasDemoSummaries) {
-      log = paired ? DetectionLog(_availableSamples()) : DetectionLog.empty;
-      _lastSyncedAt = paired ? DateTime.now() : null;
+    if (paired) {
+      _acceptSession(_device.bind(_clientId));
+      if (location != savedLocation) setLocation(savedLocation);
+      return;
     }
-    if (!paired) {
-      _recognitionWindows = const [];
-      _recognitionScheduleMode = RecognitionScheduleMode.pauseWithin;
-      _recognitionStopped = false;
+    _device.resetBinding();
+    _session = null;
+    _connection = FrameConnection.unpaired;
+    _position = const FramePosition(null, null);
+    lastTimeSyncedAt = null;
+    if (_hasDemoSummaries) {
+      log = DetectionLog.empty;
+      _lastSyncedAt = null;
     }
     notifyListeners();
   }
@@ -324,6 +336,7 @@ class DemoFrame extends FrameController {
   @override
   void dispose() {
     _disposed = true;
+    _device.disconnect(_session);
     _cancelSync();
     super.dispose();
   }

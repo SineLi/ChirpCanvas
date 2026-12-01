@@ -19,6 +19,7 @@ import 'home_page.dart';
 import 'network_access.dart';
 import 'onboarding_page.dart';
 import 'privacy_policy.dart';
+import 'simulated_frame_device.dart';
 import 'simulated_hit_log.dart';
 
 const _networkPreferenceKey = 'allow_app_network';
@@ -100,6 +101,7 @@ class _ChirpCanvasAppState extends State<ChirpCanvasApp> {
   );
   bool _finishingPairing = false;
   bool _finishingLocation = false;
+  bool _savingOnboardingLocation = false;
   bool _savingNetworkSetting = false;
   bool _networkSaveFailed = false;
 
@@ -174,13 +176,20 @@ class _ChirpCanvasAppState extends State<ChirpCanvasApp> {
     );
   }
 
-  void _setOnboardingLocation(FrameLocation? location) {
-    _frame.setLocation(location);
-    _rememberLocation(_frame.location);
+  Future<void> _setOnboardingLocation(FrameLocation? location) async {
+    if (_savingOnboardingLocation || _finishingLocation) return;
+    // 位置写回期间同时锁住修改和完成按钮，避免迟到回执越过首启步骤。
+    setState(() => _savingOnboardingLocation = true);
+    try {
+      await _frame.setLocation(location);
+      if (mounted) await _rememberLocation(_frame.location);
+    } finally {
+      if (mounted) setState(() => _savingOnboardingLocation = false);
+    }
   }
 
   Future<void> _finishLocation() async {
-    if (_finishingLocation) return;
+    if (_finishingLocation || _savingOnboardingLocation) return;
     setState(() => _finishingLocation = true);
     final saved = await _savePreference(
       (preferences) => preferences.setBool(_startupPairingKey, true),
@@ -248,21 +257,33 @@ class _ChirpCanvasAppState extends State<ChirpCanvasApp> {
               onFramePaired: _rememberDevicePairing,
               onDarkModeChanged: _setDarkMode,
             )
-          : OnboardingFlow(
-              transport: _frame.pairingTransport,
-              step: !_privacyAccepted
-                  ? OnboardingStep.welcome
-                  : _locationPending
-                  ? OnboardingStep.location
-                  : OnboardingStep.pairing,
-              location: _frame.location,
-              onLocationChanged: _finishingLocation
-                  ? null
-                  : _setOnboardingLocation,
-              onLocationDone: _finishingLocation ? null : _finishLocation,
-              onAccept: _confirmWelcome,
-              onPaired: _finishingPairing ? null : () => _completePairing(true),
-              onSkip: _finishingPairing ? null : () => _completePairing(false),
+          : ListenableBuilder(
+              listenable: _frame,
+              builder: (_, _) => OnboardingFlow(
+                transport: _frame.pairingTransport,
+                step: !_privacyAccepted
+                    ? OnboardingStep.welcome
+                    : _locationPending
+                    ? OnboardingStep.location
+                    : OnboardingStep.pairing,
+                location: _frame.location,
+                onLocationChanged:
+                    _finishingLocation ||
+                        _savingOnboardingLocation ||
+                        !_frame.isConnected
+                    ? null
+                    : _setOnboardingLocation,
+                onLocationDone: _finishingLocation || _savingOnboardingLocation
+                    ? null
+                    : _finishLocation,
+                onAccept: _confirmWelcome,
+                onPaired: _finishingPairing
+                    ? null
+                    : () => _completePairing(true),
+                onSkip: _finishingPairing
+                    ? null
+                    : () => _completePairing(false),
+              ),
             ),
     );
   }
@@ -271,12 +292,18 @@ class _ChirpCanvasAppState extends State<ChirpCanvasApp> {
 DemoFrame _createDemoFrame({
   required bool initiallyPaired,
   required FrameLocation? savedLocation,
-}) =>
-    DemoFrame()..preview(paired: initiallyPaired, savedLocation: savedLocation);
+}) {
+  final frame = DemoFrame(device: SimulatedFrameDevice());
+  if (initiallyPaired) {
+    frame.preview(paired: true, savedLocation: savedLocation);
+  }
+  return frame;
+}
 
 /// Android 先用模拟相框验证 V2 消息和 SQLite 缓存。
 CreateFrameController _makeAndroidDemoController(HitLogStore? store) =>
     ({required initiallyPaired, required savedLocation}) {
+      // 回放窗口样例，不按 App 墙钟补造在暂停或断开期间发生的识别。
       final simulatedDevice = SimulatedHitLog(
         generation: BigInt.one,
         blocks: simulatedRecentBlocks(DateTime.now()),
@@ -292,7 +319,6 @@ CreateFrameController _makeAndroidDemoController(HitLogStore? store) =>
               deviceId: DemoFramePairingTransport.candidate.id,
               client: HitLogProtocolClient((request) async {
                 if (!frame.isConnected) throw const SimulatedHitLogLinkLost();
-                simulatedDevice.blocks = simulatedRecentBlocks(DateTime.now());
                 final response = await simulatedDevice.exchange(request);
                 if (!frame.isConnected) throw const SimulatedHitLogLinkLost();
                 return response;
@@ -300,8 +326,14 @@ CreateFrameController _makeAndroidDemoController(HitLogStore? store) =>
               store: store,
             )
           : null;
-      frame = DemoFrame(historySync: history, historyUnavailable: store == null)
-        ..preview(paired: initiallyPaired, savedLocation: savedLocation);
+      frame = DemoFrame(
+        historySync: history,
+        historyUnavailable: store == null,
+        device: SimulatedFrameDevice(),
+      );
+      if (initiallyPaired) {
+        frame.preview(paired: true, savedLocation: savedLocation);
+      }
       unawaited(frame.restoreHitLog());
       return frame;
     };
@@ -358,7 +390,7 @@ class _ShellState extends State<_Shell> {
 
   Future<void> _previewOnboarding() async {
     // 演示首次引导独用一个控制器，避免改动当前会话或首启偏好。
-    final frame = DemoFrame()..preview(paired: false);
+    final frame = DemoFrame(device: SimulatedFrameDevice());
     var step = OnboardingStep.welcome;
     FrameLocation? location;
     try {

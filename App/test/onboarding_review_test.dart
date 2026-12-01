@@ -1,11 +1,26 @@
+import 'dart:async';
+
 import 'package:chirpcanvas/demo_data.dart';
 import 'package:chirpcanvas/frame_controller.dart';
 import 'package:chirpcanvas/frame_location.dart';
 import 'package:chirpcanvas/main.dart';
 import 'package:chirpcanvas/onboarding_page.dart';
+import 'package:chirpcanvas/privacy_policy.dart';
 import 'package:flutter/material.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:shared_preferences/shared_preferences.dart';
+
+class _DelayedLocationFrame extends DemoFrame {
+  final ack = Completer<void>();
+  int writes = 0;
+
+  @override
+  Future<void> setLocation(FrameLocation? value) async {
+    writes++;
+    await ack.future;
+    super.setLocation(value);
+  }
+}
 
 void main() {
   test(
@@ -139,4 +154,44 @@ void main() {
     expect(selected?.id, 'beijing');
     expect(find.text('北京市'), findsOneWidget);
   });
+
+  testWidgets(
+    'location setup waits for the device before allowing completion',
+    (tester) async {
+      SharedPreferences.setMockInitialValues({
+        'accepted_privacy_policy_version': privacyPolicyVersion,
+        'first_launch_location_pending': true,
+      });
+      final preferences = await SharedPreferences.getInstance();
+      final frame = _DelayedLocationFrame();
+      await tester.pumpWidget(
+        ChirpCanvasApp(
+          preferences: preferences,
+          createFrame: ({required initiallyPaired, required savedLocation}) =>
+              frame,
+        ),
+      );
+      await tester.tap(find.text('使用演示定位'));
+      await tester.pumpAndSettle();
+      expect(frame.writes, 1);
+      expect(
+        tester
+            .widget<FilledButton>(find.widgetWithText(FilledButton, '跳过位置'))
+            .onPressed,
+        isNull,
+      );
+      expect(preferences.getString('frame_location_id'), isNull);
+      frame.ack.complete();
+      await tester.pumpAndSettle();
+      expect(preferences.getString('frame_location_id'), 'hong-kong');
+      expect(
+        tester
+            .widget<FilledButton>(find.widgetWithText(FilledButton, '完成'))
+            .onPressed,
+        isNotNull,
+      );
+      await tester.pumpWidget(const SizedBox.shrink());
+      await tester.pump();
+    },
+  );
 }
