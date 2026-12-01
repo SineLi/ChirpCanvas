@@ -360,7 +360,8 @@ abstract final class HitLogWire {
   }
 
   static void _checkGeneration(BigInt generation) {
-    if (generation < BigInt.zero || generation > _maximumGeneration) {
+    // 固件从世代 1 开始；Protobuf 缺字段会读成 0，须在建立游标前拒绝。
+    if (generation <= BigInt.zero || generation > _maximumGeneration) {
       throw const FormatException('日志世代超出 fixed64 范围');
     }
   }

@@ -1,5 +1,8 @@
+import 'package:chirpcanvas/bird_catalog.dart';
 import 'package:chirpcanvas/demo_data.dart';
+import 'package:chirpcanvas/detection.dart';
 import 'package:chirpcanvas/frame_controller.dart';
+import 'package:chirpcanvas/frame_dates.dart';
 import 'package:chirpcanvas/main.dart';
 import 'package:chirpcanvas/privacy_policy.dart';
 import 'package:flutter/material.dart';
@@ -7,6 +10,49 @@ import 'package:flutter_test/flutter_test.dart';
 import 'package:shared_preferences/shared_preferences.dart';
 
 void main() {
+  testWidgets('history can select a cached day after a clock rollback', (
+    tester,
+  ) async {
+    tester.view.physicalSize = const Size(390, 740);
+    tester.view.devicePixelRatio = 1;
+    addTearDown(tester.view.resetPhysicalSize);
+    addTearDown(tester.view.resetDevicePixelRatio);
+    final today = localToday;
+    final cachedDay = DateUtils.addDaysToDate(today, 2);
+    final frame = DemoFrame()
+      ..log = DetectionLog([
+        Detection(eventSeq: 1, bird: deploymentSpecies.first, time: cachedDay),
+      ]);
+    SharedPreferences.setMockInitialValues({
+      'accepted_privacy_policy_version': privacyPolicyVersion,
+      'first_launch_device_paired': true,
+    });
+    final preferences = await SharedPreferences.getInstance();
+    await tester.pumpWidget(
+      ChirpCanvasApp(
+        preferences: preferences,
+        createFrame: ({required initiallyPaired, required savedLocation}) =>
+            frame,
+      ),
+    );
+    await tester.tap(find.widgetWithText(NavigationDestination, '识别记录'));
+    await tester.pumpAndSettle();
+    await tester.tap(find.widgetWithText(ActionChip, '自选日期'));
+    await tester.pumpAndSettle();
+    final picker = tester.widget<DateRangePickerDialog>(
+      find.byType(DateRangePickerDialog),
+    );
+    expect(picker.initialDateRange!.end, today);
+    expect(picker.lastDate, cachedDay);
+    Navigator.of(
+      tester.element(find.byType(DateRangePickerDialog)),
+    ).pop(DateTimeRange(start: cachedDay, end: cachedDay));
+    await tester.pumpAndSettle();
+    expect(find.text(deploymentSpecies.first.label), findsOneWidget);
+    await tester.pumpWidget(const SizedBox.shrink());
+    await tester.pump();
+  });
+
   test('daily recognition coverage handles midnight and mode changes', () {
     final frame = DemoFrame();
     addTearDown(frame.dispose);

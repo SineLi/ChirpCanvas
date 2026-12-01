@@ -89,6 +89,22 @@ void main() {
     expect(block.windows.last.offsetMilliseconds, 0xffffffff);
   });
 
+  test('rejects bounds and pages missing a nonzero log generation', () {
+    final missingGeneration = Uint8List(0);
+    expect(
+      () => HitLogWire.decodeBounds(missingGeneration),
+      throwsFormatException,
+    );
+    expect(
+      () => HitLogWire.decodePage(missingGeneration),
+      throwsFormatException,
+    );
+    expect(
+      () => HitLogWire.encodeBounds(HitLogBounds(BigInt.zero, 0, 0)),
+      throwsFormatException,
+    );
+  });
+
   test('rejects malformed and noncanonical V1 blocks', () {
     final invalid = <Uint8List>[
       Uint8List.sublistView(_sample, 0, 33),

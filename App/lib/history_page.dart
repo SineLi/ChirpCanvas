@@ -80,17 +80,23 @@ class _HistoryPageState extends State<HistoryPage>
 
   Future<void> _pickDates() async {
     final today = localToday;
+    final selected =
+        _custom ?? DateTimeRange(start: _range.start(today), end: today);
     var first = DateTime(today.year - 1, today.month, today.day);
+    var last = today;
+    if (selected.start.isBefore(first)) first = selected.start;
+    if (selected.end.isAfter(last)) last = selected.end;
+    // 校时回拨后，已缓存的可信记录可能晚于手机当天，仍可按日期查看。
     for (final date in widget.frame.log.days.keys) {
       if (date.isBefore(first)) first = date;
+      if (date.isAfter(last)) last = date;
     }
     final range = await showDateRangePicker(
       context: context,
       locale: const Locale('zh', 'CN'),
       firstDate: first,
-      lastDate: today,
-      initialDateRange:
-          _custom ?? DateTimeRange(start: _range.start(today), end: today),
+      lastDate: last,
+      initialDateRange: selected,
     );
     if (range != null && mounted) setState(() => _custom = range);
   }
