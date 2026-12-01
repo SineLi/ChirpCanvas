@@ -51,7 +51,8 @@ public:
     // Feed contiguous Q23 PCM after poll() has reached end_ms. The timestamp
     // describes the trailing edge of the final sample, never the delivery time.
     // Call audio_gap() on a restart, driver overrun, or lost samples.
-    void push_audio(const std::int32_t* pcm, std::size_t count, MonotonicMs end_ms);
+    // Returns the number of samples admitted to the current capture epoch.
+    std::size_t push_audio(const std::int32_t* pcm, std::size_t count, MonotonicMs end_ms);
     void audio_gap();
     RuntimeStats stats() const { return stats_; }
     HitLogWriterStats log_stats() const { return writer_ ? writer_->stats() : HitLogWriterStats{}; }

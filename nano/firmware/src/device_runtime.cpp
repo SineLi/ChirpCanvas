@@ -127,9 +127,9 @@ void DeviceRuntime::feed_reset_button(MonotonicMs now, bool pressed) {
     update_recognition();
 }
 
-void DeviceRuntime::push_audio(const std::int32_t* pcm, std::size_t count, MonotonicMs end_ms) {
-    if (!capturing_ || stopped_ || !pcm || end_ms > now_ || end_ms < capture_since_) return;
-    if (last_audio_end_ && end_ms < *last_audio_end_) return;
+std::size_t DeviceRuntime::push_audio(const std::int32_t* pcm, std::size_t count, MonotonicMs end_ms) {
+    if (!capturing_ || stopped_ || !pcm || end_ms > now_ || end_ms < capture_since_) return 0;
+    if (last_audio_end_ && end_ms < *last_audio_end_) return 0;
     last_audio_end_ = end_ms;
 
     // A driver period can straddle a resume or sync. Only keep the tail
@@ -140,6 +140,7 @@ void DeviceRuntime::push_audio(const std::int32_t* pcm, std::size_t count, Monot
         pcm += count - valid;
         count = valid;
     }
+    const auto admitted = count;
     while (count != 0) {
         const auto copied = std::min({count, until_window_, ring_.size() - ring_head_});
         std::copy_n(pcm, copied, ring_.data() + ring_head_);
@@ -151,6 +152,7 @@ void DeviceRuntime::push_audio(const std::int32_t* pcm, std::size_t count, Monot
         launch_window(end_ms - count / kAudioSamplesPerMs);
         until_window_ = hop_samples_;
     }
+    return admitted;
 }
 
 void DeviceRuntime::launch_window(MonotonicMs end_ms) {
