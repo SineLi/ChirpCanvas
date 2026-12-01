@@ -49,6 +49,15 @@ def main() -> None:
     run([str(build / "chirp_log_tests")])
     run(common + device_sources + ["tests/integration_tests.cpp", "-o", str(build / "chirp_integration_tests")])
     run([str(build / "chirp_integration_tests")])
+    link_sources = sources + [
+        "src/asset_pack.cpp", "src/binding.cpp", "src/config_store.cpp", "src/crc.cpp",
+        "src/device_core.cpp", "src/device_time.cpp", "src/detection_log.cpp",
+        "src/factory_reset.cpp", "src/inference_worker.cpp", "src/location.cpp",
+        "src/protocol.cpp", "src/recognition_plan.cpp", "src/session.cpp",
+        "src/sha256.cpp", "src/sun_times.cpp", "src/transport.cpp"]
+    run(common + link_sources + ["-x", "c", "src/frontend/integer_frontend.c", "-x", "c++",
+                                 "tests/link_tests.cpp", "-o", str(build / "chirp_link_tests")])
+    run([str(build / "chirp_link_tests")])
     run([sys.executable, "-m", "unittest", "discover", "-s", "tests", "-p", "test_*.py"])
     run([sys.executable, "scripts/validate_catalog.py"])
 
