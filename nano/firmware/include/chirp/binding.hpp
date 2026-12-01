@@ -1,0 +1,58 @@
+#pragma once
+#include "chirp/config_store.hpp"
+
+#include <array>
+#include <cstddef>
+#include <cstdint>
+
+namespace chirp {
+// BIND-01..03: the frame holds exactly one owner. Ordinary disconnects,
+// link timeouts and reboots never clear it; only factory reset does. The
+// owner identity is the draft pairing credential — its final wire format
+// (QR fields, module-side keys) stays tentative until the E104-BT5005A
+// arrives and the protocol freezes.
+constexpr std::size_t kOwnerBytes = 16;
+
+using OwnerId = std::array<std::uint8_t, kOwnerBytes>;
+
+enum class BindResult : std::uint8_t {
+    Ok = 0,             // bound now (or idempotent re-bind by the same owner)
+    AlreadyBound,       // another client owns the frame; nothing changed
+    InvalidOwner,       // all-zero or otherwise rejected identity
+    PersistenceFailed,  // storage refused the write; previous state kept
+};
+
+enum class AuthResult : std::uint8_t {
+    OwnerOk = 0,   // authorized session
+    NotOwner,      // distinct, diagnosable authorization failure
+    Unbound,       // frame has no owner yet (pre-pairing)
+};
+
+class BindingService {
+public:
+    explicit BindingService(ConfigStore& store) : store_(store) {}
+
+    // First bind persists the owner; repeated requests from the same owner
+    // are idempotent successes; any other client is refused without touching
+    // the stored binding (BIND-02/03: competing pairs resolve to one winner).
+    BindResult bind(const OwnerId& owner);
+    // Distinct results so the app can show 连接异常 vs 未配对.
+    AuthResult authorize(const OwnerId& owner) const;
+    // Draft hook for module-side credentials; the real E104 module keeps its
+    // own pairing key which factory reset must also clear (confirmed on HW).
+    bool bound() const { return read().bound; }
+    OwnerId owner() const { return read().id; }
+    // Only the factory-reset path may clear the record.
+    bool clear_for_factory_reset();
+
+private:
+    struct Stored {
+        bool bound = false;
+        OwnerId id{};
+    };
+    Stored read() const;
+    bool write(const Stored& value);
+
+    ConfigStore& store_;
+};
+}  // namespace chirp
