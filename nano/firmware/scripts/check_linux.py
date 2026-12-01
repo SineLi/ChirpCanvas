@@ -35,6 +35,11 @@ def main() -> None:
     run(common + infer_sources + ["-x", "c", "src/frontend/integer_frontend.c", "-x", "c++",
                                   "tests/inference_tests.cpp", "-o", str(build / "chirp_inference_tests")])
     run([str(build / "chirp_inference_tests")])
+    device_sources = sources + [
+        "src/config_store.cpp", "src/crc.cpp", "src/device_time.cpp",
+        "src/location.cpp", "src/recognition_plan.cpp", "src/sun_times.cpp"]
+    run(common + device_sources + ["tests/config_tests.cpp", "-o", str(build / "chirp_config_tests")])
+    run([str(build / "chirp_config_tests")])
     run([sys.executable, "-m", "unittest", "discover", "-s", "tests", "-p", "test_*.py"])
     run([sys.executable, "scripts/validate_catalog.py"])
 

@@ -8,10 +8,16 @@ option(CHIRP_SANITIZERS "Enable AddressSanitizer and UBSan on a Linux host" OFF)
 
 add_library(chirp_core
     src/activity.cpp
+    src/config_store.cpp
+    src/crc.cpp
+    src/device_time.cpp
     src/fuzzy_clock.cpp
     src/inference_worker.cpp
+    src/location.cpp
+    src/recognition_plan.cpp
     src/refresh_scheduler.cpp
-    src/sha256.cpp)
+    src/sha256.cpp
+    src/sun_times.cpp)
 target_include_directories(chirp_core PUBLIC include)
 
 # Frozen fixed-point frontend, vendored byte-identical from the inference
@@ -70,6 +76,9 @@ if(BUILD_TESTING AND NOT CMAKE_CROSSCOMPILING)
     add_executable(chirp_inference_tests tests/inference_tests.cpp)
     target_link_libraries(chirp_inference_tests PRIVATE chirp_core chirp_frontend)
     add_test(NAME inference COMMAND chirp_inference_tests)
+    add_executable(chirp_config_tests tests/config_tests.cpp)
+    target_link_libraries(chirp_config_tests PRIVATE chirp_core)
+    add_test(NAME config COMMAND chirp_config_tests)
     find_package(Python3 3.10 COMPONENTS Interpreter REQUIRED)
     add_test(NAME catalog_tools
         COMMAND "${Python3_EXECUTABLE}" -m unittest discover -s tests -p test_*.py)
