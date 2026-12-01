@@ -6,8 +6,10 @@ Checks, in order:
 3. Board attrs evidence (local_verify1) matches the baseline input/output contract.
 4. class_contract target order matches the catalog deployment order.
 
-Exit code 0 = all requested checks passed. Missing archive or files are reported, not fatal,
-so hosts without the share can still run the rest of the firmware build.
+Exit code 0 = all requested checks passed. Missing archive or files are reported as SKIP
+lines, not failures, so hosts without the share can still run the rest of the firmware
+build. The script still exits 1 when the archive is unreachable or any check was skipped,
+because a verification run without evidence must not look green to a CI gate.
 """
 from __future__ import annotations
 
