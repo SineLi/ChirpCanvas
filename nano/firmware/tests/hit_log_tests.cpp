@@ -94,6 +94,22 @@ void retention(const std::string& path) {
     check(store.bounds(bounds) && bounds.oldest == 5 && bounds.newest == 5, "no reuse after full eviction");
 }
 
+void delayed_blocks_do_not_advance_retention(const std::string& path) {
+    SqliteHitLogStore store({1000, 0});
+    check(store.open(path.c_str()), "open store for delayed blocks");
+    HitLogRecorder log(store);
+    add_one(log, 1, kEpoch);
+    // A block enqueued before a backward sync arrives afterwards.
+    add_one(log, 2, kEpoch + 86400000);
+    check(store.prune(kEpoch + 500), "prune by the current clock");
+    HitLogBounds bounds;
+    check(store.bounds(bounds) && bounds.oldest == 1 && bounds.newest == 2,
+          "old UTC anchor cannot advance retention during append");
+    check(store.prune(kEpoch + 1500), "expire the oldest block by trusted time");
+    check(store.bounds(bounds) && bounds.oldest == 2 && bounds.newest == 2,
+          "a current trusted UTC can still expire an old block");
+}
+
 void split_on_size_clock_and_format(const std::string& path) {
     SqliteHitLogStore store({});
     check(store.open(path.c_str()), "open split store");
@@ -173,11 +189,12 @@ void device_sync_and_reset(const std::string& path) {
 int main(int argc, char** argv) {
     check(argc == 2, "provide a scratch database path prefix");
     const std::string prefix(argv[1]);
-    for (const auto* suffix : {".golden.db", ".retention.db", ".split.db", ".session.db"}) {
+    for (const auto* suffix : {".golden.db", ".retention.db", ".delayed.db", ".split.db", ".session.db"}) {
         std::remove((prefix + suffix).c_str());
     }
     golden_and_reopen(prefix + ".golden.db");
     retention(prefix + ".retention.db");
+    delayed_blocks_do_not_advance_retention(prefix + ".delayed.db");
     split_on_size_clock_and_format(prefix + ".split.db");
     device_sync_and_reset(prefix + ".session.db");
     std::puts("Hit-log encoding, SQLite recovery and retention, V2 paging and factory reset passed");

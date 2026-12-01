@@ -119,7 +119,7 @@ void shutdown_reports_a_failed_commit() {
     HitLogWriter writer(recorder);
     CHECK(capture(recorder, 3000));
     CHECK(!writer.drain_and_stop());
-    CHECK(recorder.pending() && writer.stats().write_failures == 1);
+    CHECK(recorder.pending() && writer.stats().write_failures == 3);
 }
 }  // namespace
 

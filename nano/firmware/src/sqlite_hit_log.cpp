@@ -2,7 +2,7 @@
 
 #include "chirp/config_store.hpp"
 
-#include <sqlite3.h>
+#include "sqlite_support.hpp"
 
 #include <algorithm>
 #include <limits>
@@ -10,52 +10,9 @@
 namespace chirp {
 namespace {
 
-bool execute(sqlite3* db, const char* sql) {
-    return sqlite3_exec(db, sql, nullptr, nullptr, nullptr) == SQLITE_OK;
-}
-
-class Statement {
-public:
-    Statement(sqlite3* db, const char* sql) {
-        sqlite3_prepare_v2(db, sql, -1, &stmt_, nullptr);
-    }
-    ~Statement() { sqlite3_finalize(stmt_); }
-    Statement(const Statement&) = delete;
-    Statement& operator=(const Statement&) = delete;
-
-    bool bind(int n, std::uint64_t value) {
-        return stmt_ && value <= static_cast<std::uint64_t>(INT64_MAX) &&
-               sqlite3_bind_int64(stmt_, n, static_cast<sqlite3_int64>(value)) == SQLITE_OK;
-    }
-    bool bind_null(int n) { return stmt_ && sqlite3_bind_null(stmt_, n) == SQLITE_OK; }
-    bool bind(int n, const HitLogBlock& block) {
-        return stmt_ && sqlite3_bind_blob(stmt_, n, block.bytes.data(), static_cast<int>(block.size),
-                                          SQLITE_TRANSIENT) == SQLITE_OK;
-    }
-    int step() { return stmt_ ? sqlite3_step(stmt_) : SQLITE_ERROR; }
-    std::uint64_t number(int i) const { return static_cast<std::uint64_t>(sqlite3_column_int64(stmt_, i)); }
-    bool is_null(int i) const { return sqlite3_column_type(stmt_, i) == SQLITE_NULL; }
-    int size(int i) const { return sqlite3_column_bytes(stmt_, i); }
-    const std::uint8_t* blob(int i) const {
-        return static_cast<const std::uint8_t*>(sqlite3_column_blob(stmt_, i));
-    }
-
-private:
-    sqlite3_stmt* stmt_ = nullptr;
-};
-
-class Transaction {
-public:
-    explicit Transaction(sqlite3* db) : db_(db), started_(execute(db, "BEGIN IMMEDIATE")) {}
-    ~Transaction() {
-        if (started_ && !sqlite3_get_autocommit(db_)) execute(db_, "ROLLBACK");
-    }
-    explicit operator bool() const { return started_; }
-
-private:
-    sqlite3* db_;
-    bool started_;
-};
+using sqlite_detail::execute;
+using sqlite_detail::Statement;
+using sqlite_detail::Transaction;
 
 constexpr const char* kSchema =
     "CREATE TABLE IF NOT EXISTS hit_state("
@@ -160,10 +117,12 @@ bool SqliteHitLogStore::append(const HitLogBlock& block) {
             ? row.bind(3, get_u64(block.bytes.data() + 6)) && row.bind(4, *block.utc_end_ms)
             : row.bind_null(3) && row.bind_null(4);
         if (!times_bound || !row.bind(1, current.generation) || !row.bind(2, current.next_seq) ||
-            !row.bind(5, persisted) || row.step() != SQLITE_DONE) return false;
+            !row.bind_blob(5, persisted.bytes.data(), persisted.size) || row.step() != SQLITE_DONE) return false;
     }
     current.payload_bytes += block.size;
-    if (!trim(current, block.utc_end_ms)) return false;
+    // A retried block may carry an older wall-clock anchor, including a
+    // time in the future after resync. Only enforce the byte quota here.
+    if (!trim(current, std::nullopt)) return false;
     Statement update(db_, "UPDATE hit_state SET next_seq=?,payload_bytes=? WHERE id=1");
     return update.bind(1, current.next_seq + 1) && update.bind(2, current.payload_bytes) &&
            update.step() == SQLITE_DONE && commit();
@@ -172,6 +131,7 @@ bool SqliteHitLogStore::append(const HitLogBlock& block) {
 bool SqliteHitLogStore::prune(std::optional<std::uint64_t> now) {
     std::lock_guard<std::mutex> lock(lock_);
     if (!healthy_) return false;
+    if (!now || !retention_.age_ms) return true;
     Transaction tx(db_);
     State current;
     if (!tx || !state(current)) return false;

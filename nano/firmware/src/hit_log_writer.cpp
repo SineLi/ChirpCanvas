@@ -7,6 +7,7 @@ namespace chirp {
 namespace {
 constexpr MonotonicMs kPruneIntervalMs = 60000;
 constexpr auto kWriteRetryDelay = std::chrono::milliseconds(250);
+constexpr unsigned kShutdownAttempts = 3;
 }  // namespace
 
 HitLogWriter::HitLogWriter(HitLogRecorder& recorder)
@@ -31,6 +32,11 @@ void HitLogWriter::invalidate_prune(MonotonicMs now) {
     std::lock_guard<std::mutex> lock(mutex_);
     prune_utc_ms_.reset();
     last_prune_ms_ = now;
+}
+
+void HitLogWriter::cancel_prune() {
+    std::lock_guard<std::mutex> lock(mutex_);
+    prune_utc_ms_.reset();
 }
 
 HitLogWriterStats HitLogWriter::stats() const {
@@ -66,11 +72,17 @@ void HitLogWriter::run() {
         const bool stopping = stopping_;
         write_requested_ = false;
         lock.unlock();
-        const bool written = write_pending();
         if (stopping) {
-            drained_ = written && recorder_.seal() && write_pending();
+            for (unsigned attempt = 0; attempt < kShutdownAttempts; ++attempt) {
+                if (write_pending() && recorder_.seal() && write_pending()) {
+                    drained_ = true;
+                    break;
+                }
+                if (attempt + 1 < kShutdownAttempts) std::this_thread::sleep_for(kWriteRetryDelay);
+            }
             return;
         }
+        const bool written = write_pending();
         lock.lock();
         if (!written) {
             wake_.wait_for(lock, kWriteRetryDelay, [this] { return stopping_; });
@@ -78,6 +90,8 @@ void HitLogWriter::run() {
             continue;
         }
         if (stopping_) continue;
+        // Claim under the same lock that cancels pending work before a time
+        // change. A claimed operation belongs to the previous clock epoch.
         const auto prune = std::exchange(prune_utc_ms_, std::nullopt);
         lock.unlock();
         const bool pruned = !prune || recorder_.prune_if_idle(*prune);

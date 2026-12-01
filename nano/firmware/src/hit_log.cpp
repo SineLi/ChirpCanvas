@@ -122,7 +122,7 @@ bool HitLogRecorder::pending() const {
 
 bool HitLogRecorder::idle() const {
     std::lock_guard<std::mutex> lock(queue_lock_);
-    return !queued_ && !windows_ && !reset_pending_;
+    return !queued_ && !reset_pending_;
 }
 
 bool HitLogRecorder::write_one() {

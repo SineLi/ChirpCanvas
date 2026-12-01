@@ -20,6 +20,7 @@ public:
     ~HitLogWriter();
 
     void service(MonotonicMs now, std::optional<std::uint64_t> utc_ms);
+    void cancel_prune();
     void invalidate_prune(MonotonicMs now);
     HitLogWriterStats stats() const;
 

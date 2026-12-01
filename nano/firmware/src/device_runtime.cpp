@@ -106,6 +106,7 @@ bool DeviceRuntime::refresh_complete(MonotonicMs now, bool success) {
 
 Message DeviceRuntime::handle(MonotonicMs now, const Message& request) {
     if (!advance(now)) return {request.request_id, request.type, MsgStatus::BadRequest, {}};
+    if (writer_ && request.type == MsgType::SyncTime) writer_->cancel_prune();
     auto response = session_.handle(request);
     if (response.status == MsgStatus::Ok && changes_capture_epoch(request.type)) {
         invalidate_audio();
