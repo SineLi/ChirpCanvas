@@ -1,0 +1,23 @@
+syntax = "proto3";
+
+// These wire tags match App/lib/hit_log_protocol.dart.
+message HitLogBoundsWire {
+    fixed64 generation = 1;
+    uint32 oldest_seq = 2;
+    uint32 newest_seq = 3;
+}
+
+message HitLogRequestWire {
+    fixed64 generation = 1;
+    uint32 from_seq = 2;
+    uint32 to_seq = 3;
+    uint32 direction = 4;
+}
+
+message HitLogPageWire {
+    fixed64 generation = 1;
+    uint32 oldest_seq = 2;
+    uint32 newest_seq = 3;
+    uint32 next_seq = 4;
+    repeated bytes blocks = 5;
+}

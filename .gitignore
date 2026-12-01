@@ -2,6 +2,7 @@
 # and hardware/model experiments stay outside the initial Git history.
 /*
 !/.gitignore
+!/.gitattributes
 !/App/
 !/docs/
 !/nano/

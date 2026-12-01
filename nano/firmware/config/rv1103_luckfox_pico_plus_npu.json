@@ -1,0 +1,40 @@
+{
+  "schema": "chirpcanvas_rv1103_board_profile/1",
+  "board": {
+    "name": "Luckfox Pico Plus",
+    "soc": "RV1103",
+    "ram_mib": 64,
+    "kernel_release": "5.10.110",
+    "userspace_abi": "armhf/uClibc",
+    "boot_medium": "spi_nand"
+  },
+  "boot": {
+    "env_partition": "mtd0",
+    "env_partition_name": "env",
+    "env_bytes": 262144,
+    "env_variable": "sys_bootargs",
+    "stock_env_sha256": "7118310139fab73d47c2b0ecefa80528d7b82de2c2aeb60dfe37ea0165c82351",
+    "stock_cma_argument": "rk_dma_heap_cma=1M",
+    "cma_argument": "rk_dma_heap_cma=36M",
+    "expected_cma_total_kib": 36864
+  },
+  "npu": {
+    "driver": {
+      "version": "0.9.8",
+      "archive_file": "rv1103_takeover_20261028/artifacts/local_bundle/rknpu.ko",
+      "sha256": "a2e5d74d48e801e29b63783c8058d6b803aa9dc9fab1d230e3fb43ec02c1e70f"
+    },
+    "runtime": {
+      "version": "2.5.0",
+      "archive_file": "runtime/armhf-uclibc/librknnmrt.so",
+      "sha256": "632d0e505ca9c9d3da7037107a7cbc6a593b9b36007cdce600377c529484947e"
+    },
+    "model_baseline": "inference_baseline.json",
+    "measured_model_cma_kib": 34688
+  },
+  "evidence": {
+    "archive": "business_baseline_archive_20261106",
+    "stock_env": "recovery/flash_backup/dump_mtd0_env.bin",
+    "bare_board_run": "rv1103_takeover_20261028/logs/local_deploy_reboot_check.txt"
+  }
+}

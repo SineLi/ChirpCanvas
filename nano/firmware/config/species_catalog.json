@@ -4,7 +4,7 @@
   "provenance": {
     "baseline_state_sha256": "443f301921dc496687292f20ec1d4b3ee60a5fd021a342b9b6736e5ab728f548",
     "class_contract_sha256": "308b142e3e379a99789da872cce9cc08cbddedd61ed6d817d2e1da6425925cd7",
-    "artwork_manifest_sha256": "1c6edc6be7924d6e1d0da31d658d9c6bdad3f52f2d7d97b7566651ff3c8c9642"
+    "artwork_manifest_sha256": "e36173e7c1eb525d0a62f4749e0b4d3f9d6dae66e9ed59ffea16e5c607da79c8"
   },
   "mapping": "deployment index follows frozen target_bird_output_idx order; artwork rank is unrelated",
   "species": [
@@ -508,12 +508,12 @@
       "original_birdnet_idx": 929,
       "scientific_name": "Ardea alba",
       "model_common_name": "Great Egret",
-      "artwork_available": false,
-      "common_name_zh": null,
-      "size_class": null,
-      "artwork_category": null,
-      "artwork_rank": null,
-      "artwork_source_relative": null
+      "artwork_available": true,
+      "common_name_zh": "大白鹭",
+      "size_class": "large",
+      "artwork_category": "tall",
+      "artwork_rank": "039",
+      "artwork_source_relative": "大鸟/039-ardea-alba-early-approved.png"
     },
     {
       "deployment_index": 39,
@@ -534,12 +534,12 @@
       "original_birdnet_idx": 931,
       "scientific_name": "Ardea cinerea",
       "model_common_name": "Grey Heron",
-      "artwork_available": false,
-      "common_name_zh": null,
-      "size_class": null,
-      "artwork_category": null,
-      "artwork_rank": null,
-      "artwork_source_relative": null
+      "artwork_available": true,
+      "common_name_zh": "苍鹭",
+      "size_class": "large",
+      "artwork_category": "tall",
+      "artwork_rank": "014",
+      "artwork_source_relative": "大鸟/014-ardea-cinerea-early-approved.png"
     },
     {
       "deployment_index": 41,
@@ -898,12 +898,12 @@
       "original_birdnet_idx": 1881,
       "scientific_name": "Spinus spinus",
       "model_common_name": "Eurasian Siskin",
-      "artwork_available": false,
-      "common_name_zh": null,
-      "size_class": null,
-      "artwork_category": null,
-      "artwork_rank": null,
-      "artwork_source_relative": null
+      "artwork_available": true,
+      "common_name_zh": "黄雀",
+      "size_class": "small",
+      "artwork_category": "small",
+      "artwork_rank": "074",
+      "artwork_source_relative": "小鸟/074-spinus-spinus-early-approved.png"
     },
     {
       "deployment_index": 69,
@@ -924,12 +924,12 @@
       "original_birdnet_idx": 2012,
       "scientific_name": "Centropus sinensis",
       "model_common_name": "Greater Coucal",
-      "artwork_available": false,
-      "common_name_zh": null,
-      "size_class": null,
-      "artwork_category": null,
-      "artwork_rank": null,
-      "artwork_source_relative": null
+      "artwork_available": true,
+      "common_name_zh": "褐翅鸦鹃",
+      "size_class": "medium",
+      "artwork_category": "medium",
+      "artwork_rank": "149",
+      "artwork_source_relative": "中鸟/149-centropus-sinensis-early-approved.png"
     },
     {
       "deployment_index": 71,
@@ -1171,12 +1171,12 @@
       "original_birdnet_idx": 2907,
       "scientific_name": "Corvus corone",
       "model_common_name": "Carrion Crow",
-      "artwork_available": false,
-      "common_name_zh": null,
-      "size_class": null,
-      "artwork_category": null,
-      "artwork_rank": null,
-      "artwork_source_relative": null
+      "artwork_available": true,
+      "common_name_zh": "小嘴乌鸦",
+      "size_class": "medium",
+      "artwork_category": "medium",
+      "artwork_rank": "159",
+      "artwork_source_relative": "中鸟/159-corvus-corone-early-approved.png"
     },
     {
       "deployment_index": 90,
@@ -1561,12 +1561,12 @@
       "original_birdnet_idx": 4344,
       "scientific_name": "Fringilla montifringilla",
       "model_common_name": "Brambling",
-      "artwork_available": false,
-      "common_name_zh": null,
-      "size_class": null,
-      "artwork_category": null,
-      "artwork_rank": null,
-      "artwork_source_relative": null
+      "artwork_available": true,
+      "common_name_zh": "燕雀",
+      "size_class": "small",
+      "artwork_category": "small",
+      "artwork_rank": "043",
+      "artwork_source_relative": "小鸟/043-fringilla-montifringilla-early-approved.png"
     },
     {
       "deployment_index": 120,
@@ -1730,12 +1730,12 @@
       "original_birdnet_idx": 4752,
       "scientific_name": "Grus grus",
       "model_common_name": "Common Crane",
-      "artwork_available": false,
-      "common_name_zh": null,
-      "size_class": null,
-      "artwork_category": null,
-      "artwork_rank": null,
-      "artwork_source_relative": null
+      "artwork_available": true,
+      "common_name_zh": "灰鹤",
+      "size_class": "large",
+      "artwork_category": "tall",
+      "artwork_rank": "152",
+      "artwork_source_relative": "大鸟/152-grus-grus-early-approved.png"
     },
     {
       "deployment_index": 133,
@@ -2445,12 +2445,12 @@
       "original_birdnet_idx": 7786,
       "scientific_name": "Passer montanus",
       "model_common_name": "Eurasian Tree Sparrow",
-      "artwork_available": false,
-      "common_name_zh": null,
-      "size_class": null,
-      "artwork_category": null,
-      "artwork_rank": null,
-      "artwork_source_relative": null
+      "artwork_available": true,
+      "common_name_zh": "麻雀",
+      "size_class": "small",
+      "artwork_category": "small",
+      "artwork_rank": "002",
+      "artwork_source_relative": "小鸟/002-passer-montanus-early-approved.png"
     },
     {
       "deployment_index": 188,
@@ -2588,12 +2588,12 @@
       "original_birdnet_idx": 8339,
       "scientific_name": "Pica bottanensis",
       "model_common_name": "Black-rumped Magpie",
-      "artwork_available": false,
-      "common_name_zh": null,
-      "size_class": null,
-      "artwork_category": null,
-      "artwork_rank": null,
-      "artwork_source_relative": null
+      "artwork_available": true,
+      "common_name_zh": "青藏喜鹊",
+      "size_class": "medium",
+      "artwork_category": "medium",
+      "artwork_rank": "236",
+      "artwork_source_relative": "中鸟/236-pica-bottanensis-early-approved.png"
     },
     {
       "deployment_index": 199,
@@ -2926,12 +2926,12 @@
       "original_birdnet_idx": 10121,
       "scientific_name": "Spilopelia chinensis",
       "model_common_name": "Spotted Dove",
-      "artwork_available": false,
-      "common_name_zh": null,
-      "size_class": null,
-      "artwork_category": null,
-      "artwork_rank": null,
-      "artwork_source_relative": null
+      "artwork_available": true,
+      "common_name_zh": "珠颈斑鸠",
+      "size_class": "medium",
+      "artwork_category": "medium",
+      "artwork_rank": "003",
+      "artwork_source_relative": "中鸟/003-spilopelia-chinensis-early-approved.png"
     },
     {
       "deployment_index": 225,
@@ -3225,12 +3225,12 @@
       "original_birdnet_idx": 11099,
       "scientific_name": "Turdus mandarinus",
       "model_common_name": "Chinese Blackbird",
-      "artwork_available": false,
-      "common_name_zh": null,
-      "size_class": null,
-      "artwork_category": null,
-      "artwork_rank": null,
-      "artwork_source_relative": null
+      "artwork_available": true,
+      "common_name_zh": "乌鸫",
+      "size_class": "medium",
+      "artwork_category": "medium",
+      "artwork_rank": "004",
+      "artwork_source_relative": "中鸟/004-turdus-mandarinus-early-approved.png"
     },
     {
       "deployment_index": 248,

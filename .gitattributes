@@ -1,0 +1,5 @@
+# Vendored inference sources are byte-identical copies of the frozen archive
+# (see nano/firmware/src/frontend/PROVENANCE.md). Never normalize their EOLs,
+# otherwise the provenance hashes stop matching on Windows checkouts.
+/nano/firmware/src/frontend/* -text
+/nano/firmware/scripts/*.py -text
