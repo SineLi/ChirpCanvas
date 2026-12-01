@@ -49,9 +49,8 @@ PlanValidation validate_plan(const RecognitionPlan& plan) noexcept;
 // plans run all day while enabled; a disabled master switch always stops.
 bool recognition_active(const RecognitionPlan& plan, std::uint16_t minute_of_day) noexcept;
 
-// Persisted service. replace() validates first and then persists; any failure
-// keeps the previously stored plan readable (REC-02: device keeps the last
-// valid plan on invalid config or send failure).
+// Persisted service. replace() validates first and then persists (REC-02).
+// A failed read cannot use or overwrite a guessed plan.
 class PlanService {
 public:
     explicit PlanService(ConfigStore& store) : store_(store) {}

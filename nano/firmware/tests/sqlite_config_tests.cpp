@@ -2,6 +2,8 @@
 #include "chirp/factory_reset.hpp"
 #include "chirp/sqlite_config_store.hpp"
 
+#include <sqlite3.h>
+
 #include <cstdio>
 #include <cstdlib>
 
@@ -13,6 +15,23 @@ using namespace chirp;
 } } while (false)
 
 const OwnerId owner{1, 2, 3};
+
+void retry_after_reader_releases_lock(const char* path, SqliteConfigStore& store) {
+    sqlite3* reader = nullptr;
+    CHECK(sqlite3_open_v2(path, &reader, SQLITE_OPEN_READONLY, nullptr) == SQLITE_OK);
+    CHECK(sqlite3_exec(reader, "BEGIN; SELECT body FROM config_records WHERE id=97",
+                       nullptr, nullptr, nullptr) == SQLITE_OK);
+    const std::uint8_t replacement = 5;
+    CHECK(!store.write(97, &replacement, 1));
+
+    std::uint8_t actual = 0;
+    std::size_t size = 0;
+    CHECK(store.read_record(97, &actual, 1, size) == ConfigReadStatus::Found && actual == 3);
+    CHECK(sqlite3_exec(reader, "COMMIT", nullptr, nullptr, nullptr) == SQLITE_OK);
+    CHECK(sqlite3_close(reader) == SQLITE_OK);
+    CHECK(store.write(97, &replacement, 1));
+    CHECK(store.read_record(97, &actual, 1, size) == ConfigReadStatus::Found && actual == replacement);
+}
 
 void initialize(const char* path) {
     SqliteConfigStore store;
@@ -39,6 +58,7 @@ void initialize(const char* path) {
     CHECK(!store.write(97, &marker, kMaxRecordBytes + 1));
     CHECK(store.read_record(97, nullptr, 0, size) == ConfigReadStatus::Unavailable);
     CHECK(store.read_record(97, &actual, 1, size) == ConfigReadStatus::Found && actual == marker);
+    retry_after_reader_releases_lock(path, store);
 }
 
 void check_saved_preferences(SqliteConfigStore& store) {

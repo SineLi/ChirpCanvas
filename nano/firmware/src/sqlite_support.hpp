@@ -12,6 +12,15 @@ inline bool execute(sqlite3* db, const char* sql) {
     return sqlite3_exec(db, sql, nullptr, nullptr, nullptr) == SQLITE_OK;
 }
 
+enum class CommitResult { Committed, Busy, Uncertain };
+
+inline CommitResult commit(sqlite3* db) {
+    if (execute(db, "COMMIT")) return CommitResult::Committed;
+    const auto status = sqlite3_errcode(db);
+    if (status == SQLITE_BUSY || status == SQLITE_LOCKED) return CommitResult::Busy;
+    return CommitResult::Uncertain;
+}
+
 class Statement {
 public:
     Statement(sqlite3* db, const char* sql) {

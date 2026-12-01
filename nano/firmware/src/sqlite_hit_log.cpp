@@ -11,6 +11,7 @@ namespace chirp {
 namespace {
 
 using sqlite_detail::execute;
+using sqlite_detail::CommitResult;
 using sqlite_detail::Statement;
 using sqlite_detail::Transaction;
 
@@ -54,7 +55,9 @@ bool SqliteHitLogStore::open(const char* path) {
 }
 
 bool SqliteHitLogStore::commit() {
-    if (execute(db_, "COMMIT")) return true;
+    const auto result = sqlite_detail::commit(db_);
+    if (result == CommitResult::Committed) return true;
+    if (result == CommitResult::Busy) return false;  // The transaction rolls back.
     // An I/O error at COMMIT may occur after the journal was removed. Disable
     // this instance rather than retry a possibly committed block with a new ID.
     healthy_ = false;

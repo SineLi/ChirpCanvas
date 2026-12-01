@@ -6,6 +6,7 @@
 
 namespace chirp {
 using sqlite_detail::execute;
+using sqlite_detail::CommitResult;
 using sqlite_detail::Statement;
 using sqlite_detail::Transaction;
 
@@ -69,7 +70,9 @@ bool SqliteConfigStore::change(std::uint8_t id, const char* sql, const std::uint
         if (!statement.bind(1, id) || (bytes && !statement.bind_blob(2, bytes, size)) ||
             statement.step() != SQLITE_DONE) return false;
     }
-    if (execute(db_, "COMMIT")) return true;
+    const auto result = sqlite_detail::commit(db_);
+    if (result == CommitResult::Committed) return true;
+    if (result == CommitResult::Busy) return false;  // The transaction rolls back.
     // A failed COMMIT can have an uncertain durability result. Fail closed
     // until the next boot can recover the database and read the real state.
     healthy_ = false;

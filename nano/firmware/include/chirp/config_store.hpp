@@ -36,7 +36,9 @@ public:
     bool read(std::uint8_t id, std::uint8_t* out, std::size_t capacity, std::size_t& size) {
         return read_record(id, out, capacity, size) == ConfigReadStatus::Found;
     }
-    // Commit atomically and durably. Failure leaves the previous record intact.
+    // Return true after a durable, atomic commit. A definite failure leaves
+    // the previous value intact. If durability is uncertain, report reads as
+    // Unavailable until the backing store can recover its state.
     virtual bool write(std::uint8_t id, const std::uint8_t* bytes, std::size_t size) = 0;
     virtual bool remove(std::uint8_t id) = 0;
 };
