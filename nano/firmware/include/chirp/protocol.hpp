@@ -29,7 +29,9 @@ enum class MsgType : std::uint8_t {
     SetTimezone = 8,      // body: offset i32
     GetPlan = 9,
     SetPlan = 10,         // body: enabled u8, mode u8, count u8, segments 4*count
-    ReadLogPage = 11,     // body: generation u64, next_seq u64, max u8
+    ReadLogPage = 11,     // V1 summary body: generation u64, next_seq u64, max u8
+    GetHitLogBounds = 12, // V2: empty request, Protobuf bounds response
+    ReadHitLogPage = 13,  // V2: Protobuf request and response
 };
 
 enum class MsgStatus : std::uint8_t {
@@ -50,7 +52,7 @@ struct DeviceInfoBody {
     char firmware_version[kFirmwareVersionBytes]{};
     std::uint16_t protocol_version = 1;    // draft schema version
     std::uint16_t catalog_version = 1;
-    std::uint32_t capabilities = 0;        // bit0: log paging, bit1: timezone draft
+    std::uint32_t capabilities = 0;        // bit0: summaries, bit1: timezone, bit2: hit windows
 };
 
 struct StatusBody {

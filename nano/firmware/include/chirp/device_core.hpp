@@ -4,6 +4,7 @@
 #include "chirp/device_time.hpp"
 #include "chirp/detection_log.hpp"
 #include "chirp/fuzzy_clock.hpp"
+#include "chirp/hit_log.hpp"
 #include "chirp/location.hpp"
 #include "chirp/recognition_plan.hpp"
 #include "chirp/refresh_scheduler.hpp"
@@ -37,7 +38,8 @@ class DeviceCore {
 public:
     DeviceCore(ConfigStore& store, EventStorage& events,
                const DeviceCoreDefaults& defaults = {},
-               const DetectionLogLimits& log_limits = {});
+               const DetectionLogLimits& log_limits = {}, HitLogRecorder* hit_log = nullptr,
+               HitLogFormat hit_log_format = {});
 
     // Restores persisted config, opens the log generation and schedules the
     // initial refresh. `now` starts the device monotonic timeline.
@@ -49,9 +51,11 @@ public:
     bool set_inference_ready(bool ready);  // REC-03 readiness, test/board injected
 
     // One audio window the upstream policy has confirmed. Gated by the plan
-    // (REC-01): inactive states drop the hit and report why.
+    // (REC-01): inactive states drop the hit. Board adapters can pass
+    // the subsecond part from the captured window end timestamp.
     bool on_window_confirmed(const SpeciesId* confirmed, std::size_t count, MonotonicMs now,
-                             UtcSeconds window_end_utc, bool time_valid);
+                             UtcSeconds window_end_utc, bool time_valid,
+                             std::uint16_t window_end_subsecond_ms = 0);
 
     // --- periodic service ---
     std::optional<RefreshRequest> tick(MonotonicMs now);
@@ -70,6 +74,7 @@ public:
     LocationService& location() { return location_; }
     PlanService& plan() { return plan_; }
     DetectionLog& log() { return log_; }
+    HitLogRecorder* hit_log() { return hit_log_; }
     RefreshScheduler& refresh() { return refresh_; }
 
 private:
@@ -85,6 +90,8 @@ private:
     DetectionLog log_;
     RefreshScheduler refresh_;
     DeviceCoreDefaults defaults_{};
+    HitLogRecorder* hit_log_;
+    HitLogFormat hit_log_format_;
 
     // Persistent desired-revision counters: the scheduler compares these
     // against what was last committed, so they only ever move when content

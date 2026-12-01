@@ -1,5 +1,9 @@
 #include "chirp/session.hpp"
 
+#ifdef CHIRP_HAS_HIT_LOG_SQLITE
+#include "chirp/hit_log_protocol.hpp"
+#endif
+
 #include <algorithm>
 #include <cstring>
 
@@ -59,6 +63,12 @@ Message DeviceSession::handle(const Message& request) {
             info.protocol_version = kProtocolVersionDraft;
             info.catalog_version = kCatalogVersion;
             info.capabilities = kCapabilityLogPaging | kCapabilityTimezoneDraft;
+#ifdef CHIRP_HAS_HIT_LOG_SQLITE
+            if (core_.hit_log()) {
+                info.protocol_version = 2;
+                info.capabilities |= kCapabilityHitWindows;
+            }
+#endif
             if (!encode_device_info(info, body)) return reply(request, MsgStatus::BadRequest);
             return reply(request, MsgStatus::Ok, body);
         }
@@ -151,6 +161,16 @@ Message DeviceSession::handle(const Message& request) {
             }
             if (!core_.plan().replace(plan)) return reply(request, MsgStatus::PersistenceFailed);
             return reply(request, MsgStatus::Ok);
+        }
+        case MsgType::GetHitLogBounds:
+        case MsgType::ReadHitLogPage: {
+#ifdef CHIRP_HAS_HIT_LOG_SQLITE
+            if (reset_.reset_pending()) return reply(request, MsgStatus::ResetPending);
+            if (!authorized()) return reply(request, MsgStatus::Unauthorized);
+            auto* recorder = core_.hit_log();
+            if (recorder) return handle_hit_log_request(request, recorder->store());
+#endif
+            return reply(request, MsgStatus::BadRequest);
         }
         case MsgType::ReadLogPage: {
             if (!authorized()) return reply(request, MsgStatus::Unauthorized);

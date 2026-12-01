@@ -1,15 +1,26 @@
 #include "chirp/factory_reset.hpp"
 
+#include "chirp/device_core.hpp"
+
 namespace chirp {
 namespace {
 constexpr std::uint8_t kStateVersion = 1;
 }  // namespace
 
 FactoryResetService::FactoryResetService(ConfigStore& store, DetectionLog& log,
+                                         BindingService& binding, const FactoryResetConfig& config)
+    : FactoryResetService(store, log, binding, config, nullptr) {}
+
+FactoryResetService::FactoryResetService(ConfigStore& store, DeviceCore& core,
+                                         BindingService& binding, const FactoryResetConfig& config)
+    : FactoryResetService(store, core.log(), binding, config, core.hit_log()) {}
+
+FactoryResetService::FactoryResetService(ConfigStore& store, DetectionLog& log,
                                          BindingService& binding,
-                                         const FactoryResetConfig& config)
-    : store_(store), log_(log), binding_(binding), config_(config) {
+                                         const FactoryResetConfig& config, HitLogRecorder* hit_log)
+    : store_(store), log_(log), binding_(binding), config_(config), hit_log_(hit_log) {
     load_stage();
+    if (hit_log_) hit_log_->set_reset_pending(reset_pending());
 }
 
 void FactoryResetService::load_stage() {
@@ -63,12 +74,16 @@ bool FactoryResetService::feed_button(MonotonicMs now, bool pressed) {
 
     press_reported_ = true;
     stage_ = ResetStage::ClearingBinding;
+    if (hit_log_) hit_log_->set_reset_pending(true);
     intent_saved_ = save_stage(stage_);
     return true;
 }
 
 bool FactoryResetService::run_pending_reset(MonotonicMs) {
-    if (stage_ == ResetStage::JournalUnavailable) load_stage();
+    if (stage_ == ResetStage::JournalUnavailable) {
+        load_stage();
+        if (hit_log_) hit_log_->set_reset_pending(reset_pending());
+    }
     if (stage_ == ResetStage::JournalUnavailable) return false;
     if (stage_ == ResetStage::Done || stage_ == ResetStage::Idle) {
         // Nothing pending (Done is folded back to Idle once observed).
@@ -91,6 +106,7 @@ bool FactoryResetService::run_pending_reset(MonotonicMs) {
     // land, so failure keeps the stage pending and the whole reset redoes on
     // the next run (an extra generation bump from redoing is harmless).
     if (stage_ == ResetStage::ResettingLog) {
+        if (hit_log_ && !hit_log_->reset_generation()) return false;
         if (!log_.reset_generation()) return false;
         if (!save_stage(ResetStage::Done)) return false;
         stage_ = ResetStage::Done;
@@ -103,5 +119,6 @@ void FactoryResetService::finish() {
     stage_ = ResetStage::Idle;
     intent_saved_ = false;
     store_.remove(kRecResetState);  // best effort; absence reads as Idle
+    if (hit_log_) hit_log_->set_reset_pending(false);
 }
 }  // namespace chirp

@@ -6,6 +6,8 @@
 #include <cstdint>
 
 namespace chirp {
+class DeviceCore;
+class HitLogRecorder;
 // RST-01/RST-02: long-press factory reset clears ONLY recognition records and
 // pairing records — the log record area + generation (via DetectionLog), the
 // binding record, and (once hardware confirms) the BLE module's own pairing
@@ -34,6 +36,8 @@ class FactoryResetService {
 public:
     FactoryResetService(ConfigStore& store, DetectionLog& log, BindingService& binding,
                         const FactoryResetConfig& config = {});
+    FactoryResetService(ConfigStore& store, DeviceCore& core, BindingService& binding,
+                        const FactoryResetConfig& config = {});
 
     // Button input from the GPIO poller: `pressed` is the raw active level
     // (GPIO3_A1 low on the first board). Tracks debounce and the long-press
@@ -53,6 +57,8 @@ public:
     bool accepts_new_bindings() const { return !reset_pending(); }
 
 private:
+    FactoryResetService(ConfigStore& store, DetectionLog& log, BindingService& binding,
+                        const FactoryResetConfig& config, HitLogRecorder* hit_log);
     void load_stage();
     bool save_stage(ResetStage stage);
     void finish();
@@ -61,6 +67,7 @@ private:
     DetectionLog& log_;
     BindingService& binding_;
     FactoryResetConfig config_{};
+    HitLogRecorder* hit_log_;
     ResetStage stage_ = ResetStage::Idle;
     bool intent_saved_ = false;
     bool press_reported_ = false;

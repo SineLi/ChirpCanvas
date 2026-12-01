@@ -16,8 +16,10 @@ bool same_scene(const Selection& a, const Selection& b) noexcept {
 }  // namespace
 
 DeviceCore::DeviceCore(ConfigStore& store, EventStorage& events,
-                       const DeviceCoreDefaults& defaults, const DetectionLogLimits& log_limits)
-    : location_(store), plan_(store), log_(events, store, log_limits), defaults_(defaults) {}
+                       const DeviceCoreDefaults& defaults, const DetectionLogLimits& log_limits,
+                       HitLogRecorder* hit_log, HitLogFormat hit_log_format)
+    : location_(store), plan_(store), log_(events, store, log_limits), defaults_(defaults),
+      hit_log_(hit_log), hit_log_format_(hit_log_format) {}
 
 void DeviceCore::boot(MonotonicMs now, const std::array<AssetInfo, kSpeciesCount>& assets,
                       DeviceNow rtc) {
@@ -39,7 +41,7 @@ bool DeviceCore::sync_time(UtcSeconds utc) { return time_.apply_sync(utc); }
 
 bool DeviceCore::set_inference_ready(bool ready) {
     inference_ready_ = ready;
-    return true;
+    return ready || !hit_log_ || hit_log_->seal();
 }
 
 std::int32_t DeviceCore::tz_offset() const {
@@ -69,10 +71,19 @@ RecognitionState DeviceCore::recognition_state() const {
 
 bool DeviceCore::on_window_confirmed(const SpeciesId* confirmed, std::size_t count,
                                      MonotonicMs now, UtcSeconds window_end_utc,
-                                     bool time_valid) {
+                                     bool time_valid, std::uint16_t window_end_subsecond_ms) {
     time_.advance_to(now);
     if (recognition_state() != RecognitionState::Running) return false;
     if (tracker_observe(confirmed, count, now) != ObserveStatus::Accepted) return false;
+    if (hit_log_) {
+        std::optional<std::uint64_t> utc_ms;
+        if (time_valid) {
+            if (window_end_utc < 0 || window_end_utc > (INT64_MAX - 999) / 1000 ||
+                window_end_subsecond_ms >= 1000) return false;
+            utc_ms = static_cast<std::uint64_t>(window_end_utc) * 1000 + window_end_subsecond_ms;
+        }
+        return hit_log_->capture(confirmed, count, {now, utc_ms, time_.sync_count()}, hit_log_format_);
+    }
     bool logged = true;
     for (std::size_t i = 0; i < count; ++i) {
         if (!log_.add_hit(confirmed[i], window_end_utc, time_valid, now)) logged = false;
@@ -130,6 +141,10 @@ const ViewRevision& DeviceCore::compute_desired(MonotonicMs now) {
 std::optional<RefreshRequest> DeviceCore::tick(MonotonicMs now) {
     if (!booted_) return std::nullopt;
     time_.advance_to(now);
+    if (hit_log_) {
+        if (recognition_state() == RecognitionState::Running) hit_log_->close_due_block(now);
+        else hit_log_->seal();
+    }
     const auto request = refresh_.next(now, compute_desired(now));
     if (request) {
         pending_selection_ = tracker_select(now);
