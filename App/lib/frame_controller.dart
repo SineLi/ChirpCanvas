@@ -57,6 +57,7 @@ abstract class FrameController extends ChangeNotifier {
   FrameLocation? get location;
   DetectionLog get log;
   bool get isSyncing;
+  bool get canSyncHistory => isConnected;
   String syncLabel(DateTime now);
 
   /// 扫码和搜索在 pairingTransport 中完成绑定。此方法用于已配对相框的普通重连。

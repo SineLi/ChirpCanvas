@@ -15,13 +15,13 @@ class DetectionList extends StatelessWidget {
     required this.entries,
     required this.log,
     this.isSpeciesList = false,
-    this.newEventSequences = const {},
+    this.newEvents = const {},
   });
 
   final List<Detection> entries;
   final DetectionLog log;
   final bool isSpeciesList;
-  final Set<int> newEventSequences;
+  final Set<Detection> newEvents;
 
   @override
   Widget build(BuildContext context) {
@@ -73,7 +73,7 @@ class DetectionList extends StatelessWidget {
                     crossAxisAlignment: WrapCrossAlignment.center,
                     children: [
                       Text(entry.bird.label, style: nameStyle),
-                      if (newEventSequences.contains(entry.eventSeq))
+                      if (newEvents.contains(entry))
                         Badge(
                           backgroundColor: theme.colorScheme.tertiaryContainer,
                           textColor: theme.colorScheme.onTertiaryContainer,
@@ -82,7 +82,9 @@ class DetectionList extends StatelessWidget {
                     ],
                   ),
                   subtitle: Text(
-                    entry.bird.scientificName,
+                    entry.previousGeneration
+                        ? '${entry.bird.scientificName} · 旧日志世代'
+                        : entry.bird.scientificName,
                     style: scientificNameStyle,
                   ),
                   trailing: isSpeciesList
@@ -116,6 +118,9 @@ class DetectionList extends StatelessWidget {
           if (entry.endedAt case final end? when entry.timeValid)
             '结束于 ${_recordTimestamp(end)}',
           if (entry.hitCount case final count?) '命中 $count 个识别窗口',
+          if (entry.logGeneration case final generation?
+              when entry.previousGeneration)
+            '旧日志世代 $generation',
         ];
         return SafeArea(
           top: false,

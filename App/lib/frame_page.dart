@@ -424,7 +424,9 @@ class _FrameOverviewCard extends StatelessWidget {
                   ),
                   if (frame.isConnected)
                     TextButton.icon(
-                      onPressed: frame.isSyncing ? null : frame.syncHistory,
+                      onPressed: frame.isSyncing || !frame.canSyncHistory
+                          ? null
+                          : frame.syncHistory,
                       icon: const Icon(Icons.sync_rounded, size: 18),
                       label: const Text('手动同步'),
                     )

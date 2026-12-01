@@ -72,15 +72,12 @@ class _HomePageState extends State<HomePage> {
     final visible = selectedHour == null
         ? today
         : today
-              .where(
-                (entry) =>
-                    entry.timeValid &&
-                    hourBandStart(entry.time.hour) == selectedHour,
-              )
+              .where((entry) => hourBandStart(entry.time.hour) == selectedHour)
               .toList();
     final newBirds = {
       for (final first in frame.log.firstBySpecies.values)
-        if (DateUtils.isSameDay(first.time, _now)) first.bird,
+        if (first.timeValid && DateUtils.isSameDay(first.time, _now))
+          first.bird,
     };
     final newEntries = <BirdSpecies, Detection>{};
     for (final entry in visible) {
@@ -100,7 +97,7 @@ class _HomePageState extends State<HomePage> {
     return RefreshIndicator(
       onRefresh: frame.syncHistory,
       notificationPredicate: (notification) =>
-          notification.depth == 0 && frame.isConnected,
+          notification.depth == 0 && frame.canSyncHistory,
       child: CustomScrollView(
         scrollBehavior: ScrollConfiguration.of(context).copyWith(
           dragDevices: {
@@ -158,9 +155,7 @@ class _HomePageState extends State<HomePage> {
               bottom: 0,
               children: [
                 DetectionDistribution(
-                  todayEntries: today
-                      .where((entry) => entry.timeValid)
-                      .toList(),
+                  todayEntries: today,
                   now: _now,
                   selectedHour: selectedHour,
                   onHourSelected: _selectHour,
@@ -196,7 +191,9 @@ class _HomePageState extends State<HomePage> {
                       if (frame.isConnected &&
                           MediaQuery.sizeOf(context).width >= 800)
                         TextButton(
-                          onPressed: frame.isSyncing ? null : frame.syncHistory,
+                          onPressed: frame.isSyncing || !frame.canSyncHistory
+                              ? null
+                              : frame.syncHistory,
                           child: const Text('同步记录'),
                         ),
                       TextButton(
@@ -231,9 +228,7 @@ class _HomePageState extends State<HomePage> {
               sliver: DetectionList(
                 entries: visible,
                 log: frame.log,
-                newEventSequences: newEntries.values
-                    .map((entry) => entry.eventSeq)
-                    .toSet(),
+                newEvents: newEntries.values.toSet(),
               ),
             ),
           const SliverToBoxAdapter(child: SizedBox(height: 24)),

@@ -17,6 +17,7 @@ dependencies:
       url: https://gitcode.com/CPF-Flutter/flutter_packages.git
       ref: shared_preferences-v2.5.3-ohos-1.0.0
       path: packages/shared_preferences/shared_preferences
+  sqflite: ^2.4.2
   url_launcher: ^6.3.3
   web: ^1.1.1
   webview_flutter:
@@ -29,6 +30,7 @@ dev_dependencies:
   flutter_test:
     sdk: flutter
   flutter_lints: ^6.0.0
+  sqflite_common_ffi: ^2.4.0
 
 flutter:
   uses-material-design: true

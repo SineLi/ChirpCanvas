@@ -8,10 +8,21 @@ import 'frame_controller.dart';
 import 'frame_dates.dart';
 import 'frame_location.dart';
 import 'frame_pairing.dart';
+import 'hit_log_projection.dart';
+import 'hit_log_sync.dart';
 import 'web_bluetooth.dart';
 
 /// 在没有连板时提供可操作的相框状态与固定历史样例。
 class DemoFrame extends FrameController {
+  DemoFrame({HitLogSynchronizer? historySync, bool historyUnavailable = false})
+    : _historySync = historySync,
+      _historyUnavailable = historyUnavailable;
+
+  final HitLogSynchronizer? _historySync;
+  final bool _historyUnavailable;
+  int _connectionRevision = 0;
+  Future<void>? _hitSyncInProgress;
+
   @override
   late final pairingTransport = DemoFramePairingTransport(
     onPaired: () {
@@ -86,7 +97,9 @@ class DemoFrame extends FrameController {
   DateTime? lastTimeSyncedAt = DateTime.now();
   bool _syncInterrupted = false;
   @override
-  DetectionLog log = DetectionLog(_availableSamples());
+  late DetectionLog log = _hasDemoSummaries
+      ? DetectionLog(_availableSamples())
+      : DetectionLog.empty;
 
   @override
   String get name => demoName;
@@ -94,14 +107,17 @@ class DemoFrame extends FrameController {
   String get firmwareVersion => demoFirmwareVersion;
   Timer? _syncTimer;
   Completer<void>? _syncCompletion;
-  DateTime? _lastSyncedAt = DateTime.now();
+  late DateTime? _lastSyncedAt = _hasDemoSummaries ? DateTime.now() : null;
   late List<RecognitionWindow> _recognitionWindows = const [];
   late RecognitionScheduleMode _recognitionScheduleMode =
       RecognitionScheduleMode.pauseWithin;
   late bool _recognitionStopped = false;
 
   @override
-  bool get isSyncing => _syncTimer != null;
+  bool get isSyncing => _syncTimer != null || _hitSyncInProgress != null;
+  @override
+  bool get canSyncHistory => isConnected && !_historyUnavailable;
+  bool get _hasDemoSummaries => _historySync == null && !_historyUnavailable;
 
   @override
   List<RecognitionWindow> get recognitionWindows => _recognitionWindows;
@@ -178,6 +194,7 @@ class DemoFrame extends FrameController {
 
   @override
   String syncLabel(DateTime now) {
+    if (_historyUnavailable) return '本地记录不可用';
     if (isSyncing) return '同步中';
     if (_syncInterrupted) return '同步未完成';
     final last = _lastSyncedAt;
@@ -190,7 +207,8 @@ class DemoFrame extends FrameController {
   Future<void> reconnect() async => connect();
 
   void connect() {
-    if (connection == FrameConnection.unpaired) {
+    _connectionRevision++;
+    if (connection == FrameConnection.unpaired && _hasDemoSummaries) {
       log = DetectionLog(_availableSamples());
       _lastSyncedAt = DateTime.now();
     }
@@ -201,6 +219,7 @@ class DemoFrame extends FrameController {
   }
 
   void disconnect({bool pairingRejected = false}) {
+    _connectionRevision++;
     _syncInterrupted = _syncInterrupted || isSyncing;
     _cancelSync();
     connection = pairingRejected
@@ -211,7 +230,17 @@ class DemoFrame extends FrameController {
 
   @override
   Future<void> syncHistory() async {
-    if (!isConnected) return;
+    if (!canSyncHistory) return;
+    if (_historySync case final historySync?) {
+      if (_hitSyncInProgress case final pending?) return pending;
+      _syncInterrupted = false;
+      final pending = _hitSyncInProgress = _syncHitLog(
+        historySync,
+        _connectionRevision,
+      );
+      notifyListeners();
+      return pending;
+    }
     if (_syncCompletion case final pending?) return pending.future;
     _syncInterrupted = false;
     final completion = _syncCompletion = Completer<void>();
@@ -225,6 +254,47 @@ class DemoFrame extends FrameController {
     return completion.future;
   }
 
+  /// 启动时先读本地历史，断开状态下也能浏览；用户同步时再联系相框。
+  Future<void> restoreHitLog() async {
+    final historySync = _historySync;
+    if (historySync == null || _disposed) return;
+    try {
+      final stored = await historySync.store.readLog(historySync.deviceId);
+      if (_disposed) return;
+      log = projectHitLog(stored);
+      notifyListeners();
+    } catch (error) {
+      _syncInterrupted = true;
+      if (!_disposed) notifyListeners();
+      debugPrint('读取本地识别记录失败: $error');
+    }
+  }
+
+  Future<void> _syncHitLog(HitLogSynchronizer sync, int revision) async {
+    BigInt? publishedGeneration;
+    bool sessionIsCurrent() =>
+        !_disposed && isConnected && revision == _connectionRevision;
+    try {
+      await sync.sync(
+        sessionIsCurrent: sessionIsCurrent,
+        onPageCommitted: (generation) async {
+          // 首次或刚切换世代时，第一整页可见。剩余页一起刷新，避免反复重算历史。
+          if (publishedGeneration == generation) return;
+          publishedGeneration = generation;
+          await restoreHitLog();
+        },
+      );
+      if (sessionIsCurrent()) _lastSyncedAt = DateTime.now();
+    } catch (error) {
+      _syncInterrupted = true;
+      debugPrint('识别记录同步未完成: $error');
+    } finally {
+      await restoreHitLog();
+      _hitSyncInProgress = null;
+      if (!_disposed) notifyListeners();
+    }
+  }
+
   @override
   void setLocation(FrameLocation? value) {
     if (!isConnected || location == value) return;
@@ -233,13 +303,16 @@ class DemoFrame extends FrameController {
   }
 
   void preview({required bool paired, FrameLocation? savedLocation}) {
+    _connectionRevision++;
     _cancelSync();
     connection = paired ? FrameConnection.connected : FrameConnection.unpaired;
     location = paired ? savedLocation : null;
     lastTimeSyncedAt = paired ? DateTime.now() : null;
     _syncInterrupted = false;
-    log = paired ? DetectionLog(_availableSamples()) : DetectionLog.empty;
-    _lastSyncedAt = paired ? DateTime.now() : null;
+    if (_hasDemoSummaries) {
+      log = paired ? DetectionLog(_availableSamples()) : DetectionLog.empty;
+      _lastSyncedAt = paired ? DateTime.now() : null;
+    }
     if (!paired) {
       _recognitionWindows = const [];
       _recognitionScheduleMode = RecognitionScheduleMode.pauseWithin;

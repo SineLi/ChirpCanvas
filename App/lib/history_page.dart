@@ -171,12 +171,17 @@ class _HistoryPageState extends State<HistoryPage>
                 .toList();
       if (entries.isNotEmpty) days[day.key] = entries;
     }
+    // 无可信 UTC 的记录只参加鸟种搜索，独立于按日期筛选的结果。
+    final unconfirmed = log.unconfirmed
+        .where((entry) => _matches(entry.bird, normalizedQuery))
+        .toList();
+    final hasResults = days.isNotEmpty || unconfirmed.isNotEmpty;
     final custom = _custom;
 
     return _historyScroll(context, 'history-log', [
       SliverToBoxAdapter(
         child: PageContent(
-          bottom: days.isEmpty ? 24 : 12,
+          bottom: hasResults ? 12 : 24,
           children: [
             _searchField(
               context,
@@ -207,12 +212,16 @@ class _HistoryPageState extends State<HistoryPage>
                 ),
               ],
             ),
-            if (days.isEmpty) ...[
+            if (!hasResults) ...[
               const SizedBox(height: 12),
               Card.outlined(
                 child: ListTile(
                   leading: const Icon(Icons.search_off),
-                  title: Text(log.days.isEmpty ? '暂无同步的识别记录' : '没有符合条件的记录'),
+                  title: Text(
+                    log.days.isEmpty && log.unconfirmed.isEmpty
+                        ? '暂无同步的识别记录'
+                        : '没有符合条件的记录',
+                  ),
                 ),
               ),
             ],
@@ -236,7 +245,20 @@ class _HistoryPageState extends State<HistoryPage>
         ),
         const SliverToBoxAdapter(child: SizedBox(height: 16)),
       ],
-      if (days.isNotEmpty) const SliverToBoxAdapter(child: SizedBox(height: 8)),
+      if (unconfirmed.isNotEmpty) ...[
+        PageSliver(
+          sliver: SliverToBoxAdapter(
+            child: Padding(
+              padding: const EdgeInsets.fromLTRB(4, 0, 4, 4),
+              child: Text('时间未确认', style: theme.textTheme.titleSmall),
+            ),
+          ),
+        ),
+        PageSliver(
+          sliver: DetectionList(entries: unconfirmed, log: log),
+        ),
+      ],
+      if (hasResults) const SliverToBoxAdapter(child: SizedBox(height: 8)),
     ]);
   }
 

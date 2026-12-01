@@ -122,7 +122,7 @@ void main() {
     expect(tester.takeException(), isNull);
   });
 
-  testWidgets('hourly filter excludes entries with invalid time', (
+  testWidgets('today and hourly views exclude entries with invalid time', (
     tester,
   ) async {
     final now = DateTime.now();
@@ -159,7 +159,7 @@ void main() {
         ),
       ),
     );
-    expect(find.text('时间未确认'), findsOneWidget);
+    expect(find.text('时间未确认'), findsNothing);
     final semantics = tester.ensureSemantics();
     await tester.tap(find.bySemanticsLabel('${formatHourRange(band)} 识别记录'));
     await tester.pumpAndSettle();

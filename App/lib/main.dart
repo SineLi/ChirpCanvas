@@ -1,18 +1,25 @@
+import 'dart:async';
+
 import 'package:flutter/foundation.dart';
 import 'package:flutter/material.dart';
 import 'package:flutter_localizations/flutter_localizations.dart';
 import 'package:mobile_scanner/mobile_scanner.dart';
 import 'package:shared_preferences/shared_preferences.dart';
+import 'package:sqflite/sqflite.dart';
 
 import 'demo_data.dart';
 import 'frame_controller.dart';
 import 'frame_location.dart';
 import 'frame_page.dart';
 import 'history_page.dart';
+import 'hit_log_protocol.dart';
+import 'hit_log_store.dart';
+import 'hit_log_sync.dart';
 import 'home_page.dart';
 import 'network_access.dart';
 import 'onboarding_page.dart';
 import 'privacy_policy.dart';
+import 'simulated_hit_log.dart';
 
 const _networkPreferenceKey = 'allow_app_network';
 const _privacyVersionKey = 'accepted_privacy_policy_version';
@@ -35,7 +42,17 @@ Future<void> main() async {
   } catch (_) {
     // The onboarding choices can still be applied to this session.
   }
-  runApp(ChirpCanvasApp(preferences: preferences));
+  CreateFrameController? createFrame;
+  if (!kIsWeb && defaultTargetPlatform == TargetPlatform.android) {
+    HitLogStore? store;
+    try {
+      store = await HitLogStore.open(databaseFactory, 'chirpcanvas_hit_log.db');
+    } catch (error) {
+      debugPrint('打开本地识别记录失败: $error');
+    }
+    createFrame = _makeAndroidDemoController(store);
+  }
+  runApp(ChirpCanvasApp(preferences: preferences, createFrame: createFrame));
 }
 
 const _destinations = [
@@ -256,6 +273,38 @@ DemoFrame _createDemoFrame({
   required FrameLocation? savedLocation,
 }) =>
     DemoFrame()..preview(paired: initiallyPaired, savedLocation: savedLocation);
+
+/// Android 先用模拟相框验证 V2 消息和 SQLite 缓存。
+CreateFrameController _makeAndroidDemoController(HitLogStore? store) =>
+    ({required initiallyPaired, required savedLocation}) {
+      final simulatedDevice = SimulatedHitLog(
+        generation: BigInt.one,
+        blocks: simulatedRecentBlocks(DateTime.now()),
+        latency: const Duration(milliseconds: 45),
+      );
+      final logSupport = frameLogSupport(
+        SimulatedHitLog.protocolVersion,
+        SimulatedHitLog.capabilities,
+      );
+      late final DemoFrame frame;
+      final history = store != null && logSupport == FrameLogSupport.hitWindows
+          ? HitLogSynchronizer(
+              deviceId: DemoFramePairingTransport.candidate.id,
+              client: HitLogProtocolClient((request) async {
+                if (!frame.isConnected) throw const SimulatedHitLogLinkLost();
+                simulatedDevice.blocks = simulatedRecentBlocks(DateTime.now());
+                final response = await simulatedDevice.exchange(request);
+                if (!frame.isConnected) throw const SimulatedHitLogLinkLost();
+                return response;
+              }),
+              store: store,
+            )
+          : null;
+      frame = DemoFrame(historySync: history, historyUnavailable: store == null)
+        ..preview(paired: initiallyPaired, savedLocation: savedLocation);
+      unawaited(frame.restoreHitLog());
+      return frame;
+    };
 
 enum _DemoAction { paired, unpaired, disconnected, pairingError, onboarding }
 
