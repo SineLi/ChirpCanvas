@@ -160,10 +160,11 @@ Message DeviceSession::handle(const Message& request) {
             }
             // Clamp to the on-wire page capacity so any syntactically valid
             // request truncates instead of failing encode (review P2).
-            page_request.max_events = static_cast<std::uint8_t>(
-                std::min<std::size_t>(page_request.max_events, kMaxPageEventsOnWire));
+            const std::size_t requested = page_request.max_events == 0 ? kMaxPageEventsOnWire
+                                                                       : page_request.max_events;
+            const std::size_t page_limit = std::min(requested, kMaxPageEventsOnWire);
             const LogCursor cursor{page_request.generation, page_request.next_seq};
-            const auto page = core_.log().read_page(cursor, page_request.max_events);
+            auto page = core_.log().read_page(cursor, page_limit);
             LogPageResponseBody response;
             response.generation = page.generation;
             response.next_cursor = page.next_cursor;

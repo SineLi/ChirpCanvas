@@ -38,16 +38,16 @@ void detection_log_module() {
     CHECK(page.events[0].revision == 1 && page.events[0].species_id == 7);
     CHECK(page.events[0].started_at_utc == 1000 && page.events[0].ended_at_utc == 1060);
     CHECK(page.events[1].event_seq == 2);
-    CHECK(page.has_more && page.next_cursor == 3);
+    CHECK(page.has_more && page.next_cursor == 4);
 
     // Repeated page read is stable: same cursor, same events (client dedupes).
     const auto repeated = log.read_page(begin, 2);
-    CHECK(repeated.status == chirp::LogPageStatus::Ok && repeated.next_cursor == 3);
+    CHECK(repeated.status == chirp::LogPageStatus::Ok && repeated.next_cursor == 4);
     CHECK(repeated.events[1].event_seq == page.events[1].event_seq);
-    const auto tail = log.read_page({log.generation(), 3}, 2);
+    const auto tail = log.read_page({log.generation(), page.next_cursor}, 2);
     CHECK(tail.events.size() == 2 && !tail.has_more);
     CHECK(tail.events[1].time_valid == false);
-    const auto drained = log.read_page({log.generation(), 5}, 2);
+    const auto drained = log.read_page({log.generation(), tail.next_cursor}, 2);
     CHECK(drained.status == chirp::LogPageStatus::Ok && drained.events.empty() && !drained.has_more);
 
     // Checkpoint + "reboot": the next instance resumes seq numbers. Unconfirmed
@@ -56,11 +56,15 @@ void detection_log_module() {
     CHECK(log.checkpoint());
     chirp::DetectionLog rebooted(storage, store, limits);
     CHECK(rebooted.generation() == log.generation());
+    store.fail_next_read = true;
+    chirp::DetectionLog unreadable(storage, store, limits);
+    CHECK(unreadable.read_page(begin, 2).status == chirp::LogPageStatus::TemporarilyUnavailable);
+    CHECK(!unreadable.checkpoint());
     CHECK(rebooted.add_hit(9, 1600, false, 1600));
     CHECK(rebooted.last_seq() == log.last_seq() + 1);
     const auto history = rebooted.read_page(begin, 2);
     CHECK(history.events.size() == 2 && history.events[0].event_seq == 1);
-    const auto merged_page = rebooted.read_page({rebooted.generation(), 4}, 2);
+    const auto merged_page = rebooted.read_page({rebooted.generation(), 5}, 2);
     CHECK(merged_page.events.size() == 2);
     CHECK(merged_page.events[0].event_seq == 4 && merged_page.events[0].hit_count == 1);
     CHECK(merged_page.events[0].revision == 0 && !merged_page.events[0].time_valid);
@@ -128,19 +132,19 @@ void detection_log_module() {
 }
 
 void detection_log_recovery() {
-    // Byte-cap eviction path (review P3-6a): records are 44 bytes, so a 100 B
+    // Byte-cap eviction path (review P3-6a): records are 60 bytes, so a 120 B
     // cap holds two records and evicts the oldest on the third hit.
     chirp::MemoryEventStorage storage;
     chirp::MemoryConfigStore store;
     chirp::DetectionLogLimits limits;
     limits.max_events = 4096;
-    limits.max_bytes = 100;
+    limits.max_bytes = 120;
     chirp::DetectionLog log(storage, store, limits);
     CHECK(log.add_hit(1, 10, true, 10));
     CHECK(log.add_hit(2, 20, true, 20));
     CHECK(log.retained() == 2);
     const chirp::LogCursor stale{log.generation(), 1};
-    CHECK(log.add_hit(3, 30, true, 30));  // 132 B > cap: oldest evicted
+    CHECK(log.add_hit(3, 30, true, 30));  // 180 B > cap: oldest evicted
     CHECK(log.retained() == 2 && log.min_seq() == 2);
     const auto expired = log.read_page(stale, 4);
     CHECK(expired.status == chirp::LogPageStatus::CursorExpired);
@@ -188,11 +192,70 @@ void detection_log_recovery() {
     CHECK(after.generation() == flaky.generation() + 1);
     CHECK(after.retained() == 2 && after.last_seq() == 2);
 }
+void sync_legacy_event_after_upgrade() {
+    chirp::MemoryEventStorage storage;
+    chirp::MemoryConfigStore store;
+
+    // A v1 snapshot already synced under (generation 3, event ID 1).
+    std::uint8_t old_event[44]{};
+    chirp::put_u64(old_event, 1);
+    chirp::put_u64(old_event + 8, 1000);
+    chirp::put_u64(old_event + 16, 1000);
+    chirp::put_u16(old_event + 24, 7);
+    chirp::put_u16(old_event + 26, 1);
+    old_event[32] = 1;
+    chirp::put_u64(old_event + 36, 3);
+    CHECK(storage.append(old_event, sizeof(old_event)));
+
+    std::uint8_t old_state[25] = {1};
+    chirp::put_u64(old_state + 1, 3);
+    chirp::put_u64(old_state + 9, 1);
+    chirp::put_u64(old_state + 17, 1);
+    std::uint8_t raw[sizeof(old_state) + chirp::kConfigRecordOverhead];
+    CHECK(chirp::encode_record(old_state, sizeof(old_state), raw, sizeof(raw)) == sizeof(raw));
+    CHECK(store.write(chirp::kRecLogState, raw, sizeof(raw)));
+
+    chirp::DetectionLog upgraded(storage, store);
+    CHECK(upgraded.generation() == 3);
+    CHECK(upgraded.add_hit(7, 1001, true, 1000));
+    CHECK(storage.bytes() == 60);
+
+    chirp::DetectionLog after(storage, store);
+    const auto page = after.read_page({3, 2}, 1);
+    CHECK(page.events.size() == 1 && page.events[0].event_seq == 1);
+    CHECK(page.events[0].revision == 1 && page.events[0].hit_count == 2);
+    CHECK(page.next_cursor == 3);
+}
+
+void sync_renewed_event_after_reboot() {
+    chirp::MemoryEventStorage storage;
+    chirp::MemoryConfigStore store;
+    chirp::DetectionLog log(storage, store);
+    CHECK(log.add_hit(7, 1000, true, 1000));
+    const auto synced = log.read_page({log.generation(), 1}, 1);
+    CHECK(synced.events.size() == 1 && synced.next_cursor == 2);
+
+    CHECK(log.add_hit(8, 1001, true, 2000));
+    CHECK(log.add_hit(7, 1002, true, 3000));
+    // The revision is durable even though the checkpoint was not rewritten.
+    chirp::DetectionLog after(storage, store);
+    CHECK(after.generation() == log.generation());
+    const auto other = after.read_page({after.generation(), synced.next_cursor}, 1);
+    CHECK(other.has_more && other.events.size() == 1 && other.events[0].species_id == 8);
+    const auto renewed = after.read_page({after.generation(), other.next_cursor}, 1);
+    CHECK(!renewed.has_more && renewed.events.size() == 1);
+    CHECK(renewed.events[0].event_seq == synced.events[0].event_seq);
+    CHECK(renewed.events[0].revision == 1 && renewed.events[0].hit_count == 2);
+    CHECK(renewed.next_cursor == 4);
+    CHECK(after.read_page({after.generation(), renewed.next_cursor}, 1).events.empty());
+}
 }  // namespace
 
 int main() {
     detection_log_module();
     detection_log_recovery();
+    sync_legacy_event_after_upgrade();
+    sync_renewed_event_after_reboot();
     std::cout << "Log checks passed: " << checks << '\n';
     return 0;
 }

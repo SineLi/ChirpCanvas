@@ -24,13 +24,19 @@ enum ConfigRecord : std::uint8_t {
     kRecResetState = 6,
 };
 
+enum class ConfigReadStatus { Found, Missing, Unavailable };
+
 class ConfigStore {
 public:
     virtual ~ConfigStore() = default;
-    // Reads a record; false when absent or unreadable. `size` receives the
-    // actual byte count when it fits `capacity`.
-    virtual bool read(std::uint8_t id, std::uint8_t* out, std::size_t capacity,
-                      std::size_t& size) = 0;
+    // Missing means the record is known to be absent. Report I/O failure or
+    // an undersized buffer as Unavailable so callers can fail closed.
+    virtual ConfigReadStatus read_record(std::uint8_t id, std::uint8_t* out, std::size_t capacity,
+                                         std::size_t& size) = 0;
+    bool read(std::uint8_t id, std::uint8_t* out, std::size_t capacity, std::size_t& size) {
+        return read_record(id, out, capacity, size) == ConfigReadStatus::Found;
+    }
+    // Commit atomically and durably. Failure leaves the previous record intact.
     virtual bool write(std::uint8_t id, const std::uint8_t* bytes, std::size_t size) = 0;
     virtual bool remove(std::uint8_t id) = 0;
 };
@@ -40,11 +46,12 @@ public:
 // services can prove they keep the last valid state.
 class MemoryConfigStore final : public ConfigStore {
 public:
-    bool read(std::uint8_t id, std::uint8_t* out, std::size_t capacity,
-              std::size_t& size) override;
+    ConfigReadStatus read_record(std::uint8_t id, std::uint8_t* out, std::size_t capacity,
+                                 std::size_t& size) override;
     bool write(std::uint8_t id, const std::uint8_t* bytes, std::size_t size) override;
     bool remove(std::uint8_t id) override;
 
+    bool fail_next_read = false;
     bool fail_next_write = false;
 
 private:

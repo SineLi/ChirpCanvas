@@ -20,7 +20,7 @@ struct DetectionEventSummary {
     bool time_valid = false;           // false: client must not show a real date
 };
 
-// LOG-02: cursor is independent of wall times; it pins (generation, next seq).
+// LOG-02: next_seq is an inclusive change sequence, independent of event IDs.
 struct LogCursor {
     std::uint64_t generation = 0;
     std::uint64_t next_seq = 1;
@@ -36,9 +36,7 @@ enum class LogPageStatus : std::uint8_t {
 struct LogPage {
     LogPageStatus status = LogPageStatus::Ok;
     std::uint64_t generation = 0;
-    // Transfer-side scratch, clamped to page_max (64 * 44 B records).
-    // Draft-transport only: the board adapter (pending the NAND port) will
-    // switch this to a caller-provided fixed buffer at protocol freeze.
+    // Transfer-side scratch, bounded by the configured page size.
     std::vector<DetectionEventSummary> events;
     std::uint64_t next_cursor = 0;  // meaningful when status==Ok
     bool has_more = false;
@@ -52,14 +50,16 @@ class EventStorage {
 public:
     virtual ~EventStorage() = default;
     virtual bool append(const std::uint8_t* bytes, std::size_t size) = 0;
-    // In-place record replacement; keeps ordering and indexes stable.
+    // Atomic record replacement; keeps ordering and indexes stable.
+    // The size may grow when a legacy record is upgraded.
     virtual bool update(std::size_t index, const std::uint8_t* bytes, std::size_t size) = 0;
     virtual bool read(std::size_t index, std::uint8_t* out, std::size_t capacity,
                       std::size_t& size) = 0;
     virtual std::size_t count() const = 0;
     virtual std::size_t bytes() const = 0;
     virtual bool evict_oldest(std::size_t how_many) = 0;
-    virtual void clear() = 0;
+    // True only once the entire recognition record area is durably empty.
+    virtual bool clear() = 0;
 };
 
 // Host/test storage. Fail knobs model NAND trouble without touching business
@@ -73,11 +73,12 @@ public:
     std::size_t count() const override { return records_.size(); }
     std::size_t bytes() const override { return bytes_; }
     bool evict_oldest(std::size_t how_many) override;
-    void clear() override;
+    bool clear() override;
 
     bool fail_next_append = false;
     bool fail_next_read = false;
     bool fail_next_evict = false;
+    bool fail_next_clear = false;
 
 private:
     std::vector<std::vector<std::uint8_t>> records_;
@@ -101,8 +102,8 @@ public:
 
     // One confirmed detection window (the orchestrator's policy already
     // decided species validity; thresholds live outside this class).
-    // Returns false when persistence failed; the hit is then dropped rather
-    // than duplicated later.
+    // False reports a storage error. A checkpoint or eviction failure can
+    // occur after the record itself has committed.
     bool add_hit(std::uint16_t species_id, UtcSeconds window_end_utc, bool time_valid,
                  MonotonicMs monotonic_ms);
 
@@ -115,28 +116,25 @@ public:
     std::uint64_t min_seq() const noexcept;  // oldest retained event_seq
     std::size_t retained() const noexcept { return storage_.count(); }
     // Factory reset (RST-01/RST-02): wipe records + state, open a new
-    // generation, restart sequence numbers. Returns false only when the new
-    // checkpoint could not be persisted; callers must retry (redoing the
-    // reset is safe) so the old generation can never be silently reused
-    // (review P3: a lost checkpoint after a wipe would rebuild as generation 1).
+    // generation and restart sequence numbers. A failed erase or checkpoint
+    // leaves the reset pending so callers can retry before allowing rebind.
     bool reset_generation();
 
 private:
     struct OpenEvent {
         std::size_t index = 0;
-        std::uint16_t species = 0;
         UtcSeconds ended_utc = 0;
         MonotonicMs ended_monotonic = 0;
         bool time_valid = false;
         bool valid = false;
     };
 
-    bool load_state();
-    void rebuild_from_records();
-    void restore_open_events();
+    ConfigReadStatus load_state();
+    bool restore_records(bool has_checkpoint);
     bool write_state() const;
     bool evict_until_under_limits();
-    bool extend_or_append(const DetectionEventSummary& summary);
+    bool extend_event(OpenEvent& open, UtcSeconds utc, MonotonicMs now);
+    bool append_event(SpeciesId species, UtcSeconds utc, bool trusted, MonotonicMs now);
 
     EventStorage& storage_;
     ConfigStore& state_store_;
@@ -144,6 +142,9 @@ private:
     std::uint64_t generation_ = 1;
     std::uint64_t first_seq_ = 1;  // event_seq of storage index 0
     std::uint64_t last_seq_ = 0;
+    std::uint64_t last_change_seq_ = 0;
+    std::uint64_t first_change_seq_ = 1;  // pagination floor after FIFO eviction
+    bool storage_ready_ = true;
     std::array<OpenEvent, 256> open_{};  // per-species merge pointer
 };
 }  // namespace chirp

@@ -2,13 +2,18 @@
 #include "chirp/crc.hpp"
 
 namespace chirp {
-bool MemoryConfigStore::read(std::uint8_t id, std::uint8_t* out, std::size_t capacity,
-                             std::size_t& size) {
+ConfigReadStatus MemoryConfigStore::read_record(std::uint8_t id, std::uint8_t* out,
+                                                std::size_t capacity, std::size_t& size) {
+    if (fail_next_read) {
+        fail_next_read = false;
+        return ConfigReadStatus::Unavailable;
+    }
     const auto it = records_.find(id);
-    if (it == records_.end() || it->second.size() > capacity) return false;
+    if (it == records_.end()) return ConfigReadStatus::Missing;
+    if (it->second.size() > capacity) return ConfigReadStatus::Unavailable;
     for (std::size_t i = 0; i < it->second.size(); ++i) out[i] = it->second[i];
     size = it->second.size();
-    return true;
+    return ConfigReadStatus::Found;
 }
 
 bool MemoryConfigStore::write(std::uint8_t id, const std::uint8_t* bytes, std::size_t size) {

@@ -71,7 +71,7 @@ struct LocationBody {
 
 struct LogPageRequestBody {
     std::uint64_t generation = 0;
-    std::uint64_t next_seq = 1;
+    std::uint64_t next_seq = 1;  // inclusive change cursor, not event_seq
     std::uint8_t max_events = 16;
 };
 
