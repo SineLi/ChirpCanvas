@@ -1,0 +1,49 @@
+{
+  "schema": "chirpcanvas_rv1103_board_profile/1",
+  "board": {
+    "name": "Luckfox Pico Plus",
+    "soc": "RV1103",
+    "ram_mib": 64,
+    "kernel_release": "5.10.160",
+    "userspace_abi": "armhf/uClibc",
+    "boot_medium": "sd_card"
+  },
+  "boot": {
+    "env_partition": "mmcblk1p1",
+    "env_partition_name": "env",
+    "env_bytes": 32768,
+    "env_variable": "sys_bootargs",
+    "stock_env_sha256": "7527a77b6c5f7e7f95810bfddb182a97a89df4cbfb66af5a0386280199134084",
+    "stock_cma_argument": "rk_dma_heap_cma=24M",
+    "cma_argument": "rk_dma_heap_cma=36M",
+    "expected_cma_total_kib": 36864,
+    "verified_env_sha256": "4db58fb2c965b6319cc2703c80ed4549e968cc231b46bd169d0b51e6bc3d0e6c"
+  },
+  "npu": {
+    "stock_driver": {
+      "version": "0.9.2",
+      "sha256": "cdfd1efdad4894c4921e350a9bb26f60c0be2487fe2037294512eb28f5eb7b52",
+      "srcversion": "0BBC54BA6B23914910050C9"
+    },
+    "driver": {
+      "version": "0.9.8",
+      "source_archive": "business_baseline_archive_20261106/driver/compat_098_source",
+      "sdk_repository": "https://github.com/LuckfoxTECH/luckfox-pico",
+      "sdk_commit": "e2b0ffa22eb7cf158988d241b967a5583942d2ce",
+      "kernel_defconfig": "luckfox_rv1106_linux_defconfig",
+      "vermagic": "5.10.160 mod_unload ARMv7 thumb2 p2v8",
+      "tested_binary_sha256": "30cb76a6e23c174589d603e0be98999e15826d80c664d8aaec8d8f91abc3c8ee",
+      "loading": "temporary"
+    },
+    "runtime": {
+      "version": "2.5.0",
+      "archive_file": "runtime/armhf-uclibc/librknnmrt.so",
+      "sha256": "632d0e505ca9c9d3da7037107a7cbc6a593b9b36007cdce600377c529484947e"
+    },
+    "model_baseline": "inference_baseline.json"
+  },
+  "evidence": {
+    "verified_date": "2026-12-01",
+    "original_sd_image": "Luckfox_Pico_Plus_MicroSD_250607"
+  }
+}
