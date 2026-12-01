@@ -25,7 +25,12 @@ bool MemoryConfigStore::remove(std::uint8_t id) { return records_.erase(id) != 0
 
 std::size_t encode_record(const std::uint8_t* payload, std::size_t size,
                           std::uint8_t* out, std::size_t capacity) noexcept {
-    if (size > kMaxRecordBytes || capacity < size + kConfigRecordOverhead) return 0;
+    // kMaxRecordBytes bounds the TOTAL record (payload + trailer), matching
+    // the storage port's write cap (review P3-3).
+    if (size + kConfigRecordOverhead > kMaxRecordBytes ||
+        capacity < size + kConfigRecordOverhead) {
+        return 0;
+    }
     for (std::size_t i = 0; i < size; ++i) out[i] = payload[i];
     const std::uint16_t crc = crc16_ccitt(payload, size);
     out[size] = static_cast<std::uint8_t>(crc >> 8);

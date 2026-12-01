@@ -41,7 +41,9 @@ public:
     TimeValidity validity() const noexcept { return validity_; }
 
     // True after apply_sync moved the wall clock backwards relative to the
-    // previously trusted reading. Drives "do not fake sequence/elapsed" paths.
+    // previously trusted reading. Diagnostics only for now: event_seq is
+    // independent of wall time by construction, so no consumer is required
+    // (review P3-5); the flag exists for logging and future policy hooks.
     bool wall_regression() const noexcept { return regression_; }
     // Number of accepted syncs in this boot (diagnostics only).
     std::uint32_t sync_count() const noexcept { return syncs_; }

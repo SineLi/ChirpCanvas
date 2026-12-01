@@ -54,6 +54,9 @@ std::uint16_t DeviceCore::local_minute_of_day() const {
 }
 
 RecognitionState DeviceCore::recognition_state() const {
+    // Documented priority decision (review P3-4): an unready inference
+    // backend outranks the master switch, so the app sees "state unknown"
+    // rather than a confident 识别已停止 while the backend is down.
     if (!inference_ready_) return RecognitionState::Unavailable;
     const auto plan = plan_.read();
     if (!plan.enabled) return RecognitionState::Stopped;

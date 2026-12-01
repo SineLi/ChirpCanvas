@@ -101,8 +101,11 @@ SunTimes sun_times(int year, int month, int day, double latitude, double longitu
     times.available = true;
     times.sunrise_minute = static_cast<int>(std::lround(sunrise));
     times.sunset_minute = static_cast<int>(std::lround(sunset));
-    if (times.sunrise_minute < 0) times.sunrise_minute += 1440;
-    if (times.sunset_minute >= 1440) times.sunset_minute -= 1440;
+    // Full modulo wrap keeps the documented [0, 1440) contract even for
+    // extreme timezone/longitude combinations (review P3-2); the period
+    // bucket normalizes by rise anyway.
+    times.sunrise_minute = ((times.sunrise_minute % 1440) + 1440) % 1440;
+    times.sunset_minute = ((times.sunset_minute % 1440) + 1440) % 1440;
     return times;
 }
 
