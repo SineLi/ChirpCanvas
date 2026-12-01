@@ -22,13 +22,19 @@ def main() -> None:
     build = ROOT / "build" / ("linux-sanitizers" if args.sanitizers else "linux-direct")
     build.mkdir(parents=True, exist_ok=True)
     common = ["g++", "-std=c++17", "-Wall", "-Wextra", "-Wpedantic", "-Wconversion", "-Wshadow",
-              "-finput-charset=UTF-8", "-fexec-charset=UTF-8", "-Iinclude", "-Igenerated", "-g"]
+              "-finput-charset=UTF-8", "-fexec-charset=UTF-8", "-Iinclude", "-Igenerated",
+              "-Isrc/frontend", "-g"]
     if args.sanitizers:
         common += ["-fsanitize=address,undefined", "-fno-omit-frame-pointer"]
     sources = ["src/activity.cpp", "src/fuzzy_clock.cpp", "src/refresh_scheduler.cpp"]
     for main_file, name in [("tests/core_tests.cpp", "chirp_core_tests"), ("app/sim_main.cpp", "chirpcanvas_sim")]:
         run(common + sources + [main_file, "-o", str(build / name)])
         run([str(build / name)])
+    infer_sources = sources + ["src/inference_worker.cpp", "src/sha256.cpp"]
+    # -x c keeps the vendored frontend compiled as C (g++ would mangle its names).
+    run(common + infer_sources + ["-x", "c", "src/frontend/integer_frontend.c", "-x", "c++",
+                                  "tests/inference_tests.cpp", "-o", str(build / "chirp_inference_tests")])
+    run([str(build / "chirp_inference_tests")])
     run([sys.executable, "-m", "unittest", "discover", "-s", "tests", "-p", "test_*.py"])
     run([sys.executable, "scripts/validate_catalog.py"])
 
