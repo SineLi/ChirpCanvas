@@ -156,9 +156,11 @@ void device_core_orchestration() {
     CHECK(core.recognition_state() == chirp::RecognitionState::Running);
     CHECK(core.on_window_confirmed(one_hit, 1, 930000, wall_1000, true));
 
-    // Storage faults degrade logging, not the main loop.
+    // Storage faults degrade logging, not the main loop. Species 20 takes the
+    // append path (species 10 would only extend its open event in place).
     events.fail_next_append = true;
-    CHECK(!core.on_window_confirmed(one_hit, 1, 940000, wall_1000, true));
+    const chirp::SpeciesId fresh_hit[] = {20};
+    CHECK(!core.on_window_confirmed(fresh_hit, 1, 940000, wall_1000, true));
     CHECK(core.recognition_state() == chirp::RecognitionState::Running);
     CHECK(core.sync_time(chirp::from_civil(2026, 12, 2, 7 * 60 + 15, 8 * 3600)));
     const auto after_fault = core.tick(1200000);
