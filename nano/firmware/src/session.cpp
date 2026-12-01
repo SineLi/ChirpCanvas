@@ -82,6 +82,10 @@ Message DeviceSession::handle(const Message& request) {
             return reply(request, core_.sync_time(utc) ? MsgStatus::Ok : MsgStatus::InvalidValue);
         }
         case MsgType::GetLocation: {
+            // Protected data (§2.1): the stored position is home GPS, so only
+            // the bound owner reads it; device info/status stay pre-pairing
+            // for discovery (review P1).
+            if (!authorized()) return reply(request, MsgStatus::Unauthorized);
             LocationBody body_out;
             const auto location = core_.location().read();
             body_out.location_set = location.set ? 1 : 0;
@@ -98,8 +102,14 @@ Message DeviceSession::handle(const Message& request) {
             if (request.body.size() != 8) return reply(request, MsgStatus::BadRequest);
             const auto lat = static_cast<std::int32_t>(get_u32(request.body.data()));
             const auto lon = static_cast<std::int32_t>(get_u32(request.body.data() + 4));
-            if (!core_.location().set(lat / 1e7, lon / 1e7)) {
+            // Validate first so a bad value returns InvalidValue and only a
+            // storage failure returns PersistenceFailed (review P2).
+            if (lat < -kLatitudeE7Max || lat > kLatitudeE7Max || lon < -kLongitudeE7Max ||
+                lon > kLongitudeE7Max) {
                 return reply(request, MsgStatus::InvalidValue);
+            }
+            if (!core_.location().set(lat / 1e7, lon / 1e7)) {
+                return reply(request, MsgStatus::PersistenceFailed);
             }
             return reply(request, MsgStatus::Ok);
         }
@@ -112,12 +122,18 @@ Message DeviceSession::handle(const Message& request) {
             if (!authorized()) return reply(request, MsgStatus::Unauthorized);
             if (request.body.size() != 4) return reply(request, MsgStatus::BadRequest);
             const auto offset = static_cast<std::int32_t>(get_u32(request.body.data()));
-            if (!core_.location().set_timezone(offset)) {
+            if (offset < -kMaxTzOffsetSeconds || offset > kMaxTzOffsetSeconds) {
                 return reply(request, MsgStatus::InvalidValue);
+            }
+            if (!core_.location().set_timezone(offset)) {
+                return reply(request, MsgStatus::PersistenceFailed);
             }
             return reply(request, MsgStatus::Ok);
         }
         case MsgType::GetPlan: {
+            // The plan shapes the device's daily behaviour; protect it like
+            // location (review P1).
+            if (!authorized()) return reply(request, MsgStatus::Unauthorized);
             if (!encode_plan(core_.plan().read(), body)) return reply(request, MsgStatus::BadRequest);
             return reply(request, MsgStatus::Ok, body);
         }
@@ -127,7 +143,10 @@ Message DeviceSession::handle(const Message& request) {
             if (!decode_plan(request.body.data(), request.body.size(), plan)) {
                 return reply(request, MsgStatus::BadRequest);
             }
-            if (!core_.plan().replace(plan)) return reply(request, MsgStatus::InvalidValue);
+            if (validate_plan(plan) != PlanValidation::Ok) {
+                return reply(request, MsgStatus::InvalidValue);
+            }
+            if (!core_.plan().replace(plan)) return reply(request, MsgStatus::PersistenceFailed);
             return reply(request, MsgStatus::Ok);
         }
         case MsgType::ReadLogPage: {
@@ -136,6 +155,8 @@ Message DeviceSession::handle(const Message& request) {
             if (!decode_log_page_request(request.body.data(), request.body.size(), page_request)) {
                 return reply(request, MsgStatus::BadRequest);
             }
+            // Clamp to the on-wire page capacity so any syntactically valid
+            // request truncates instead of failing encode (review P2).
             const LogCursor cursor{page_request.generation, page_request.next_seq};
             const auto page = core_.log().read_page(cursor, page_request.max_events);
             LogPageResponseBody response;

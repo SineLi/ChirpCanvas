@@ -108,6 +108,21 @@ void factory_reset_flow() {
     CHECK(!reset.feed_button(1300, false)); // release resets tracking
     CHECK(reset.reset_pending());
 
+    // While a reset is pending, bind requests are refused with a distinct
+    // result instead of racing the cleanup (review P3 follow-up).
+    {
+        chirp::DeviceSession pending_session(binding, core, reset, "n", "0");
+        chirp::Message bind_request;
+        bind_request.request_id = 99;
+        bind_request.type = chirp::MsgType::Bind;
+        bind_request.body.assign(owner_b.begin(), owner_b.end());
+        const auto pending_reply = pending_session.handle(bind_request);
+        CHECK(pending_reply.status == chirp::MsgStatus::ResetPending);
+        // The competing bind did not land: owner_a still owns the frame.
+        CHECK(binding.authorize(owner_b) == chirp::AuthResult::NotOwner);
+        CHECK(binding.owner() == owner_a);
+    }
+
     // RST-01: only recognition + pairing records cleared; config preserved.
     CHECK(reset.run_pending_reset(1400));
     CHECK(!reset.reset_pending() && reset.accepts_new_bindings());
@@ -470,6 +485,51 @@ void session_end_to_end() {
     response = roundtrip(request, 11);
     CHECK(response.status == chirp::MsgStatus::Ok);
     CHECK(!core.location().read().set);
+
+    // Review P1: protected reads need the owner too; strangers get the same
+    // distinct authorization failure as writes.
+    CHECK(core.location().set(39.9, 116.4));  // protected value present
+    session.clear_owner();
+    request.request_id = 12;
+    request.type = chirp::MsgType::GetLocation;
+    response = roundtrip(request, 12);
+    CHECK(response.status == chirp::MsgStatus::Unauthorized);
+    request.request_id = 13;
+    request.type = chirp::MsgType::GetPlan;
+    response = roundtrip(request, 13);
+    CHECK(response.status == chirp::MsgStatus::Unauthorized);
+    session.set_owner(owner_a);
+
+    // Review P2: page requests beyond the wire capacity truncate to Ok
+    // instead of an undecodable BadRequest.
+    request.request_id = 14;
+    request.type = chirp::MsgType::ReadLogPage;
+    page_request.generation = core.log().generation();
+    page_request.next_seq = 1;
+    page_request.max_events = 255;
+    CHECK(chirp::encode_log_page_request(page_request, request.body));
+    response = roundtrip(request, 14);
+    CHECK(response.status == chirp::MsgStatus::Ok);
+    CHECK(chirp::decode_log_page_response(response.body.data(), response.body.size(), page_back));
+    CHECK(page_back.events.size() <= chirp::kMaxPageEventsOnWire);
+
+    // Review P2: value errors vs persistence failures are distinguishable.
+    request.request_id = 15;
+    request.type = chirp::MsgType::SetLocation;
+    request.body = {0x00, 0x94, 0x35, 0x77, 0x00, 0x94, 0x35, 0x77};  // ±200 deg out of range
+    response = roundtrip(request, 15);
+    CHECK(response.status == chirp::MsgStatus::InvalidValue);
+    request.request_id = 16;
+    request.type = chirp::MsgType::SetPlan;
+    request.body = {1, 0, 1, 0x70, 0x70, 0x70, 0x70};  // start == end segment
+    response = roundtrip(request, 16);
+    CHECK(response.status == chirp::MsgStatus::InvalidValue);
+    store.fail_next_write = true;  // now a valid write hits the persistence fault
+    request.request_id = 17;
+    request.type = chirp::MsgType::SetTimezone;
+    request.body = {0x00, 0x20, 0x00, 0x00};  // +8192 s (LE), in range
+    response = roundtrip(request, 17);
+    CHECK(response.status == chirp::MsgStatus::PersistenceFailed);
 }
 }  // namespace
 
