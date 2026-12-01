@@ -18,6 +18,7 @@ import 'hit_log_sync.dart';
 import 'home_page.dart';
 import 'network_access.dart';
 import 'onboarding_page.dart';
+import 'phone_location.dart';
 import 'privacy_policy.dart';
 import 'simulated_frame_device.dart';
 import 'simulated_hit_log.dart';
@@ -44,6 +45,7 @@ Future<void> main() async {
     // The onboarding choices can still be applied to this session.
   }
   CreateFrameController? createFrame;
+  LocalFrameLocationPreference? locationPreference;
   if (!kIsWeb && defaultTargetPlatform == TargetPlatform.android) {
     HitLogStore? store;
     try {
@@ -52,8 +54,26 @@ Future<void> main() async {
       debugPrint('打开本地识别记录失败: $error');
     }
     createFrame = _makeAndroidDemoController(store);
+    String? savedLocationId;
+    try {
+      savedLocationId = await readAndroidSavedLocation();
+    } catch (error) {
+      // 只有“首次没有缓存”才兼容旧城市。读坏的缓存不能恢复已清除的旧值。
+      savedLocationId = '';
+      debugPrint('打开本机位置缓存失败: $error');
+    }
+    locationPreference = (
+      savedId: savedLocationId,
+      save: writeAndroidSavedLocation,
+    );
   }
-  runApp(ChirpCanvasApp(preferences: preferences, createFrame: createFrame));
+  runApp(
+    ChirpCanvasApp(
+      preferences: preferences,
+      createFrame: createFrame,
+      locationPreference: locationPreference,
+    ),
+  );
 }
 
 const _destinations = [
@@ -68,10 +88,21 @@ typedef CreateFrameController =
       required FrameLocation? savedLocation,
     });
 
+typedef LocalFrameLocationPreference = ({
+  String? savedId,
+  Future<void> Function(String?) save,
+});
+
 class ChirpCanvasApp extends StatefulWidget {
-  const ChirpCanvasApp({super.key, this.preferences, this.createFrame});
+  const ChirpCanvasApp({
+    super.key,
+    this.preferences,
+    this.createFrame,
+    this.locationPreference,
+  });
 
   final SharedPreferences? preferences;
+  final LocalFrameLocationPreference? locationPreference;
 
   /// 注入的控制器由 App 创建和释放，首次引导结束时继续使用原会话。
   final CreateFrameController? createFrame;
@@ -93,7 +124,8 @@ class _ChirpCanvasAppState extends State<ChirpCanvasApp> {
   late bool _locationPending =
       widget.preferences?.getBool(_locationPendingKey) ?? false;
   late FrameLocation? _savedLocation = FrameLocation.forId(
-    widget.preferences?.getString(_locationKey),
+    widget.locationPreference?.savedId ??
+        widget.preferences?.getString(_locationKey),
   );
   late final FrameController _frame = (widget.createFrame ?? _createDemoFrame)(
     initiallyPaired: _locationPending || _startupPaired == true,
@@ -169,6 +201,14 @@ class _ChirpCanvasAppState extends State<ChirpCanvasApp> {
 
   Future<void> _rememberLocation(FrameLocation? location) async {
     setState(() => _savedLocation = location);
+    if (widget.locationPreference case final storage?) {
+      try {
+        await storage.save(location?.id);
+      } catch (error) {
+        debugPrint('保存本机位置缓存失败: $error');
+      }
+      return;
+    }
     await _savePreference(
       (preferences) => location == null
           ? preferences.remove(_locationKey)
@@ -177,7 +217,9 @@ class _ChirpCanvasAppState extends State<ChirpCanvasApp> {
   }
 
   Future<void> _setOnboardingLocation(FrameLocation? location) async {
-    if (_savingOnboardingLocation || _finishingLocation) return;
+    if (!_locationPending || _savingOnboardingLocation || _finishingLocation) {
+      return;
+    }
     // 位置写回期间同时锁住修改和完成按钮，避免迟到回执越过首启步骤。
     setState(() => _savingOnboardingLocation = true);
     try {
@@ -267,6 +309,7 @@ class _ChirpCanvasAppState extends State<ChirpCanvasApp> {
                     ? OnboardingStep.location
                     : OnboardingStep.pairing,
                 location: _frame.location,
+                readPhoneLocation: _frame.readPhoneLocation,
                 onLocationChanged:
                     _finishingLocation ||
                         _savingOnboardingLocation ||
@@ -329,6 +372,7 @@ CreateFrameController _makeAndroidDemoController(HitLogStore? store) =>
       frame = DemoFrame(
         historySync: history,
         historyUnavailable: store == null,
+        readPhoneLocation: readAndroidPhoneLocation,
         device: SimulatedFrameDevice(),
       );
       if (initiallyPaired) {

@@ -20,6 +20,7 @@ class OnboardingFlow extends StatelessWidget {
     required this.onPaired,
     required this.onSkip,
     this.location,
+    this.readPhoneLocation,
     this.onLocationChanged,
     this.onLocationDone,
     this.onClose,
@@ -28,6 +29,7 @@ class OnboardingFlow extends StatelessWidget {
   final OnboardingStep step;
   final FramePairingTransport transport;
   final FrameLocation? location;
+  final ReadPhoneLocation? readPhoneLocation;
   final FutureOr<void> Function(FrameLocation?)? onLocationChanged;
   final VoidCallback? onLocationDone;
   final Future<void> Function(bool allowNetwork) onAccept;
@@ -75,6 +77,7 @@ class OnboardingFlow extends StatelessWidget {
       ),
       OnboardingStep.location => _LocationSetupPage(
         location: location,
+        readPhoneLocation: readPhoneLocation,
         onChanged: onLocationChanged,
         onDone: onLocationDone,
         onClose: onClose,
@@ -177,12 +180,14 @@ class PrivacyPolicyPage extends StatelessWidget {
 class _LocationSetupPage extends StatelessWidget {
   const _LocationSetupPage({
     required this.location,
+    required this.readPhoneLocation,
     required this.onChanged,
     required this.onDone,
     required this.onClose,
   });
 
   final FrameLocation? location;
+  final ReadPhoneLocation? readPhoneLocation;
   final FutureOr<void> Function(FrameLocation?)? onChanged;
   final VoidCallback? onDone;
   final VoidCallback? onClose;
@@ -198,6 +203,7 @@ class _LocationSetupPage extends StatelessWidget {
     children: [
       FrameLocationCard(
         location: location,
+        readPhoneLocation: readPhoneLocation,
         onChanged: onChanged == null
             ? null
             : (value) => saveFrameChange(context, () => onChanged!(value)),

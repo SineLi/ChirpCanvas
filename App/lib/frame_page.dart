@@ -56,6 +56,7 @@ class _FramePageState extends State<FramePage> {
         if (paired) ...[
           FrameLocationCard(
             location: frame.location,
+            readPhoneLocation: frame.readPhoneLocation,
             onChanged: frame.isConnected && !_savingLocation
                 ? _saveLocation
                 : null,

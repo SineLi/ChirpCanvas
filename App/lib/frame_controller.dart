@@ -133,6 +133,7 @@ abstract class FrameController extends ChangeNotifier {
   String get name;
   String get firmwareVersion;
   FrameLocation? get location;
+  ReadPhoneLocation? get readPhoneLocation => null;
   Duration? get fixedUtcOffset => location?.utcOffset;
   DetectionLog get log;
   bool get isSyncing;

@@ -21,6 +21,7 @@ class DemoFrame extends FrameController {
     SimulatedFrameDevice? device,
     String clientId = 'demo-client',
     DateTime Function()? utcNow,
+    this.readPhoneLocation,
   }) : _historySync = historySync,
        _historyUnavailable = historyUnavailable,
        _device = device ?? SimulatedFrameDevice(),
@@ -29,6 +30,8 @@ class DemoFrame extends FrameController {
     if (device == null) connect();
   }
 
+  @override
+  final ReadPhoneLocation? readPhoneLocation;
   final SimulatedFrameDevice _device;
   final String _clientId;
   final DateTime Function() _utcNow;

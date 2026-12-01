@@ -2,7 +2,20 @@ import 'dart:math' as math;
 
 import 'package:flutter/material.dart';
 
+import 'ui.dart';
+
 part 'china_cities.dart';
+
+typedef ReadPhoneLocation = Future<FrameLocation> Function();
+
+enum FrameLocationLookupFailure implements Exception {
+  denied('未获定位权限，可以手动选城市。'),
+  unavailable('无法读取手机位置，请检查系统定位或手动选城市。'),
+  timeout('手机定位超时，请重试或手动选城市。');
+
+  const FrameLocationLookupFailure(this.message);
+  final String message;
+}
 
 /// A provincial-level division containing one direct entry or prefecture cities.
 class FrameProvince {
@@ -48,7 +61,50 @@ class FrameLocation {
 
   static final FrameLocation defaultDemoLocation = _byId['hong-kong']!;
 
-  static FrameLocation? forId(String? id) => id == null ? null : _byId[id];
+  /// 近似坐标用于日出日落。城市依旧使用已有目录 ID 存储。
+  factory FrameLocation.phone(
+    double latitude,
+    double longitude,
+    Duration offset,
+  ) {
+    if (!latitude.isFinite ||
+        !longitude.isFinite ||
+        latitude.abs() > 90 ||
+        longitude.abs() > 180 ||
+        offset.inMinutes.abs() > 14 * 60) {
+      throw FrameLocationLookupFailure.unavailable;
+    }
+    final lat = latitude.toStringAsFixed(3);
+    final lon = longitude.toStringAsFixed(3);
+    return FrameLocation(
+      'phone:$lat,$lon,${offset.inMinutes}',
+      '',
+      '手机当前位置',
+      double.parse(lat),
+      double.parse(lon),
+      'phone',
+      utcOffset: Duration(minutes: offset.inMinutes),
+    );
+  }
+
+  static FrameLocation? forId(String? id) {
+    if (id == null || !id.startsWith('phone:')) return _byId[id];
+    final fields = id.substring(6).split(',');
+    if (fields.length != 3) return null;
+    final latitude = double.tryParse(fields[0]);
+    final longitude = double.tryParse(fields[1]);
+    final offset = int.tryParse(fields[2]);
+    if (latitude == null || longitude == null || offset == null) return null;
+    try {
+      return FrameLocation.phone(
+        latitude,
+        longitude,
+        Duration(minutes: offset),
+      );
+    } on FrameLocationLookupFailure {
+      return null;
+    }
+  }
 
   @override
   bool operator ==(Object other) => other is FrameLocation && id == other.id;
@@ -57,17 +113,39 @@ class FrameLocation {
   int get hashCode => id.hashCode;
 }
 
-class FrameLocationCard extends StatelessWidget {
+class FrameLocationCard extends StatefulWidget {
   const FrameLocationCard({
     super.key,
     required this.location,
     required this.onChanged,
+    this.readPhoneLocation,
     this.margin,
   });
 
   final FrameLocation? location;
   final ValueChanged<FrameLocation?>? onChanged;
+  final ReadPhoneLocation? readPhoneLocation;
   final EdgeInsetsGeometry? margin;
+
+  @override
+  State<FrameLocationCard> createState() => _FrameLocationCardState();
+}
+
+class _FrameLocationCardState extends State<FrameLocationCard> {
+  bool _findingLocation = false;
+
+  Future<void> _usePhoneLocation(ReadPhoneLocation read) async {
+    if (_findingLocation || widget.onChanged == null) return;
+    setState(() => _findingLocation = true);
+    try {
+      final location = await read();
+      if (mounted) widget.onChanged?.call(location);
+    } on FrameLocationLookupFailure catch (error) {
+      if (mounted) showFeedback(context, error.message);
+    } finally {
+      if (mounted) setState(() => _findingLocation = false);
+    }
+  }
 
   Future<void> _chooseCity(BuildContext context) async {
     final selected = await showModalBottomSheet<FrameLocation>(
@@ -75,18 +153,19 @@ class FrameLocationCard extends StatelessWidget {
       isScrollControlled: true,
       showDragHandle: true,
       useSafeArea: true,
-      builder: (_) => _CityPickerSheet(selected: location),
+      builder: (_) => _CityPickerSheet(selected: widget.location),
     );
-    if (selected != null && context.mounted) onChanged?.call(selected);
+    if (selected != null && context.mounted) widget.onChanged?.call(selected);
   }
 
   @override
   Widget build(BuildContext context) {
     final theme = Theme.of(context);
-    final city = location?.city;
-    final change = onChanged;
+    final city = widget.location?.city;
+    final change = _findingLocation ? null : widget.onChanged;
+    final read = widget.readPhoneLocation;
     return Card.outlined(
-      margin: margin,
+      margin: widget.margin,
       semanticContainer: false,
       child: Column(
         crossAxisAlignment: CrossAxisAlignment.stretch,
@@ -147,9 +226,17 @@ class FrameLocationCard extends StatelessWidget {
                 TextButton.icon(
                   onPressed: change == null
                       ? null
-                      : () => change(FrameLocation.defaultDemoLocation),
+                      : read == null
+                      ? () => change(FrameLocation.defaultDemoLocation)
+                      : () => _usePhoneLocation(read),
                   icon: const Icon(Icons.my_location_rounded, size: 18),
-                  label: const Text('使用演示定位'),
+                  label: Text(
+                    read == null
+                        ? '使用演示定位'
+                        : _findingLocation
+                        ? '正在定位…'
+                        : '使用当前位置',
+                  ),
                 ),
                 TextButton.icon(
                   onPressed: change == null ? null : () => _chooseCity(context),
