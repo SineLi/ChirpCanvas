@@ -8,9 +8,12 @@ option(CHIRP_SANITIZERS "Enable AddressSanitizer and UBSan on a Linux host" OFF)
 
 add_library(chirp_core
     src/activity.cpp
+    src/asset_pack.cpp
     src/config_store.cpp
     src/crc.cpp
+    src/device_core.cpp
     src/device_time.cpp
+    src/detection_log.cpp
     src/fuzzy_clock.cpp
     src/inference_worker.cpp
     src/location.cpp
@@ -79,6 +82,13 @@ if(BUILD_TESTING AND NOT CMAKE_CROSSCOMPILING)
     add_executable(chirp_config_tests tests/config_tests.cpp)
     target_link_libraries(chirp_config_tests PRIVATE chirp_core)
     add_test(NAME config COMMAND chirp_config_tests)
+    add_executable(chirp_log_tests tests/log_tests.cpp)
+    target_link_libraries(chirp_log_tests PRIVATE chirp_core)
+    add_test(NAME log COMMAND chirp_log_tests)
+    add_executable(chirp_integration_tests tests/integration_tests.cpp)
+    target_link_libraries(chirp_integration_tests PRIVATE chirp_core)
+    add_test(NAME integration COMMAND chirp_integration_tests)
+    set_tests_properties(config log integration PROPERTIES WORKING_DIRECTORY "${PROJECT_SOURCE_DIR}")
     find_package(Python3 3.10 COMPONENTS Interpreter REQUIRED)
     add_test(NAME catalog_tools
         COMMAND "${Python3_EXECUTABLE}" -m unittest discover -s tests -p test_*.py)

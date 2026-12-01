@@ -36,10 +36,11 @@ def main() -> None:
                                   "tests/inference_tests.cpp", "-o", str(build / "chirp_inference_tests")])
     run([str(build / "chirp_inference_tests")])
     device_sources = sources + [
-        "src/config_store.cpp", "src/crc.cpp", "src/device_time.cpp",
-        "src/location.cpp", "src/recognition_plan.cpp", "src/sun_times.cpp"]
-    run(common + device_sources + ["tests/config_tests.cpp", "-o", str(build / "chirp_config_tests")])
-    run([str(build / "chirp_config_tests")])
+        "src/asset_pack.cpp", "src/config_store.cpp", "src/crc.cpp", "src/device_core.cpp",
+        "src/device_time.cpp", "src/detection_log.cpp", "src/inference_worker.cpp",
+        "src/location.cpp", "src/recognition_plan.cpp", "src/sha256.cpp", "src/sun_times.cpp"]
+    run(common + device_sources + ["tests/device_tests.cpp", "-o", str(build / "chirp_device_tests")])
+    run([str(build / "chirp_device_tests")])
     run([sys.executable, "-m", "unittest", "discover", "-s", "tests", "-p", "test_*.py"])
     run([sys.executable, "scripts/validate_catalog.py"])
 

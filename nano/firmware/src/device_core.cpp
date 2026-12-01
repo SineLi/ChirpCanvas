@@ -1,0 +1,142 @@
+#include "chirp/device_core.hpp"
+
+namespace chirp {
+namespace {
+// Layer order matters to the composition; compare the full content, not only
+// the species list.
+bool same_scene(const Selection& a, const Selection& b) noexcept {
+    if (a.count != b.count) return false;
+    for (std::size_t i = 0; i < a.count; ++i) {
+        if (a.birds[i].species != b.birds[i].species) return false;
+        if (a.birds[i].size != b.birds[i].size) return false;
+        if (a.birds[i].hits_30min != b.birds[i].hits_30min) return false;
+    }
+    return true;
+}
+}  // namespace
+
+DeviceCore::DeviceCore(ConfigStore& store, EventStorage& events,
+                       const DeviceCoreDefaults& defaults, const DetectionLogLimits& log_limits)
+    : location_(store), plan_(store), log_(events, store, log_limits), defaults_(defaults) {}
+
+void DeviceCore::boot(MonotonicMs now, const std::array<AssetInfo, kSpeciesCount>& assets) {
+    assets_ = assets;
+    // The RTC reading and its trustworthiness come from the board port; until
+    // that port exists the host sim syncs explicitly. Default: unconfirmed.
+    time_.restore(0, false);
+    clock_text_ = fuzzy_clock(0, 0, false);
+    background_ = DayPeriod::Night;
+    displayed_selection_ = Selection{};
+    booted_ = true;
+    if (const auto request = refresh_.next(now, compute_desired(now))) {
+        pending_selection_ = displayed_selection_;
+        in_flight_is_scene_ = request->purpose == RefreshPurpose::Scene;
+        refresh_.complete(now, true);  // host adapter acknowledges immediately
+    }
+}
+
+bool DeviceCore::sync_time(UtcSeconds utc) { return time_.apply_sync(utc); }
+
+bool DeviceCore::set_inference_ready(bool ready) {
+    inference_ready_ = ready;
+    return true;
+}
+
+std::int32_t DeviceCore::tz_offset() const {
+    const auto tz = location_.read_timezone();
+    return tz.set ? tz.offset_seconds : defaults_.default_tz_offset_seconds;
+}
+
+std::uint16_t DeviceCore::local_minute_of_day() const {
+    const auto now = time_.now();
+    if (now.validity != TimeValidity::Valid) return 0;
+    return static_cast<std::uint16_t>(to_civil(now.utc, tz_offset()).minute_of_day);
+}
+
+RecognitionState DeviceCore::recognition_state() const {
+    if (!inference_ready_) return RecognitionState::Unavailable;
+    const auto plan = plan_.read();
+    if (!plan.enabled) return RecognitionState::Stopped;
+    // Without trusted local time the daily plan cannot be evaluated; fail
+    // safe means "paused" so no events are produced (待确认 fallback).
+    if (time_.validity() != TimeValidity::Valid) return RecognitionState::Paused;
+    return recognition_active(plan, local_minute_of_day()) ? RecognitionState::Running
+                                                          : RecognitionState::Paused;
+}
+
+bool DeviceCore::on_window_confirmed(const SpeciesId* confirmed, std::size_t count,
+                                     MonotonicMs now, UtcSeconds window_end_utc,
+                                     bool time_valid) {
+    if (recognition_state() != RecognitionState::Running) return false;
+    if (tracker_observe(confirmed, count, now) != ObserveStatus::Accepted) return false;
+    bool logged = true;
+    for (std::size_t i = 0; i < count; ++i) {
+        if (!log_.add_hit(confirmed[i], window_end_utc, time_valid, now)) logged = false;
+    }
+    return logged;
+}
+
+ObserveStatus DeviceCore::tracker_observe(const SpeciesId* confirmed, std::size_t count,
+                                          MonotonicMs now) {
+    return tracker_.observe(window_sequence_++, now, confirmed, count);
+}
+
+Selection DeviceCore::tracker_select(MonotonicMs now) {
+    return tracker_.select(now, assets_, {3, 3, 3}, &displayed_selection_);
+}
+
+const ViewRevision& DeviceCore::compute_desired(MonotonicMs now) {
+    const auto now_time = time_.now();
+    const bool valid = now_time.validity == TimeValidity::Valid;
+    if (valid) {
+        const auto civil = to_civil(now_time.utc, tz_offset());
+        const auto minute = static_cast<std::uint16_t>(civil.minute_of_day);
+        const bool was_valid = last_clock_validity_ == TimeValidity::Valid;
+        if (minute != last_clock_minute_ || was_valid != valid) {
+            ++desired_.clock;
+            last_clock_minute_ = minute;
+            clock_text_ = fuzzy_clock(civil.minute_of_day / 60, civil.minute_of_day % 60, true);
+        }
+        const auto location = location_.read();
+        if (location.set) {
+            sun_ = sun_times(civil.year, civil.month, civil.day, location.latitude,
+                             location.longitude, tz_offset());
+        } else {
+            sun_ = SunTimes{};  // unset or cleared: hide sunrise/sunset (LOC-02)
+        }
+        const auto period = day_period(sun_, minute);
+        if (period != background_) {
+            ++desired_.background;
+            background_ = period;
+        }
+    } else if (last_clock_validity_ != TimeValidity::Unconfirmed) {
+        ++desired_.clock;
+        clock_text_ = fuzzy_clock(0, 0, false);
+    }
+    last_clock_validity_ = valid ? TimeValidity::Valid : TimeValidity::Unconfirmed;
+
+    const auto selection = tracker_select(now);
+    if (!same_scene(selection, scene_content_)) {
+        ++desired_.scene;
+        scene_content_ = selection;
+    }
+    return desired_;
+}
+
+std::optional<RefreshRequest> DeviceCore::tick(MonotonicMs now) {
+    if (!booted_) return std::nullopt;
+    const auto request = refresh_.next(now, compute_desired(now));
+    if (request) {
+        pending_selection_ = tracker_select(now);
+        in_flight_is_scene_ = request->purpose == RefreshPurpose::Scene;
+    }
+    return request;
+}
+
+bool DeviceCore::refresh_complete(MonotonicMs now, bool success) {
+    if (!refresh_.complete(now, success)) return false;
+    if (success && in_flight_is_scene_) displayed_selection_ = pending_selection_;
+    in_flight_is_scene_ = false;
+    return true;
+}
+}  // namespace chirp
