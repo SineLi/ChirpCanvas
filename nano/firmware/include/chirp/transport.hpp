@@ -38,6 +38,9 @@ public:
     // Feeds raw UART bytes; may emit at most one event per call (frames are
     // handled one at a time; the remaining bytes stay buffered for the next
     // call, bounded by the parser's fixed capacity).
+    // Adapter contract: feed at most kMaxFrameBytes per call. A larger chunk
+    // is silently truncated to the free buffer space, so oversized chunks
+    // would lose bytes without any error signal.
     FrameEvent feed(const std::uint8_t* bytes, std::size_t size);
     std::size_t pending_bytes() const { return buffered_; }
     // Serializes a payload into a ready-to-send frame.

@@ -99,8 +99,9 @@ void detection_log_module() {
     CHECK(recovered.events[0].species_id == 2 && recovered.events[1].species_id == 3);
 
     // Factory reset: new generation, old cursor rejected, sequence restarts.
-    const auto new_generation = small_log.reset_generation();
-    CHECK(new_generation == small_log.generation() && small_log.retained() == 0);
+    CHECK(small_log.reset_generation());
+    const auto new_generation = small_log.generation();
+    CHECK(small_log.retained() == 0);
     const auto reset_page = small_log.read_page(stale, 2);
     CHECK(reset_page.status == chirp::LogPageStatus::GenerationReset);
     CHECK(reset_page.next_cursor == 1);

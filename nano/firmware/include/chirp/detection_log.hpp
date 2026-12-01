@@ -36,8 +36,9 @@ enum class LogPageStatus : std::uint8_t {
 struct LogPage {
     LogPageStatus status = LogPageStatus::Ok;
     std::uint64_t generation = 0;
-    // Transfer-side scratch, clamped to page_max (64 * 36 B). The board UART
-    // adapter will switch this to a caller-provided fixed buffer (M3).
+    // Transfer-side scratch, clamped to page_max (64 * 44 B records).
+    // Draft-transport only: the board adapter (pending the NAND port) will
+    // switch this to a caller-provided fixed buffer at protocol freeze.
     std::vector<DetectionEventSummary> events;
     std::uint64_t next_cursor = 0;  // meaningful when status==Ok
     bool has_more = false;
@@ -114,8 +115,11 @@ public:
     std::uint64_t min_seq() const noexcept;  // oldest retained event_seq
     std::size_t retained() const noexcept { return storage_.count(); }
     // Factory reset (RST-01/RST-02): wipe records + state, open a new
-    // generation, restart sequence numbers. Returns the new generation id.
-    std::uint64_t reset_generation();
+    // generation, restart sequence numbers. Returns false only when the new
+    // checkpoint could not be persisted; callers must retry (redoing the
+    // reset is safe) so the old generation can never be silently reused
+    // (review P3: a lost checkpoint after a wipe would rebuild as generation 1).
+    bool reset_generation();
 
 private:
     struct OpenEvent {

@@ -30,6 +30,7 @@ bool decode_record(const std::uint8_t* in, std::size_t size, DetectionEventSumma
                    std::uint64_t& generation) noexcept {
     if (size != kRecordBytes) return false;
     e.event_seq = get_u64(in);
+    if (e.event_seq == 0) return false;  // sequence numbers start at 1 (review P3)
     e.started_at_utc = static_cast<UtcSeconds>(get_u64(in + 8));
     e.ended_at_utc = static_cast<UtcSeconds>(get_u64(in + 16));
     e.species_id = get_u16(in + 24);
@@ -120,7 +121,16 @@ void DetectionLog::rebuild_from_records() {
     generation_ = 0;
     for (std::size_t index = 0; index < storage_.count(); ++index) {
         if (!storage_.read(index, raw, sizeof(raw), size)) continue;
-        if (!decode_record(raw, size, summary, record_generation)) continue;
+        // One corrupt record breaks the seq<->index mapping, so the rebuild
+        // aborts to a fresh area; per-record CRC protects this on real
+        // storage and this branch is the last-resort fallback.
+        if (!decode_record(raw, size, summary, record_generation)) {
+            generation_ = 1;
+            first_seq_ = 1;
+            last_seq_ = 0;
+            storage_.clear();
+            return;
+        }
         if (first_seq_ == 0) first_seq_ = summary.event_seq;
         last_seq_ = summary.event_seq;
         if (record_generation > generation_) generation_ = record_generation;
@@ -317,13 +327,16 @@ LogPage DetectionLog::read_page(const LogCursor& cursor, std::size_t max_events)
 
 bool DetectionLog::checkpoint() { return write_state(); }
 
-std::uint64_t DetectionLog::reset_generation() {
+bool DetectionLog::reset_generation() {
     storage_.clear();
     generation_ += 1;
     first_seq_ = 1;
     last_seq_ = 0;
     for (auto& open : open_) open.valid = false;
-    write_state();
-    return generation_;
+    // The checkpoint MUST land: a lost one after a wipe would let the next
+    // boot rebuild an empty area as generation 1 and silently reuse the old
+    // space (review P3). Callers retry on false; extra generations are
+    // harmless, silent reuse is not.
+    return write_state();
 }
 }  // namespace chirp

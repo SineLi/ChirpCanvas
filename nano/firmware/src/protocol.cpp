@@ -164,9 +164,10 @@ bool decode_plan(const std::uint8_t* body, std::size_t size, RecognitionPlan& pl
     Reader reader{body, size};
     plan = RecognitionPlan{};
     plan.enabled = reader.u8() != 0;
-    plan.mode = static_cast<PlanMode>(reader.u8());
+    const auto mode = reader.u8();
     const auto count = reader.u8();
-    if (!reader.ok || count > kMaxPlanSegments) return false;
+    if (!reader.ok || mode > 1 || count > kMaxPlanSegments) return false;  // no silent semantics
+    plan.mode = static_cast<PlanMode>(mode);
     plan.segment_count = count;
     for (std::size_t i = 0; i < count; ++i) {
         const auto start = reader.u16();

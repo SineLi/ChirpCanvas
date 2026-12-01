@@ -79,9 +79,11 @@ bool FactoryResetService::run_pending_reset(MonotonicMs) {
         if (!save_stage(ResetStage::ResettingLog)) return false;
         stage_ = ResetStage::ResettingLog;
     }
-    // Stage 2: wipe records + open the next generation (atomic inside the log).
+    // Stage 2: wipe records + open the next generation. The checkpoint MUST
+    // land, so failure keeps the stage pending and the whole reset redoes on
+    // the next run (an extra generation bump from redoing is harmless).
     if (stage_ == ResetStage::ResettingLog) {
-        log_.reset_generation();
+        if (!log_.reset_generation()) return false;
         if (!save_stage(ResetStage::Done)) return false;
         stage_ = ResetStage::Done;
     }
