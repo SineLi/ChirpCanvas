@@ -75,9 +75,11 @@ Message DeviceSession::handle(const Message& request) {
         case MsgType::SyncTime: {
             if (!authorized()) return reply(request, MsgStatus::Unauthorized);
             if (request.body.size() != 8) return reply(request, MsgStatus::BadRequest);
-            const std::uint8_t* b = request.body.data();
-            std::int64_t utc = 0;
-            for (int i = 7; i >= 0; --i) utc = (utc << 8) | b[i];
+            const auto encoded = get_u64(request.body.data());
+            if (encoded > static_cast<std::uint64_t>(INT64_MAX)) {
+                return reply(request, MsgStatus::InvalidValue);
+            }
+            const auto utc = static_cast<UtcSeconds>(encoded);
             // TIME-01: acceptance is reported explicitly; the caller decides
             // diagnostics when the client sent a rejected value.
             return reply(request, core_.sync_time(utc) ? MsgStatus::Ok : MsgStatus::InvalidValue);

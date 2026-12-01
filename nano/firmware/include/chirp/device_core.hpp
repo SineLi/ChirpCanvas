@@ -41,9 +41,10 @@ public:
 
     // Restores persisted config, opens the log generation and schedules the
     // initial refresh. `now` starts the device monotonic timeline.
-    void boot(MonotonicMs now, const std::array<AssetInfo, kSpeciesCount>& assets);
+    void boot(MonotonicMs now, const std::array<AssetInfo, kSpeciesCount>& assets, DeviceNow rtc = {});
 
     // --- authorized session operations (authorization checked by caller) ---
+    // Call tick() before handling a sync to anchor it to this loop iteration.
     bool sync_time(UtcSeconds utc);  // TIME-01
     bool set_inference_ready(bool ready);  // REC-03 readiness, test/board injected
 

@@ -102,7 +102,7 @@ void device_core_orchestration() {
     CHECK(core.recognition_state() == chirp::RecognitionState::Running);
     const auto first_request = core.tick(1000);
     CHECK(first_request.has_value());
-    CHECK((first_request->reasons & chirp::BackgroundChanged) != 0);  // Night -> Day
+    CHECK((first_request->reasons & chirp::Initial) != 0);
     CHECK(core.refresh_complete(1000, true));
 
     // No position: sun hidden, default 07:00/18:00 background (Day at 10:00).
@@ -115,8 +115,8 @@ void device_core_orchestration() {
     CHECK(core.displayed_scene().count == 0);  // scene shows only after a refresh
 
     // 5-minute cadence: clock-only region refresh (wall clock moved to 10:05).
-    CHECK(core.sync_time(chirp::from_civil(2026, 12, 1, 10 * 60 + 5, 8 * 3600)));
     const auto clock_request = core.tick(305000);
+    CHECK(core.time().now().utc == wall_1000 + 304);  // synced at monotonic 1000 ms
     CHECK(clock_request.has_value());
     CHECK(clock_request->purpose == chirp::RefreshPurpose::ClockRegion);
     CHECK((clock_request->reasons & chirp::ClockChanged) != 0);
@@ -127,7 +127,6 @@ void device_core_orchestration() {
 
     // 15-minute cadence with content change merges clock + scene.
     CHECK(core.on_window_confirmed(one_hit, 1, 400000, wall_1000, true));
-    CHECK(core.sync_time(chirp::from_civil(2026, 12, 1, 10 * 60 + 15, 8 * 3600)));
     const auto scene_request = core.tick(1005000);
     CHECK(scene_request.has_value());
     CHECK(scene_request->purpose == chirp::RefreshPurpose::Scene);
@@ -151,21 +150,22 @@ void device_core_orchestration() {
     // Master switch off stops new events even while the rest keeps working.
     CHECK(core.plan().set_enabled(false));
     CHECK(core.recognition_state() == chirp::RecognitionState::Stopped);
-    CHECK(!core.on_window_confirmed(one_hit, 1, 920000, wall_1000, true));
+    CHECK(!core.on_window_confirmed(one_hit, 1, 1020000, wall_1000, true));
     CHECK(core.plan().set_enabled(true));
     CHECK(core.recognition_state() == chirp::RecognitionState::Running);
-    CHECK(core.on_window_confirmed(one_hit, 1, 930000, wall_1000, true));
+    CHECK(core.on_window_confirmed(one_hit, 1, 1021000, wall_1000, true));
 
     // Storage faults degrade logging, not the main loop. Species 20 takes the
     // append path (species 10 would only extend its open event in place).
     events.fail_next_append = true;
     const chirp::SpeciesId fresh_hit[] = {20};
-    CHECK(!core.on_window_confirmed(fresh_hit, 1, 940000, wall_1000, true));
+    CHECK(!core.on_window_confirmed(fresh_hit, 1, 1022000, wall_1000, true));
     CHECK(core.recognition_state() == chirp::RecognitionState::Running);
     CHECK(core.sync_time(chirp::from_civil(2026, 12, 2, 7 * 60 + 15, 8 * 3600)));
-    const auto after_fault = core.tick(1200000);
+    // Allow the clock region's five-minute refresh interval to elapse.
+    const auto after_fault = core.tick(1325000);
     CHECK(after_fault.has_value());  // main flow continues on log trouble
-    CHECK(core.refresh_complete(1200000, true));
+    CHECK(core.refresh_complete(1325000, true));
 
     // Inference not ready -> Unavailable overrides everything.
     chirp::DeviceCore fresh(store, events);
@@ -173,11 +173,33 @@ void device_core_orchestration() {
     fresh.set_inference_ready(false);
     CHECK(fresh.recognition_state() == chirp::RecognitionState::Unavailable);
 }
+void offline_clock_crosses_midnight() {
+    chirp::MemoryConfigStore store;
+    chirp::MemoryEventStorage events;
+    chirp::DeviceCore core(store, events);
+    const auto rtc_2359 = chirp::from_civil(2026, 12, 1, 1439, 8 * 3600);
+    core.boot(7000, {}, {rtc_2359, chirp::TimeValidity::Valid});
+    const auto first = core.tick(7000);
+    CHECK(first && (first->reasons & chirp::Initial));
+    CHECK(core.refresh_complete(7000, true));
+    core.set_inference_ready(true);
+    chirp::RecognitionPlan plan;
+    plan.segment_count = 1;
+    plan.segments[0] = {0, 60};
+    CHECK(core.plan().replace(plan));
+    CHECK(core.recognition_state() == chirp::RecognitionState::Running);
+    core.tick(68000);
+    CHECK(core.time().now().utc == rtc_2359 + 61);
+    CHECK(core.recognition_state() == chirp::RecognitionState::Paused);
+    core.tick(67500);  // a late callback cannot move the clock backwards
+    CHECK(core.time().now().utc == rtc_2359 + 61);
+}
 }  // namespace
 
 int main() {
     asset_pack_module();
     device_core_orchestration();
+    offline_clock_crosses_midnight();
     std::cout << "Integration checks passed: " << checks << '\n';
     return 0;
 }

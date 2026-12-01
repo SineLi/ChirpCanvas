@@ -19,8 +19,7 @@ struct DeviceNow {
 };
 
 // TIME-01/TIME-02 service. The caller (orchestrator) owns the monotonic
-// timeline; this type only tracks trusted wall-clock state and its source, so
-// every transition is host-testable by direct calls.
+// timeline, which advances the last trusted UTC anchor without the phone.
 //
 //   restore()  -> after boot, from the RTC (trustworthiness is the caller's
 //                 verdict; an untrusted RTC reading still fills utc but keeps
@@ -37,8 +36,10 @@ public:
     bool apply_sync(UtcSeconds utc) noexcept;
     // Boot-time state. `rtc_trusted` reflects DS3231 VBAT-backed confidence.
     void restore(UtcSeconds rtc_utc, bool rtc_trusted) noexcept;
-    DeviceNow now() const noexcept { return {utc_, validity_}; }
-    TimeValidity validity() const noexcept { return validity_; }
+    // Ignore stale timestamps without discarding elapsed subsecond time.
+    void advance_to(MonotonicMs now) noexcept;
+    DeviceNow now() const noexcept;
+    TimeValidity validity() const noexcept { return now().validity; }
 
     // True after apply_sync moved the wall clock backwards relative to the
     // previously trusted reading. Diagnostics only for now: event_seq is
@@ -49,7 +50,9 @@ public:
     std::uint32_t sync_count() const noexcept { return syncs_; }
 
 private:
-    UtcSeconds utc_ = 0;
+    UtcSeconds anchor_utc_ = 0;
+    MonotonicMs anchor_ms_ = 0;
+    MonotonicMs current_ms_ = 0;
     TimeValidity validity_ = TimeValidity::Unconfirmed;
     bool regression_ = false;
     std::uint32_t syncs_ = 0;

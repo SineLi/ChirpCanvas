@@ -19,20 +19,20 @@ DeviceCore::DeviceCore(ConfigStore& store, EventStorage& events,
                        const DeviceCoreDefaults& defaults, const DetectionLogLimits& log_limits)
     : location_(store), plan_(store), log_(events, store, log_limits), defaults_(defaults) {}
 
-void DeviceCore::boot(MonotonicMs now, const std::array<AssetInfo, kSpeciesCount>& assets) {
+void DeviceCore::boot(MonotonicMs now, const std::array<AssetInfo, kSpeciesCount>& assets,
+                      DeviceNow rtc) {
     assets_ = assets;
     // The RTC reading and its trustworthiness come from the board port; until
     // that port exists the host sim syncs explicitly. Default: unconfirmed.
-    time_.restore(0, false);
+    time_.advance_to(now);
+    time_.restore(rtc.utc, rtc.validity == TimeValidity::Valid);
     clock_text_ = fuzzy_clock(0, 0, false);
     background_ = DayPeriod::Night;
     displayed_selection_ = Selection{};
     booted_ = true;
-    if (const auto request = refresh_.next(now, compute_desired(now))) {
-        pending_selection_ = displayed_selection_;
-        in_flight_is_scene_ = request->purpose == RefreshPurpose::Scene;
-        refresh_.complete(now, true);  // host adapter acknowledges immediately
-    }
+    // Prepare the first view, then let tick send it to the display adapter.
+    // Only refresh_complete may acknowledge that it was drawn.
+    compute_desired(now);
 }
 
 bool DeviceCore::sync_time(UtcSeconds utc) { return time_.apply_sync(utc); }
@@ -70,6 +70,7 @@ RecognitionState DeviceCore::recognition_state() const {
 bool DeviceCore::on_window_confirmed(const SpeciesId* confirmed, std::size_t count,
                                      MonotonicMs now, UtcSeconds window_end_utc,
                                      bool time_valid) {
+    time_.advance_to(now);
     if (recognition_state() != RecognitionState::Running) return false;
     if (tracker_observe(confirmed, count, now) != ObserveStatus::Accepted) return false;
     bool logged = true;
@@ -128,6 +129,7 @@ const ViewRevision& DeviceCore::compute_desired(MonotonicMs now) {
 
 std::optional<RefreshRequest> DeviceCore::tick(MonotonicMs now) {
     if (!booted_) return std::nullopt;
+    time_.advance_to(now);
     const auto request = refresh_.next(now, compute_desired(now));
     if (request) {
         pending_selection_ = tracker_select(now);
