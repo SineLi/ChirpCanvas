@@ -4,6 +4,7 @@
 #include <array>
 #include <cstddef>
 #include <cstdint>
+#include <memory>
 #include <string>
 
 namespace chirp {
@@ -109,7 +110,6 @@ private:
 // Real adapter entry point; only available when the build links the local
 // RKNN SDK artifacts (CMake option CHIRP_ENABLE_RKNN). Board-verified only.
 #if defined(CHIRP_HAS_RKNN)
-#include <memory>
 std::unique_ptr<InferenceWorker> create_rknn_worker();
 #endif
 }  // namespace chirp
