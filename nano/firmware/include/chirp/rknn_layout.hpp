@@ -53,13 +53,18 @@ inline constexpr std::uint32_t kWindowW = 281;
 namespace chirp {
 inline std::size_t native_offset(const TensorAttrView& attr, std::uint32_t n, std::uint32_t c,
                                  std::uint32_t h, std::uint32_t w) noexcept {
-    const std::uint32_t stride = attr.w_stride != 0 ? attr.w_stride : attr.dims[attr.n_dims - 1];
     if (attr.fmt_id == kFmtNhwc) {
+        // The NHWC stride counts width steps of C bytes each; without a
+        // declared stride the packed row distance is W*C.
+        const std::uint32_t W = attr.dims[attr.n_dims - 2];
+        const std::uint32_t stride = attr.w_stride != 0 ? attr.w_stride : W;
         const std::uint32_t H = attr.dims[attr.n_dims - 3];
         const std::uint32_t C = attr.dims[attr.n_dims - 1];
         return (static_cast<std::size_t>(n) * H + h) * stride * C +
                static_cast<std::size_t>(w) * C + c;
     }
+    const std::uint32_t W = attr.dims[attr.n_dims - 1];
+    const std::uint32_t stride = attr.w_stride != 0 ? attr.w_stride : W;
     const std::uint32_t H = attr.dims[attr.n_dims - 2];
     const std::uint32_t C = attr.dims[attr.n_dims - 3];
     return ((static_cast<std::size_t>(n) * C + c) * H + h) * stride + w;

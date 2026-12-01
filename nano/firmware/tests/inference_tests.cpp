@@ -240,6 +240,14 @@ void rknn_layout_contract() {
     CHECK(chirp::native_offset(tiny, 0, 1, 0, 0) == 1);
     CHECK(chirp::native_offset(tiny, 0, 0, 1, 0) == tiny.w_stride * 3);
     CHECK(chirp::native_offset(tiny, 0, 2, 1, 3) == tiny.w_stride * 3 + 3 * 3 + 2);
+    // Compact NHWC (w_stride == 0) must fall back to the packed W*C row pitch.
+    chirp::TensorAttrView tiny_packed = tiny;
+    tiny_packed.w_stride = 0;
+    tiny_packed.size_with_stride = 2 * 4 * 3;
+    CHECK(chirp::native_offset(tiny_packed, 0, 0, 1, 0) == 4 * 3);
+    CHECK(chirp::native_offset(tiny_packed, 0, 2, 1, 3) == 4 * 3 + 3 * 3 + 2);
+    const char* packed_reason = "";
+    CHECK(chirp::validate_input_attr(tiny_packed, 3, 2, 4, &packed_reason));
     chirp::TensorAttrView contiguous{};
     contiguous.fmt_id = chirp::kFmtNchw;
     contiguous.n_dims = 4;
