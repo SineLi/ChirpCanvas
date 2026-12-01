@@ -1,6 +1,6 @@
 part of 'frame_location.dart';
 
-// Prototype WGS84 coordinates (approximate municipal centers) and IANA zones.
+// 手选目录与 WGS84 备用参考点。能够核对的公开坐标见 city_points.g.dart。
 const chinaProvinces = <FrameProvince>[
   FrameProvince(
     id: 'beijing',

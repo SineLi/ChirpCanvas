@@ -32,6 +32,14 @@ const _darkModeKey = 'dark_mode';
 
 Future<void> main() async {
   WidgetsFlutterBinding.ensureInitialized();
+  LicenseRegistry.addLicense(() async* {
+    yield const LicenseEntryWithLineBreaks(
+      ['GeoNames'],
+      '© GeoNames contributors · https://www.geonames.org/\n'
+      'CC BY 4.0 · https://creativecommons.org/licenses/by/4.0/\n\n'
+      'ChirpCanvas selects and matches WGS84 city reference points from the GeoNames cities15000 data export.',
+    );
+  });
   if (kIsWeb) {
     // Ship the browser decoder with the app so scanning needs no third-party CDN.
     MobileScannerPlatform.instance.setBarcodeLibraryScriptUrl(

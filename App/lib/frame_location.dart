@@ -5,6 +5,7 @@ import 'package:flutter/material.dart';
 import 'ui.dart';
 
 part 'china_cities.dart';
+part 'city_points.g.dart';
 
 typedef ReadPhoneLocation = Future<FrameLocation> Function();
 
@@ -38,8 +39,8 @@ class FrameLocation {
     this.id,
     this.province,
     this.city,
-    this.latitude,
-    this.longitude,
+    this._latitude,
+    this._longitude,
     this.timeZone, {
     this.utcOffset = const Duration(hours: 8),
   });
@@ -47,9 +48,20 @@ class FrameLocation {
   final String id;
   final String province;
   final String city;
-  final double latitude;
-  final double longitude;
+  final double _latitude;
+  final double _longitude;
   final String timeZone;
+
+  // 手选城市先使用已匹配的公开参考点。手机位置按设备实收的坐标读取。
+  double get latitude => _publicCityPoints[id]?.$1 ?? _latitude;
+  double get longitude => _publicCityPoints[id]?.$2 ?? _longitude;
+
+  String get coordinatesLabel {
+    final northSouth = latitude < 0 ? '南纬' : '北纬';
+    final eastWest = longitude < 0 ? '西经' : '东经';
+    return '$northSouth ${latitude.abs().toStringAsFixed(3)}° · '
+        '$eastWest ${longitude.abs().toStringAsFixed(3)}°';
+  }
 
   /// 手选目录中的城市均采用固定 UTC+08:00。设备当地日期使用下发偏移。
   final Duration utcOffset;
@@ -76,15 +88,58 @@ class FrameLocation {
     }
     final lat = latitude.toStringAsFixed(3);
     final lon = longitude.toStringAsFixed(3);
+    final roundedLatitude = double.parse(lat);
+    final roundedLongitude = double.parse(lon);
+    final vicinity = _closestCity(roundedLatitude, roundedLongitude);
     return FrameLocation(
       'phone:$lat,$lon,${offset.inMinutes}',
-      '',
-      '手机当前位置',
-      double.parse(lat),
-      double.parse(lon),
+      vicinity?.province ?? '',
+      vicinity == null ? '手机当前位置' : '${vicinity.city}附近',
+      roundedLatitude,
+      roundedLongitude,
       'phone',
       utcOffset: Duration(minutes: offset.inMinutes),
     );
+  }
+
+  // 城市点只能描述附近地名。太远或两个参考点距离接近时，保留通用标签。
+  static FrameLocation? _closestCity(double latitude, double longitude) {
+    const coverageKm = 30.0;
+    const minimumLeadKm = 5.0;
+    FrameLocation? closest;
+    var firstDistance = double.infinity;
+    var secondDistance = double.infinity;
+    for (final city in _byId.values) {
+      final distance = _distanceKm(latitude, longitude, city);
+      if (distance < firstDistance) {
+        secondDistance = firstDistance;
+        firstDistance = distance;
+        closest = city;
+      } else if (distance < secondDistance) {
+        secondDistance = distance;
+      }
+    }
+    return firstDistance <= coverageKm &&
+            secondDistance - firstDistance >= minimumLeadKm
+        ? closest
+        : null;
+  }
+
+  static double _distanceKm(
+    double latitude,
+    double longitude,
+    FrameLocation city,
+  ) {
+    const radiansPerDegree = math.pi / 180;
+    final latA = latitude * radiansPerDegree;
+    final latB = city.latitude * radiansPerDegree;
+    final halfDeltaLongitude =
+        (city.longitude - longitude) * radiansPerDegree / 2;
+    final latTerm = math.sin((latB - latA) / 2);
+    final lonTerm = math.sin(halfDeltaLongitude);
+    final haversine =
+        latTerm * latTerm + math.cos(latA) * math.cos(latB) * lonTerm * lonTerm;
+    return 12742 * math.asin(math.sqrt(haversine.clamp(0.0, 1.0)));
   }
 
   static FrameLocation? forId(String? id) {
@@ -161,7 +216,8 @@ class _FrameLocationCardState extends State<FrameLocationCard> {
   @override
   Widget build(BuildContext context) {
     final theme = Theme.of(context);
-    final city = widget.location?.city;
+    final location = widget.location;
+    final city = location?.city;
     final change = _findingLocation ? null : widget.onChanged;
     final read = widget.readPhoneLocation;
     return Card.outlined(
@@ -190,6 +246,21 @@ class _FrameLocationCardState extends State<FrameLocationCard> {
                         maxLines: 1,
                         overflow: TextOverflow.ellipsis,
                         style: theme.textTheme.titleMedium,
+                      ),
+                      Visibility(
+                        visible: location != null,
+                        maintainSize: true,
+                        maintainAnimation: true,
+                        maintainState: true,
+                        child: Text(
+                          location?.coordinatesLabel ??
+                              FrameLocation
+                                  .defaultDemoLocation
+                                  .coordinatesLabel,
+                          style: theme.textTheme.bodySmall?.copyWith(
+                            color: theme.colorScheme.onSurfaceVariant,
+                          ),
+                        ),
                       ),
                     ],
                   ),
@@ -366,6 +437,9 @@ class _CityPickerSheetState extends State<_CityPickerSheet> {
         return ListTile(
           selected: hasSelection,
           title: Text(province.name),
+          subtitle: isDirect
+              ? Text(province.cities.single.coordinatesLabel)
+              : null,
           trailing: isDirect
               ? (hasSelection ? const Icon(Icons.check_rounded) : null)
               : Row(
@@ -411,6 +485,7 @@ class _CityPickerSheetState extends State<_CityPickerSheet> {
         return ListTile(
           selected: isSelected,
           title: Text(location.city),
+          subtitle: Text(location.coordinatesLabel),
           trailing: isSelected ? const Icon(Icons.check_rounded) : null,
           onTap: () => Navigator.of(context).pop(location),
         );

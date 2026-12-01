@@ -26,12 +26,36 @@ void main() {
     );
     final restored = FrameLocation.forId(location.id)!;
     expect(restored, location);
+    expect(restored.city, '香港附近');
     expect(restored.latitude, 22.352);
     expect(restored.longitude, 114.125);
     expect(restored.utcOffset, const Duration(hours: 8));
     expect(FrameLocation.forId('phone:NaN,114,480'), isNull);
     expect(FrameLocation.forId('phone:181,114,480'), isNull);
   });
+
+  test(
+    'distant and ambiguous fixes retain their coordinates without a city guess',
+    () {
+      final london = FrameLocation.phone(51.5074, -0.1278, Duration.zero);
+      expect(london.city, '手机当前位置');
+      expect(london.coordinatesLabel, '北纬 51.507° · 西经 0.128°');
+
+      final hongKong = FrameLocation.forId('hong-kong')!;
+      final shenzhen = FrameLocation.forId('shenzhen')!;
+      final between = FrameLocation.phone(
+        (hongKong.latitude + shenzhen.latitude) / 2,
+        (hongKong.longitude + shenzhen.longitude) / 2,
+        const Duration(hours: 8),
+      );
+      expect(between.city, '手机当前位置');
+      expect(hongKong.coordinatesLabel, '北纬 22.278° · 东经 114.175°');
+      expect(
+        FrameLocation.forId('sansha')!.coordinatesLabel,
+        '北纬 16.831° · 东经 112.349°',
+      );
+    },
+  );
 
   testWidgets(
     'manual city flow skips the phone permission and denied can retry',
@@ -60,6 +84,7 @@ void main() {
       expect(requests, 0);
       await tester.tap(find.text('手动选城市'));
       await tester.pumpAndSettle();
+      expect(find.text('北纬 39.907° · 东经 116.397°'), findsOneWidget);
       await tester.tap(find.text('北京市'));
       await tester.pumpAndSettle();
       expect(requests, 0);
@@ -71,7 +96,9 @@ void main() {
       await tester.tap(find.text('使用当前位置'));
       await tester.pumpAndSettle();
       expect(requests, 2);
-      expect(selected?.city, '手机当前位置');
+      expect(selected?.city, '香港附近');
+      expect(find.text('香港附近'), findsOneWidget);
+      expect(find.text('北纬 22.352° · 东经 114.125°'), findsOneWidget);
       expect(selected?.latitude, 22.352);
       expect(selected?.utcOffset, DateTime.now().timeZoneOffset);
     },
