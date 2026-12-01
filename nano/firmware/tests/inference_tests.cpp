@@ -243,11 +243,23 @@ void rknn_layout_contract() {
     // Compact NHWC (w_stride == 0) must fall back to the packed W*C row pitch.
     chirp::TensorAttrView tiny_packed = tiny;
     tiny_packed.w_stride = 0;
-    tiny_packed.size_with_stride = 2 * 4 * 3;
     CHECK(chirp::native_offset(tiny_packed, 0, 0, 1, 0) == 4 * 3);
     CHECK(chirp::native_offset(tiny_packed, 0, 2, 1, 3) == 4 * 3 + 3 * 3 + 2);
+    // A frozen-size compact NHWC attr passes the window validation too.
+    chirp::TensorAttrView compact_frozen{};
+    compact_frozen.fmt_id = chirp::kFmtNhwc;
+    compact_frozen.n_dims = 4;
+    compact_frozen.dims[0] = 1;
+    compact_frozen.dims[1] = 224;
+    compact_frozen.dims[2] = 281;
+    compact_frozen.dims[3] = 3;
+    compact_frozen.w_stride = 0;
+    compact_frozen.zp = chirp::kInputZeroPoint;
+    compact_frozen.size = static_cast<std::uint32_t>(chirp::kFrontendWindowBytes);
+    compact_frozen.size_with_stride = static_cast<std::uint32_t>(chirp::kFrontendWindowBytes);
     const char* packed_reason = "";
-    CHECK(chirp::validate_input_attr(tiny_packed, 3, 2, 4, &packed_reason));
+    CHECK(chirp::validate_input_attr(compact_frozen, chirp::kWindowC, chirp::kWindowH,
+                                     chirp::kWindowW, &packed_reason));
     chirp::TensorAttrView contiguous{};
     contiguous.fmt_id = chirp::kFmtNchw;
     contiguous.n_dims = 4;
