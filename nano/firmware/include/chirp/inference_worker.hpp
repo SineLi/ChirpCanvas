@@ -12,8 +12,8 @@ namespace chirp {
 // Frozen B0-p100 inference contract (config/inference_baseline.json and the
 // board attrs evidence r19m_local_verify1_attrs.json). Adapters must enforce
 // these numbers; they are not renegotiable at runtime.
-//   audio:   32000 Hz mono Q23 int32 (PCM16 << 8), 96000 samples per 3 s
-//            window, 3 s hop; two in-flight windows = 768000 B of ring.
+//   audio:   32000 Hz mono Q23 int32 (PCM16 * 256), 96000 samples per 3 s
+//            window. The runtime owns the stride and window buffers.
 //   input:   INT8 NHWC [1,224,281,3], pass_through=1, zp=-52,
 //            scale~=0.03920870647, w_stride=288, size_with_stride=193536,
 //            zero-point padding plus explicit DMA cache sync before/after run.
@@ -68,8 +68,8 @@ struct InferenceWindowResult {
 // Lifecycle contract shared by the host mock and the RKNN adapter:
 //   init() -> ready() -> submit()* -> shutdown(); submit after shutdown or a
 // failed init returns NotInitialized; init on a live worker returns
-// AlreadyInitialized. Implementations must stay non-blocking for callers that
-// serialize windows themselves (single-slot, no internal queue).
+// AlreadyInitialized. submit() processes one window synchronously. Callers
+// needing concurrent capture run it on their own worker thread.
 class InferenceWorker {
 public:
     virtual ~InferenceWorker() = default;

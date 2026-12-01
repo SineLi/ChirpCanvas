@@ -62,6 +62,7 @@ public:
     // Forwards to the scheduler; on a successful Scene refresh the displayed
     // selection is committed so later ticks compare against what is shown.
     bool refresh_complete(MonotonicMs now, bool success);
+    void clear_recent_detections() noexcept;
 
     // --- views for the display adapter ---
     ClockText clock_text() const { return clock_text_; }
@@ -75,6 +76,7 @@ public:
     PlanService& plan() { return plan_; }
     DetectionLog& log() { return log_; }
     HitLogRecorder* hit_log() { return hit_log_; }
+    HitLogFormat hit_log_format() const { return hit_log_format_; }
     RefreshScheduler& refresh() { return refresh_; }
 
 private:

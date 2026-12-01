@@ -2,6 +2,7 @@
 #include "chirp/activity.hpp"
 
 #include <cstdint>
+#include <optional>
 
 namespace chirp {
 // Wall-clock UTC in seconds (int64; year 2038-safe). Monotonic timing stays
@@ -39,6 +40,9 @@ public:
     // Ignore stale timestamps without discarding elapsed subsecond time.
     void advance_to(MonotonicMs now) noexcept;
     DeviceNow now() const noexcept;
+    // Resolve a captured window's monotonic end using the current trusted anchor.
+    // A stamp from before that anchor belongs to a previous clock epoch.
+    std::optional<std::uint64_t> utc_ms_at(MonotonicMs stamp) const noexcept;
     TimeValidity validity() const noexcept { return now().validity; }
 
     // True after apply_sync moved the wall clock backwards relative to the

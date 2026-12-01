@@ -9,7 +9,7 @@ constexpr std::uint8_t kStateVersion = 1;
 
 FactoryResetService::FactoryResetService(ConfigStore& store, DeviceCore& core,
                                          BindingService& binding, const FactoryResetConfig& config)
-    : store_(store), log_(core.log()), binding_(binding), config_(config), hit_log_(core.hit_log()) {
+    : store_(store), core_(core), binding_(binding), config_(config), hit_log_(core.hit_log()) {
     load_stage();
     if (hit_log_) hit_log_->set_reset_pending(reset_pending());
 }
@@ -98,7 +98,8 @@ bool FactoryResetService::run_pending_reset(MonotonicMs) {
     // the next run (an extra generation bump from redoing is harmless).
     if (stage_ == ResetStage::ResettingLog) {
         if (hit_log_ && !hit_log_->reset_generation()) return false;
-        if (!log_.reset_generation()) return false;
+        if (!core_.log().reset_generation()) return false;
+        core_.clear_recent_detections();
         if (!save_stage(ResetStage::Done)) return false;
         stage_ = ResetStage::Done;
     }

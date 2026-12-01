@@ -13,6 +13,7 @@ add_library(chirp_core
     src/config_store.cpp
     src/crc.cpp
     src/device_core.cpp
+    src/device_runtime.cpp
     src/device_time.cpp
     src/detection_log.cpp
     src/factory_reset.cpp
@@ -120,6 +121,14 @@ target_link_libraries(chirpcanvas_sim PRIVATE chirp_core)
 target_include_directories(chirpcanvas_sim PRIVATE generated)
 
 include(CTest)
+if(BUILD_TESTING)
+    add_executable(chirp_runtime_tests tests/runtime_tests.cpp)
+    target_link_libraries(chirp_runtime_tests PRIVATE chirp_core)
+    if(NOT CMAKE_CROSSCOMPILING)
+        add_test(NAME runtime COMMAND chirp_runtime_tests)
+        set_tests_properties(runtime PROPERTIES TIMEOUT 30)
+    endif()
+endif()
 if(BUILD_TESTING AND NOT CMAKE_CROSSCOMPILING)
     add_executable(chirp_core_tests tests/core_tests.cpp)
     target_link_libraries(chirp_core_tests PRIVATE chirp_core)

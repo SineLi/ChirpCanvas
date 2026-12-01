@@ -17,6 +17,16 @@ DeviceNow TimeService::now() const noexcept {
     return {anchor_utc_ + elapsed, validity_};
 }
 
+std::optional<std::uint64_t> TimeService::utc_ms_at(MonotonicMs stamp) const noexcept {
+    if (validity_ != TimeValidity::Valid || stamp < anchor_ms_ || stamp > current_ms_) {
+        return std::nullopt;
+    }
+    const auto elapsed = stamp - anchor_ms_;
+    const auto remaining_ms = static_cast<std::uint64_t>(kLastSupportedUtc - anchor_utc_) * 1000;
+    if (elapsed > remaining_ms + 999) return std::nullopt;
+    return static_cast<std::uint64_t>(anchor_utc_) * 1000 + elapsed;
+}
+
 bool TimeService::apply_sync(UtcSeconds utc) noexcept {
     // Zero/negative UTC is a client bug, not a time; reject without changing
     // state so diagnostics can distinguish "rejected" from "applied".

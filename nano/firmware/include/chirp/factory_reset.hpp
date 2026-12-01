@@ -60,7 +60,7 @@ private:
     void finish();
 
     ConfigStore& store_;
-    DetectionLog& log_;
+    DeviceCore& core_;
     BindingService& binding_;
     FactoryResetConfig config_{};
     HitLogRecorder* hit_log_;

@@ -23,13 +23,12 @@ def main() -> None:
     build.mkdir(parents=True, exist_ok=True)
     common = ["g++", "-std=c++17", "-Wall", "-Wextra", "-Wpedantic", "-Wconversion", "-Wshadow",
               "-finput-charset=UTF-8", "-fexec-charset=UTF-8", "-Iinclude", "-Igenerated",
-              "-Isrc/frontend", "-g"]
+              "-Isrc/frontend", "-g", "-pthread"]
     if args.sanitizers:
         common += ["-fsanitize=address,undefined", "-fno-omit-frame-pointer"]
     sources = ["src/activity.cpp", "src/fuzzy_clock.cpp", "src/refresh_scheduler.cpp"]
-    for main_file, name in [("tests/core_tests.cpp", "chirp_core_tests"), ("app/sim_main.cpp", "chirpcanvas_sim")]:
-        run(common + sources + [main_file, "-o", str(build / name)])
-        run([str(build / name)])
+    run(common + sources + ["tests/core_tests.cpp", "-o", str(build / "chirp_core_tests")])
+    run([str(build / "chirp_core_tests")])
     infer_sources = sources + ["src/inference_worker.cpp", "src/sha256.cpp"]
     # -x c keeps the vendored frontend compiled as C (g++ would mangle its names).
     run(common + infer_sources + ["-x", "c", "src/frontend/integer_frontend.c", "-x", "c++",
@@ -37,7 +36,7 @@ def main() -> None:
     run([str(build / "chirp_inference_tests")])
     device_sources = sources + [
         "src/asset_pack.cpp", "src/config_store.cpp", "src/crc.cpp", "src/device_core.cpp",
-        "src/device_time.cpp", "src/detection_log.cpp", "src/inference_worker.cpp",
+        "src/device_time.cpp", "src/detection_log.cpp", "src/hit_log.cpp", "src/inference_worker.cpp",
         "src/location.cpp", "src/recognition_plan.cpp", "src/sha256.cpp", "src/sun_times.cpp"]
     config_sources = sources + [
         "src/config_store.cpp", "src/crc.cpp", "src/device_time.cpp",
@@ -52,12 +51,17 @@ def main() -> None:
     link_sources = sources + [
         "src/asset_pack.cpp", "src/binding.cpp", "src/config_store.cpp", "src/crc.cpp",
         "src/device_core.cpp", "src/device_time.cpp", "src/detection_log.cpp",
-        "src/factory_reset.cpp", "src/inference_worker.cpp", "src/location.cpp",
+        "src/factory_reset.cpp", "src/hit_log.cpp", "src/inference_worker.cpp", "src/location.cpp",
         "src/protocol.cpp", "src/recognition_plan.cpp", "src/session.cpp",
         "src/sha256.cpp", "src/sun_times.cpp", "src/transport.cpp"]
     run(common + link_sources + ["-x", "c", "src/frontend/integer_frontend.c", "-x", "c++",
                                  "tests/link_tests.cpp", "-o", str(build / "chirp_link_tests")])
     run([str(build / "chirp_link_tests")])
+    runtime_sources = link_sources + ["src/device_runtime.cpp"]
+    for main_file, name in [("tests/runtime_tests.cpp", "chirp_runtime_tests"),
+                            ("app/sim_main.cpp", "chirpcanvas_sim")]:
+        run(common + runtime_sources + [main_file, "-o", str(build / name)])
+        run([str(build / name)])
     run([sys.executable, "-m", "unittest", "discover", "-s", "tests", "-p", "test_*.py"])
     run([sys.executable, "scripts/validate_catalog.py"])
 

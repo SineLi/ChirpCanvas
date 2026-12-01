@@ -160,4 +160,6 @@ bool DeviceCore::refresh_complete(MonotonicMs now, bool success) {
     in_flight_is_scene_ = false;
     return true;
 }
+
+void DeviceCore::clear_recent_detections() noexcept { tracker_ = {}; }
 }  // namespace chirp
