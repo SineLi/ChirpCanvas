@@ -11,6 +11,7 @@ typedef ReadPhoneLocation = Future<FrameLocation> Function();
 
 enum FrameLocationLookupFailure implements Exception {
   denied('未获定位权限，可以手动选城市。'),
+  busy('上一次定位尚未结束，请稍后重试。'),
   unavailable('无法读取手机位置，请检查系统定位或手动选城市。'),
   timeout('手机定位超时，请重试或手动选城市。');
 

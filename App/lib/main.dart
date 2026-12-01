@@ -61,7 +61,6 @@ Future<void> main() async {
     } catch (error) {
       debugPrint('打开本地识别记录失败: $error');
     }
-    createFrame = _makeAndroidDemoController(store);
     String? savedLocationId;
     try {
       savedLocationId = await readAndroidSavedLocation();
@@ -70,6 +69,10 @@ Future<void> main() async {
       savedLocationId = '';
       debugPrint('打开本机位置缓存失败: $error');
     }
+    createFrame = _makeAndroidDemoController(
+      store,
+      initialUtcOffset: decodeAndroidSavedOffset(savedLocationId),
+    );
     locationPreference = (
       savedId: savedLocationId,
       save: writeAndroidSavedLocation,
@@ -211,7 +214,9 @@ class _ChirpCanvasAppState extends State<ChirpCanvasApp> {
     setState(() => _savedLocation = location);
     if (widget.locationPreference case final storage?) {
       try {
-        await storage.save(location?.id);
+        await storage.save(
+          encodeAndroidSavedPosition(location, _frame.fixedUtcOffset),
+        );
       } catch (error) {
         debugPrint('保存本机位置缓存失败: $error');
       }
@@ -352,43 +357,45 @@ DemoFrame _createDemoFrame({
 }
 
 /// Android 先用模拟相框验证 V2 消息和 SQLite 缓存。
-CreateFrameController _makeAndroidDemoController(HitLogStore? store) =>
-    ({required initiallyPaired, required savedLocation}) {
-      // 回放窗口样例，不按 App 墙钟补造在暂停或断开期间发生的识别。
-      final simulatedDevice = SimulatedHitLog(
-        generation: BigInt.one,
-        blocks: simulatedRecentBlocks(DateTime.now()),
-        latency: const Duration(milliseconds: 45),
-      );
-      final logSupport = frameLogSupport(
-        SimulatedHitLog.protocolVersion,
-        SimulatedHitLog.capabilities,
-      );
-      late final DemoFrame frame;
-      final history = store != null && logSupport == FrameLogSupport.hitWindows
-          ? HitLogSynchronizer(
-              deviceId: DemoFramePairingTransport.candidate.id,
-              client: HitLogProtocolClient((request) async {
-                if (!frame.isConnected) throw const SimulatedHitLogLinkLost();
-                final response = await simulatedDevice.exchange(request);
-                if (!frame.isConnected) throw const SimulatedHitLogLinkLost();
-                return response;
-              }),
-              store: store,
-            )
-          : null;
-      frame = DemoFrame(
-        historySync: history,
-        historyUnavailable: store == null,
-        readPhoneLocation: readAndroidPhoneLocation,
-        device: SimulatedFrameDevice(),
-      );
-      if (initiallyPaired) {
-        frame.preview(paired: true, savedLocation: savedLocation);
-      }
-      unawaited(frame.restoreHitLog());
-      return frame;
-    };
+CreateFrameController _makeAndroidDemoController(
+  HitLogStore? store, {
+  Duration? initialUtcOffset,
+}) => ({required initiallyPaired, required savedLocation}) {
+  // 回放窗口样例，不按 App 墙钟补造在暂停或断开期间发生的识别。
+  final simulatedDevice = SimulatedHitLog(
+    generation: BigInt.one,
+    blocks: simulatedRecentBlocks(DateTime.now()),
+    latency: const Duration(milliseconds: 45),
+  );
+  final logSupport = frameLogSupport(
+    SimulatedHitLog.protocolVersion,
+    SimulatedHitLog.capabilities,
+  );
+  late final DemoFrame frame;
+  final history = store != null && logSupport == FrameLogSupport.hitWindows
+      ? HitLogSynchronizer(
+          deviceId: DemoFramePairingTransport.candidate.id,
+          client: HitLogProtocolClient((request) async {
+            if (!frame.isConnected) throw const SimulatedHitLogLinkLost();
+            final response = await simulatedDevice.exchange(request);
+            if (!frame.isConnected) throw const SimulatedHitLogLinkLost();
+            return response;
+          }),
+          store: store,
+        )
+      : null;
+  frame = DemoFrame(
+    historySync: history,
+    historyUnavailable: store == null,
+    readPhoneLocation: readAndroidPhoneLocation,
+    device: SimulatedFrameDevice(initialUtcOffset: initialUtcOffset),
+  );
+  if (initiallyPaired) {
+    frame.preview(paired: true, savedLocation: savedLocation);
+  }
+  unawaited(frame.restoreHitLog());
+  return frame;
+};
 
 enum _DemoAction { paired, unpaired, disconnected, pairingError, onboarding }
 

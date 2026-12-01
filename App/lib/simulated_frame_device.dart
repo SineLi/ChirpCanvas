@@ -9,7 +9,9 @@ class SimulatedFrameDevice {
     this.firmwareVersion = '0.1.0-demo',
     this.planWindowLimit = 16,
     Duration Function()? monotonicTime,
-  }) : _monotonicTime = monotonicTime ?? _startStopwatch();
+    Duration? initialUtcOffset,
+  }) : _monotonicTime = monotonicTime ?? _startStopwatch(),
+       _position = FramePosition(null, initialUtcOffset);
 
   final String name;
   final String firmwareVersion;
@@ -17,7 +19,7 @@ class SimulatedFrameDevice {
   final Duration Function() _monotonicTime;
   String? _owner;
   Object? _activeSession;
-  FramePosition _position = const FramePosition(null, null);
+  FramePosition _position;
   RecognitionPlan _plan = RecognitionPlan();
   DateTime? _utcAtSync;
   Duration? _ticksAtSync;
