@@ -5,11 +5,16 @@
 namespace chirp {
 namespace {
 constexpr std::uint8_t kStateVersion = 1;
-// Record layout (36 B, fixed): seq u64 | started u64 | ended u64 | species u16
-// | hits u16 | revision u32 | flags u8 | reserved u8*3.
-constexpr std::size_t kRecordBytes = 36;
+// Sentinel monotonic stamp for merge pointers restored from storage: real
+// monotonic time never reaches this, so unknown timestamps never merge.
+constexpr MonotonicMs kMonotonicUnknown = ~static_cast<MonotonicMs>(0);
+// Record layout (44 B, fixed): seq u64 | started u64 | ended u64 | species
+// u16 | hits u16 | revision u32 | flags u8 | reserved u8*3 | generation u64.
+// The generation rides in every record so a lost checkpoint can be rebuilt
+// by scanning instead of wiping history (review P2-1).
+constexpr std::size_t kRecordBytes = 44;
 
-void encode_record(const DetectionEventSummary& e, std::uint8_t* out) noexcept {
+void encode_record(const DetectionEventSummary& e, std::uint64_t generation, std::uint8_t* out) noexcept {
     put_u64(out, e.event_seq);
     put_u64(out + 8, static_cast<std::uint64_t>(e.started_at_utc));
     put_u64(out + 16, static_cast<std::uint64_t>(e.ended_at_utc));
@@ -18,9 +23,11 @@ void encode_record(const DetectionEventSummary& e, std::uint8_t* out) noexcept {
     put_u32(out + 28, e.revision);
     out[32] = e.time_valid ? 1 : 0;
     out[33] = out[34] = out[35] = 0;
+    put_u64(out + 36, generation);
 }
 
-bool decode_record(const std::uint8_t* in, std::size_t size, DetectionEventSummary& e) noexcept {
+bool decode_record(const std::uint8_t* in, std::size_t size, DetectionEventSummary& e,
+                   std::uint64_t& generation) noexcept {
     if (size != kRecordBytes) return false;
     e.event_seq = get_u64(in);
     e.started_at_utc = static_cast<UtcSeconds>(get_u64(in + 8));
@@ -29,6 +36,7 @@ bool decode_record(const std::uint8_t* in, std::size_t size, DetectionEventSumma
     e.hit_count = get_u16(in + 26);
     e.revision = get_u32(in + 28);
     e.time_valid = (in[32] & 1) != 0;
+    generation = get_u64(in + 36);
     return true;
 }
 }  // namespace
@@ -84,29 +92,54 @@ DetectionLog::DetectionLog(EventStorage& storage, ConfigStore& state_store,
     : storage_(storage), state_store_(state_store), limits_(limits) {
     for (std::uint16_t species = 0; species < 256; ++species) open_[species].species = species;
     if (!load_state()) {
-        // No usable checkpoint: open a fresh generation with a clean record
-        // area instead of exposing a possibly torn history (RST-02 spirit).
-        generation_ = 1;
-        first_seq_ = 1;
-        last_seq_ = 0;
-        storage_.clear();
+        // Checkpoint lost or torn (e.g. the state write failed before a
+        // restart). The records themselves are self-describing, so rebuild
+        // first/last from the retained area and OPEN A NEW GENERATION: old
+        // cursors then get an explicit GenerationReset instead of silently
+        // aliasing reused sequence numbers (review P2-1). Empty areas start
+        // at generation 1.
+        if (storage_.count() == 0) {
+            generation_ = 1;
+            first_seq_ = 1;
+            last_seq_ = 0;
+        } else {
+            rebuild_from_records();
+        }
         return;
     }
     restore_open_events();
 }
 
+void DetectionLog::rebuild_from_records() {
+    std::uint8_t raw[kRecordBytes];
+    DetectionEventSummary summary;
+    std::uint64_t record_generation = 0;
+    std::size_t size = 0;
+    first_seq_ = 0;
+    last_seq_ = 0;
+    generation_ = 0;
+    for (std::size_t index = 0; index < storage_.count(); ++index) {
+        if (!storage_.read(index, raw, sizeof(raw), size)) continue;
+        if (!decode_record(raw, size, summary, record_generation)) continue;
+        if (first_seq_ == 0) first_seq_ = summary.event_seq;
+        last_seq_ = summary.event_seq;
+        if (record_generation > generation_) generation_ = record_generation;
+    }
+    if (generation_ == 0) generation_ = 1;  // records without a generation field
+    generation_ += 1;  // stale cursors must see an explicit generation reset
+}
+
 void DetectionLog::restore_open_events() {
     // Rebuild per-species merge pointers from the retained records. Monotonic
-    // stamps do not survive a reboot, so only trusted-time (wall clock)
-    // adjacency keeps merging across restarts; unconfirmed-time events start
-    // fresh rather than guessing a distance.
-    constexpr MonotonicMs kMonotonicUnknown = ~static_cast<MonotonicMs>(0);
+    // stamps do not survive a reboot (kMonotonicUnknown), so restored events
+    // merge only through trusted wall-clock adjacency.
     std::uint8_t raw[kRecordBytes];
     for (std::size_t index = 0; index < storage_.count(); ++index) {
         std::size_t size = 0;
         if (!storage_.read(index, raw, sizeof(raw), size)) continue;
         DetectionEventSummary summary;
-        if (!decode_record(raw, size, summary)) continue;
+        std::uint64_t record_generation = 0;
+        if (!decode_record(raw, size, summary, record_generation)) continue;
         auto& open = open_[summary.species_id];
         open.index = index;
         open.species = summary.species_id;
@@ -132,7 +165,7 @@ bool DetectionLog::load_state() {
     const std::uint64_t last_seq = get_u64(decoded + 17);
     if (generation == 0 || first_seq == 0 || last_seq + 1 < first_seq) return false;
     // The checkpoint must agree with the record area; disagreement (torn
-    // state after power loss) falls back to a fresh generation.
+    // state after power loss) falls back to the record-driven rebuild.
     const std::size_t kept = storage_.count();
     if (kept != static_cast<std::size_t>(last_seq - first_seq + 1)) return false;
     generation_ = generation;
@@ -172,9 +205,18 @@ bool DetectionLog::add_hit(std::uint16_t species_id, UtcSeconds window_end_utc,
     if (open.valid) {
         // Same-species adjacency (LOG-01). Only merge windows whose trust
         // matches: mixing a trusted window into an unconfirmed event would
-        // falsify one side's timestamps.
+        // falsify one side's timestamps. Trusted-time merges additionally
+        // require real-time adjacency on the monotonic timeline, so a stale
+        // or frozen wall clock cannot glue distant windows together; the
+        // unknown-stamp sentinel keeps post-reboot wall merging working.
+        const bool mono_known = open.ended_monotonic != kMonotonicUnknown;
+        const bool mono_adjacent =
+            !mono_known ||
+            (monotonic_ms >= open.ended_monotonic &&
+             monotonic_ms - open.ended_monotonic <=
+                 static_cast<MonotonicMs>(limits_.merge_window_seconds) * 1000);
         const bool wall_mergeable =
-            time_valid && open.time_valid && window_end_utc > open.ended_utc &&
+            time_valid && open.time_valid && mono_adjacent && window_end_utc >= open.ended_utc &&
             window_end_utc - open.ended_utc <= static_cast<UtcSeconds>(limits_.merge_window_seconds);
         const bool mono_mergeable = !time_valid && !open.time_valid &&
                                     monotonic_ms >= open.ended_monotonic &&
@@ -185,11 +227,12 @@ bool DetectionLog::add_hit(std::uint16_t species_id, UtcSeconds window_end_utc,
             std::size_t size = 0;
             if (!storage_.read(open.index, raw, sizeof(raw), size)) return false;
             DetectionEventSummary summary;
-            if (!decode_record(raw, size, summary)) return false;
+            std::uint64_t record_generation = 0;
+            if (!decode_record(raw, size, summary, record_generation)) return false;
             summary.ended_at_utc = window_end_utc;
             summary.hit_count = summary.hit_count < 65535 ? summary.hit_count + 1 : 65535;
             summary.revision += 1;
-            encode_record(summary, raw);
+            encode_record(summary, generation_, raw);
             // Same event_seq survives; only the tail, hits and revision move.
             if (!storage_.update(open.index, raw, kRecordBytes)) return false;
             open.ended_utc = summary.ended_at_utc;
@@ -206,7 +249,7 @@ bool DetectionLog::add_hit(std::uint16_t species_id, UtcSeconds window_end_utc,
     fresh.revision = 0;
     fresh.time_valid = time_valid;
     std::uint8_t raw[kRecordBytes];
-    encode_record(fresh, raw);
+    encode_record(fresh, generation_, raw);
     if (!storage_.append(raw, kRecordBytes)) return false;
     ++last_seq_;
     open.index = storage_.count() - 1;
@@ -257,7 +300,8 @@ LogPage DetectionLog::read_page(const LogCursor& cursor, std::size_t max_events)
             return page;
         }
         DetectionEventSummary summary;
-        if (!decode_record(raw, size, summary)) {
+        std::uint64_t record_generation = 0;
+        if (!decode_record(raw, size, summary, record_generation)) {
             page.status = LogPageStatus::TemporarilyUnavailable;
             page.events.clear();
             page.next_cursor = cursor.next_seq;

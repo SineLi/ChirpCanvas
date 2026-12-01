@@ -36,6 +36,8 @@ enum class LogPageStatus : std::uint8_t {
 struct LogPage {
     LogPageStatus status = LogPageStatus::Ok;
     std::uint64_t generation = 0;
+    // Transfer-side scratch, clamped to page_max (64 * 36 B). The board UART
+    // adapter will switch this to a caller-provided fixed buffer (M3).
     std::vector<DetectionEventSummary> events;
     std::uint64_t next_cursor = 0;  // meaningful when status==Ok
     bool has_more = false;
@@ -126,6 +128,7 @@ private:
     };
 
     bool load_state();
+    void rebuild_from_records();
     void restore_open_events();
     bool write_state() const;
     bool evict_until_under_limits();

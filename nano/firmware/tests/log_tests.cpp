@@ -125,10 +125,73 @@ void detection_log_module() {
     CHECK(flaky_log.add_hit(6, 200, true, 200));  // unaffected by earlier read fault
     CHECK(flaky_log.last_seq() == before + 1);
 }
+
+void detection_log_recovery() {
+    // Byte-cap eviction path (review P3-6a): records are 44 bytes, so a 100 B
+    // cap holds two records and evicts the oldest on the third hit.
+    chirp::MemoryEventStorage storage;
+    chirp::MemoryConfigStore store;
+    chirp::DetectionLogLimits limits;
+    limits.max_events = 4096;
+    limits.max_bytes = 100;
+    chirp::DetectionLog log(storage, store, limits);
+    CHECK(log.add_hit(1, 10, true, 10));
+    CHECK(log.add_hit(2, 20, true, 20));
+    CHECK(log.retained() == 2);
+    const chirp::LogCursor stale{log.generation(), 1};
+    CHECK(log.add_hit(3, 30, true, 30));  // 132 B > cap: oldest evicted
+    CHECK(log.retained() == 2 && log.min_seq() == 2);
+    const auto expired = log.read_page(stale, 4);
+    CHECK(expired.status == chirp::LogPageStatus::CursorExpired);
+    CHECK(expired.next_cursor == 2);
+
+    // Lost checkpoint + intact records: rebuild from the records, open a new
+    // generation, never wipe history (review P2-1).
+    chirp::MemoryEventStorage rebuild_storage;
+    chirp::MemoryConfigStore rebuild_store;
+    chirp::DetectionLogLimits rebuild_limits;
+    rebuild_limits.merge_window_seconds = 120;
+    chirp::DetectionLog first(rebuild_storage, rebuild_store, rebuild_limits);
+    CHECK(first.add_hit(5, 100, true, 100));
+    CHECK(first.add_hit(6, 900, true, 900));
+    const auto generation_before = first.generation();
+    const chirp::LogCursor client_cursor{generation_before, 2};
+    rebuild_store.remove(chirp::kRecLogState);  // model a torn/lost checkpoint
+
+    chirp::DetectionLog second(rebuild_storage, rebuild_store, rebuild_limits);
+    CHECK(second.generation() == generation_before + 1);  // never silently reused
+    CHECK(second.retained() == 2);                        // history survived
+    CHECK(second.last_seq() == 2);
+    const auto reset_page = second.read_page(client_cursor, 4);
+    CHECK(reset_page.status == chirp::LogPageStatus::GenerationReset);  // explicit, not silent
+    CHECK(reset_page.next_cursor == 1);
+    const auto fresh = second.read_page({second.generation(), 1}, 4);
+    CHECK(fresh.status == chirp::LogPageStatus::Ok && fresh.events.size() == 2);
+    CHECK(fresh.events[0].event_seq == 1 && fresh.events[1].event_seq == 2);
+    CHECK(second.add_hit(5, 500, true, 500));
+    CHECK(second.last_seq() == 3);
+
+    // State-write failure right after a hit: the record stays readable for
+    // this boot and the sequence is never reused (review P3-1/P3-6b).
+    chirp::MemoryEventStorage flaky_storage;
+    chirp::MemoryConfigStore flaky_store;
+    chirp::DetectionLog flaky(flaky_storage, flaky_store, rebuild_limits);
+    CHECK(flaky.add_hit(7, 10, true, 10));
+    flaky_store.fail_next_write = true;
+    CHECK(!flaky.add_hit(8, 20, true, 20));  // append ok, checkpoint write failed
+    CHECK(flaky.retained() == 2 && flaky.last_seq() == 2);
+    CHECK(flaky.read_page({flaky.generation(), 1}, 4).events.size() == 2);
+    // Next boot rebuilds from records (checkpoint lagging by one) and opens
+    // a new generation instead of clearing.
+    chirp::DetectionLog after(flaky_storage, flaky_store, rebuild_limits);
+    CHECK(after.generation() == flaky.generation() + 1);
+    CHECK(after.retained() == 2 && after.last_seq() == 2);
+}
 }  // namespace
 
 int main() {
     detection_log_module();
+    detection_log_recovery();
     std::cout << "Log checks passed: " << checks << '\n';
     return 0;
 }
