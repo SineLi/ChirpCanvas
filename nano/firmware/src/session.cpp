@@ -1,5 +1,6 @@
 #include "chirp/session.hpp"
 
+#include <algorithm>
 #include <cstring>
 
 namespace chirp {
@@ -157,6 +158,8 @@ Message DeviceSession::handle(const Message& request) {
             }
             // Clamp to the on-wire page capacity so any syntactically valid
             // request truncates instead of failing encode (review P2).
+            page_request.max_events = static_cast<std::uint8_t>(
+                std::min<std::size_t>(page_request.max_events, kMaxPageEventsOnWire));
             const LogCursor cursor{page_request.generation, page_request.next_seq};
             const auto page = core_.log().read_page(cursor, page_request.max_events);
             LogPageResponseBody response;

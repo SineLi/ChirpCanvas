@@ -500,8 +500,16 @@ void session_end_to_end() {
     CHECK(response.status == chirp::MsgStatus::Unauthorized);
     session.set_owner(owner_a);
 
-    // Review P2: page requests beyond the wire capacity truncate to Ok
-    // instead of an undecodable BadRequest.
+    // Review P2: page requests beyond the wire capacity truncate to Ok with
+    // exactly kMaxPageEventsOnWire events. The log holds 17 retained events
+    // (distinct species never merge), so an over-large request would fail
+    // encode without the clamp.
+    for (std::uint16_t species = 20; species <= 35; ++species) {  // species 10 already logged
+        const chirp::SpeciesId more_hits[] = {static_cast<chirp::SpeciesId>(species)};
+        CHECK(core.on_window_confirmed(more_hits, 1, 2000 + species,
+                                       chirp::from_civil(2026, 12, 1, 9 * 60, 8 * 3600), true));
+    }
+    CHECK(core.log().retained() == 17);
     request.request_id = 14;
     request.type = chirp::MsgType::ReadLogPage;
     page_request.generation = core.log().generation();
@@ -511,24 +519,34 @@ void session_end_to_end() {
     response = roundtrip(request, 14);
     CHECK(response.status == chirp::MsgStatus::Ok);
     CHECK(chirp::decode_log_page_response(response.body.data(), response.body.size(), page_back));
-    CHECK(page_back.events.size() <= chirp::kMaxPageEventsOnWire);
+    CHECK(page_back.events.size() == chirp::kMaxPageEventsOnWire);
+    CHECK(page_back.has_more == 1);
+    // The remainder is reachable through the returned cursor.
+    page_request.next_seq = page_back.next_cursor;
+    page_request.max_events = 255;
+    CHECK(chirp::encode_log_page_request(page_request, request.body));
+    request.request_id = 15;
+    response = roundtrip(request, 15);
+    CHECK(response.status == chirp::MsgStatus::Ok);
+    CHECK(chirp::decode_log_page_response(response.body.data(), response.body.size(), page_back));
+    CHECK(page_back.events.size() == 1 && page_back.has_more == 0);
 
     // Review P2: value errors vs persistence failures are distinguishable.
-    request.request_id = 15;
+    request.request_id = 16;
     request.type = chirp::MsgType::SetLocation;
     request.body = {0x00, 0x94, 0x35, 0x77, 0x00, 0x94, 0x35, 0x77};  // ±200 deg out of range
-    response = roundtrip(request, 15);
-    CHECK(response.status == chirp::MsgStatus::InvalidValue);
-    request.request_id = 16;
-    request.type = chirp::MsgType::SetPlan;
-    request.body = {1, 0, 1, 0x70, 0x70, 0x70, 0x70};  // start == end segment
     response = roundtrip(request, 16);
     CHECK(response.status == chirp::MsgStatus::InvalidValue);
-    store.fail_next_write = true;  // now a valid write hits the persistence fault
     request.request_id = 17;
+    request.type = chirp::MsgType::SetPlan;
+    request.body = {1, 0, 1, 0x70, 0x70, 0x70, 0x70};  // start == end segment
+    response = roundtrip(request, 17);
+    CHECK(response.status == chirp::MsgStatus::InvalidValue);
+    store.fail_next_write = true;  // now a valid write hits the persistence fault
+    request.request_id = 18;
     request.type = chirp::MsgType::SetTimezone;
     request.body = {0x00, 0x20, 0x00, 0x00};  // +8192 s (LE), in range
-    response = roundtrip(request, 17);
+    response = roundtrip(request, 18);
     CHECK(response.status == chirp::MsgStatus::PersistenceFailed);
 }
 }  // namespace
