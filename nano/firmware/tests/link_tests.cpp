@@ -394,6 +394,24 @@ void framing_layer() {
     const auto second = dup.feed(nullptr, 0);
     if (second.kind == chirp::FrameEventKind::FrameReceived) ++received;
     CHECK(received == 2);
+
+    // Complete a maximum-length frame and start the next in the same UART read.
+    chirp::FrameParser back_to_back;
+    const std::vector<std::uint8_t> max_payload(chirp::kMaxFramePayload, 0xa5);
+    std::vector<std::uint8_t> max_frame;
+    CHECK(chirp::FrameParser::write_frame(30, max_payload.data(), max_payload.size(), max_frame));
+    const std::size_t split = max_frame.size() - 32;
+    const auto partial = back_to_back.feed(max_frame.data(), split);
+    CHECK(partial.kind == chirp::FrameEventKind::None && partial.consumed_bytes == split);
+    std::vector<std::uint8_t> next_read(max_frame.begin() + split, max_frame.end());
+    next_read.insert(next_read.end(), frame.begin(), frame.end());
+    const auto completed = back_to_back.feed(next_read.data(), next_read.size());
+    CHECK(completed.kind == chirp::FrameEventKind::FrameReceived && completed.frame.seq == 30);
+    CHECK(completed.consumed_bytes == 32);
+    const auto next = back_to_back.feed(next_read.data() + completed.consumed_bytes,
+                                        next_read.size() - completed.consumed_bytes);
+    CHECK(next.kind == chirp::FrameEventKind::FrameReceived && next.frame.seq == event.frame.seq);
+    CHECK(next.consumed_bytes == frame.size());
 }
 
 // --------------------------------------------------- session + end-to-end

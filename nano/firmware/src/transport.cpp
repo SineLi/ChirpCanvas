@@ -12,7 +12,7 @@ constexpr std::uint8_t kSof1 = 0x7E;
 
 bool FrameParser::write_frame(std::uint16_t seq, const std::uint8_t* payload, std::size_t size,
                               std::vector<std::uint8_t>& out) {
-    if (size > kMaxFramePayload) return false;
+    if (size > kMaxFramePayload || (size != 0 && !payload)) return false;
     out.clear();
     out.push_back(kSof0);
     out.push_back(kSof1);
@@ -20,7 +20,7 @@ bool FrameParser::write_frame(std::uint16_t seq, const std::uint8_t* payload, st
     out.push_back(static_cast<std::uint8_t>((size >> 8) & 0xFF));
     out.push_back(static_cast<std::uint8_t>(seq & 0xFF));
     out.push_back(static_cast<std::uint8_t>((seq >> 8) & 0xFF));
-    out.insert(out.end(), payload, payload + size);
+    if (size != 0) out.insert(out.end(), payload, payload + size);
     // CRC over len+seq+payload (everything after the SOF pair).
     const std::uint16_t crc = crc16_ccitt(out.data() + 2, out.size() - 2);
     out.push_back(static_cast<std::uint8_t>(crc & 0xFF));
@@ -73,6 +73,7 @@ FrameEvent FrameParser::feed(const std::uint8_t* bytes, std::size_t size) {
         std::memcpy(buffer_.data() + buffered_, bytes, take);
     }
     buffered_ += take;
+    event.consumed_bytes = take;
 
     // Resync to a leading SOF pair; one attempt per feed keeps the parser
     // O(n) and gives the caller a single diagnosable event at a time.

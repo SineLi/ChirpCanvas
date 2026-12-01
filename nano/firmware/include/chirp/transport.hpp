@@ -31,6 +31,7 @@ enum class FrameEventKind : std::uint8_t {
 struct FrameEvent {
     FrameEventKind kind = FrameEventKind::None;
     Frame frame;
+    std::size_t consumed_bytes = 0;  // bytes accepted from this call
 };
 
 class FrameParser {
@@ -38,9 +39,9 @@ public:
     // Feeds raw UART bytes; may emit at most one event per call (frames are
     // handled one at a time; the remaining bytes stay buffered for the next
     // call, bounded by the parser's fixed capacity).
-    // Adapter contract: feed at most kMaxFrameBytes per call. A larger chunk
-    // is silently truncated to the free buffer space, so oversized chunks
-    // would lose bytes without any error signal.
+    // Feed again with any suffix beyond consumed_bytes. Parsing can return
+    // an event before consuming the entire UART read. Use feed(nullptr, 0)
+    // to drain additional events already buffered.
     FrameEvent feed(const std::uint8_t* bytes, std::size_t size);
     std::size_t pending_bytes() const { return buffered_; }
     // Serializes a payload into a ready-to-send frame.
