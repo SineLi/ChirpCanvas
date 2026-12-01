@@ -14,13 +14,14 @@ namespace chirp {
 //
 // The cleanup is staged and its progress is persisted so a power cut mid-
 // reset resumes (or safely redoes) on the next boot; new bindings are only
-// accepted once the reset completed. While a reset is pending, log reads
-// must already see the new generation so old data never leaks.
+// accepted once the reset completes. Sessions reject protected requests while
+// reset is pending, including the interval before the log is cleared.
 enum class ResetStage : std::uint8_t {
     Idle = 0,
     ClearingBinding = 1,
     ResettingLog = 2,
     Done = 3,
+    JournalUnavailable,  // runtime only, never written as a persisted stage
 };
 
 // Configurable draft: the long-press threshold and debounce are 待确认.
@@ -52,7 +53,7 @@ public:
     bool accepts_new_bindings() const { return !reset_pending(); }
 
 private:
-    bool load_stage();
+    void load_stage();
     bool save_stage(ResetStage stage);
     void finish();
 
@@ -61,6 +62,7 @@ private:
     BindingService& binding_;
     FactoryResetConfig config_{};
     ResetStage stage_ = ResetStage::Idle;
+    bool intent_saved_ = false;
     bool press_reported_ = false;
     MonotonicMs press_start_ms_ = 0;
     bool debounce_high_ = false;

@@ -4,6 +4,7 @@
 #include <array>
 #include <cstddef>
 #include <cstdint>
+#include <optional>
 
 namespace chirp {
 // BIND-01..03: the frame holds exactly one owner. Ordinary disconnects,
@@ -19,13 +20,14 @@ enum class BindResult : std::uint8_t {
     Ok = 0,             // bound now (or idempotent re-bind by the same owner)
     AlreadyBound,       // another client owns the frame; nothing changed
     InvalidOwner,       // all-zero or otherwise rejected identity
-    PersistenceFailed,  // storage refused the write; previous state kept
+    PersistenceFailed,  // binding storage could not be read or written
 };
 
 enum class AuthResult : std::uint8_t {
     OwnerOk = 0,   // authorized session
     NotOwner,      // distinct, diagnosable authorization failure
     Unbound,       // frame has no owner yet (pre-pairing)
+    StorageUnavailable,
 };
 
 class BindingService {
@@ -40,8 +42,8 @@ public:
     AuthResult authorize(const OwnerId& owner) const;
     // Draft hook for module-side credentials; the real E104 module keeps its
     // own pairing key which factory reset must also clear (confirmed on HW).
-    bool bound() const { return read().bound; }
-    OwnerId owner() const { return read().id; }
+    bool bound() const { return read().value_or(Stored{}).bound; }
+    OwnerId owner() const { return read().value_or(Stored{}).id; }
     // Only the factory-reset path may clear the record.
     bool clear_for_factory_reset();
 
@@ -50,7 +52,7 @@ private:
         bool bound = false;
         OwnerId id{};
     };
-    Stored read() const;
+    std::optional<Stored> read() const;
     bool write(const Stored& value);
 
     ConfigStore& store_;

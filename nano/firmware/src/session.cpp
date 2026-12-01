@@ -27,7 +27,7 @@ Message DeviceSession::reply(const Message& request, MsgStatus status,
 }
 
 bool DeviceSession::authorized() const {
-    if (!has_owner_) return false;
+    if (!has_owner_ || reset_.reset_pending()) return false;
     return binding_.authorize(session_owner_) == AuthResult::OwnerOk;
 }
 

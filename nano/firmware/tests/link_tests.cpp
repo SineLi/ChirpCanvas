@@ -165,11 +165,56 @@ void factory_reset_flow() {
     CHECK(!torn_reset.feed_button(0, true));
     CHECK(!torn_reset.feed_button(100, true));
     CHECK(torn_reset.feed_button(1100, true));
-    torn.fail_next_write = true;  // binding clear fails this attempt
+    CHECK(torn_core.log().add_hit(8, 1000, true, 1000));
+    torn.fail_next_write = true;  // durable intent retry also fails
     CHECK(!torn_reset.run_pending_reset(1200));
-    CHECK(torn_binding.bound());  // owner untouched by the failed attempt
-    CHECK(torn_reset.run_pending_reset(1300));
-    CHECK(!torn_binding.bound() && torn_core.log().retained() == 0);
+    CHECK(torn_binding.bound() && torn_core.log().retained() == 1);
+
+    torn_events.fail_next_clear = true;
+    CHECK(!torn_reset.run_pending_reset(1300));
+    CHECK(!torn_binding.bound() && torn_core.log().retained() == 1);
+
+    // After power loss, the committed journal blocks a new owner until the
+    // next boot has confirmed that the log erase completed.
+    chirp::DetectionLog resumed_log(torn_events, torn);
+    torn.fail_next_read = true;  // one failed journal read during reboot
+    chirp::FactoryResetService resumed_reset(torn, resumed_log, torn_binding, config);
+    CHECK(resumed_reset.stage() == chirp::ResetStage::JournalUnavailable);
+    CHECK(resumed_reset.reset_pending() && !resumed_reset.accepts_new_bindings());
+    CHECK(resumed_reset.run_pending_reset(0));
+    CHECK(resumed_reset.accepts_new_bindings() && resumed_log.retained() == 0);
+}
+
+void pairing_requires_readable_storage() {
+    chirp::MemoryConfigStore store;
+    chirp::MemoryEventStorage events;
+    chirp::BindingService binding(store);
+    chirp::OwnerId owner{}, other{};
+    owner[0] = 1;
+    other[0] = 2;
+    CHECK(binding.bind(owner) == chirp::BindResult::Ok);
+    store.fail_next_read = true;
+    CHECK(binding.bind(other) == chirp::BindResult::PersistenceFailed);
+    CHECK(binding.authorize(owner) == chirp::AuthResult::OwnerOk);
+
+    chirp::DetectionLog log(events, store);
+    CHECK(log.add_hit(8, 1000, true, 1000));
+    const std::uint8_t corrupt = 0x01;
+    CHECK(store.write(chirp::kRecResetState, &corrupt, 1));
+    chirp::FactoryResetConfig config;
+    config.debounce_ms = 40;
+    config.long_press_ms = 1000;
+    chirp::FactoryResetService reset(store, log, binding, config);
+    CHECK(!reset.accepts_new_bindings() && !reset.run_pending_reset(0));
+    CHECK(binding.authorize(owner) == chirp::AuthResult::OwnerOk && log.retained() == 1);
+
+    // A corrupt journal alone never erases data. The physical reset gesture
+    // starts a new, deliberate cleanup with a freshly persisted intent.
+    CHECK(!reset.feed_button(0, true));
+    CHECK(!reset.feed_button(100, true));
+    CHECK(reset.feed_button(1100, true));
+    CHECK(reset.run_pending_reset(1200));
+    CHECK(reset.accepts_new_bindings() && !binding.bound() && log.retained() == 0);
 }
 
 // --------------------------------------------------------- protocol codec
@@ -554,6 +599,7 @@ void session_end_to_end() {
 int main() {
     binding_rules();
     factory_reset_flow();
+    pairing_requires_readable_storage();
     protocol_codec();
     framing_layer();
     session_end_to_end();
