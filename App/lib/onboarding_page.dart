@@ -321,15 +321,16 @@ class _DevicePairingPageState extends State<DevicePairingPage> {
                       : FramePairingCamera(onDetect: _onCodeDetected),
                 ),
                 const SizedBox(height: 12),
-                Text(
-                  _failure ?? (_connecting ? '正在连接并配对…' : '将相框上的配对二维码对准取景框。'),
-                  textAlign: TextAlign.center,
-                  style: theme.textTheme.bodyMedium?.copyWith(
-                    color: _failure != null
-                        ? theme.colorScheme.error
-                        : theme.colorScheme.onSurfaceVariant,
+                if (FramePairingCamera.isSupported)
+                  Text(
+                    _failure ?? (_connecting ? '正在连接并配对…' : '将相框上的配对二维码对准取景框。'),
+                    textAlign: TextAlign.center,
+                    style: theme.textTheme.bodyMedium?.copyWith(
+                      color: _failure != null
+                          ? theme.colorScheme.error
+                          : theme.colorScheme.onSurfaceVariant,
+                    ),
                   ),
-                ),
               ],
             )
           : null,

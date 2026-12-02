@@ -5,7 +5,6 @@ import 'package:flutter/material.dart';
 import 'package:flutter_localizations/flutter_localizations.dart';
 import 'package:mobile_scanner/mobile_scanner.dart';
 import 'package:shared_preferences/shared_preferences.dart';
-import 'package:sqflite/sqflite.dart';
 
 import 'demo_data.dart';
 import 'frame_controller.dart';
@@ -16,6 +15,7 @@ import 'hit_log_protocol.dart';
 import 'hit_log_store.dart';
 import 'hit_log_sync.dart';
 import 'home_page.dart';
+import 'local_hit_log.dart';
 import 'network_access.dart';
 import 'onboarding_page.dart';
 import 'phone_location.dart';
@@ -49,33 +49,41 @@ Future<void> main() async {
   SharedPreferences? preferences;
   try {
     preferences = await SharedPreferences.getInstance();
-  } catch (_) {
-    // The onboarding choices can still be applied to this session.
+  } catch (error) {
+    // 偏好不可读时仍可在本次运行完成引导，下一次启动再尝试恢复。
+    debugPrint('读取应用偏好失败: $error');
   }
   CreateFrameController? createFrame;
   LocalFrameLocationPreference? locationPreference;
-  if (!kIsWeb && defaultTargetPlatform == TargetPlatform.android) {
+  if (usesLocalHitLog) {
     HitLogStore? store;
     try {
-      store = await HitLogStore.open(databaseFactory, 'chirpcanvas_hit_log.db');
+      store = await openLocalHitLog();
     } catch (error) {
       debugPrint('打开本地识别记录失败: $error');
     }
-    String? savedLocationId;
-    try {
-      savedLocationId = await readAndroidSavedLocation();
-    } catch (error) {
-      // 只有“首次没有缓存”才兼容旧城市。读坏的缓存不能恢复已清除的旧值。
-      savedLocationId = '';
-      debugPrint('打开本机位置缓存失败: $error');
+    final isAndroid =
+        !kIsWeb && defaultTargetPlatform == TargetPlatform.android;
+    if (isAndroid) {
+      String? savedPosition;
+      try {
+        savedPosition = await readAndroidSavedLocation();
+      } catch (error) {
+        // 只有“首次没有缓存”才兼容旧城市。读坏的缓存不能恢复已清除的旧值。
+        savedPosition = '';
+        debugPrint('打开本机位置缓存失败: $error');
+      }
+      locationPreference = (
+        savedId: savedPosition,
+        save: writeAndroidSavedLocation,
+      );
     }
-    createFrame = _makeAndroidDemoController(
+    createFrame = _makeSimulatedFrameWithHitLog(
       store,
-      initialUtcOffset: decodeAndroidSavedOffset(savedLocationId),
-    );
-    locationPreference = (
-      savedId: savedLocationId,
-      save: writeAndroidSavedLocation,
+      initialUtcOffset: decodeSavedOffset(
+        locationPreference?.savedId ?? preferences?.getString(_locationKey),
+      ),
+      readPhoneLocation: isAndroid ? readAndroidPhoneLocation : null,
     );
   }
   runApp(
@@ -161,7 +169,8 @@ class _ChirpCanvasAppState extends State<ChirpCanvasApp> {
     if (preferences == null) return false;
     try {
       return await save(preferences);
-    } catch (_) {
+    } catch (error) {
+      debugPrint('保存应用偏好失败: $error');
       return false;
     }
   }
@@ -212,20 +221,19 @@ class _ChirpCanvasAppState extends State<ChirpCanvasApp> {
 
   Future<void> _rememberLocation(FrameLocation? location) async {
     setState(() => _savedLocation = location);
+    final savedPosition = encodeSavedPosition(location, _frame.fixedUtcOffset);
     if (widget.locationPreference case final storage?) {
       try {
-        await storage.save(
-          encodeAndroidSavedPosition(location, _frame.fixedUtcOffset),
-        );
+        await storage.save(savedPosition);
       } catch (error) {
         debugPrint('保存本机位置缓存失败: $error');
       }
       return;
     }
     await _savePreference(
-      (preferences) => location == null
+      (preferences) => savedPosition == null
           ? preferences.remove(_locationKey)
-          : preferences.setString(_locationKey, location.id),
+          : preferences.setString(_locationKey, savedPosition),
     );
   }
 
@@ -356,10 +364,11 @@ DemoFrame _createDemoFrame({
   return frame;
 }
 
-/// Android 先用模拟相框验证 V2 消息和 SQLite 缓存。
-CreateFrameController _makeAndroidDemoController(
+/// 三端共用模拟相框与 V2 同步器。平台只提供本地缓存及可用的位置来源。
+CreateFrameController _makeSimulatedFrameWithHitLog(
   HitLogStore? store, {
   Duration? initialUtcOffset,
+  ReadPhoneLocation? readPhoneLocation,
 }) => ({required initiallyPaired, required savedLocation}) {
   // 回放窗口样例，不按 App 墙钟补造在暂停或断开期间发生的识别。
   final simulatedDevice = SimulatedHitLog(
@@ -387,7 +396,7 @@ CreateFrameController _makeAndroidDemoController(
   frame = DemoFrame(
     historySync: history,
     historyUnavailable: store == null,
-    readPhoneLocation: readAndroidPhoneLocation,
+    readPhoneLocation: readPhoneLocation,
     device: SimulatedFrameDevice(initialUtcOffset: initialUtcOffset),
   );
   if (initiallyPaired) {
@@ -449,7 +458,10 @@ class _ShellState extends State<_Shell> {
 
   Future<void> _previewOnboarding() async {
     // 演示首次引导独用一个控制器，避免改动当前会话或首启偏好。
-    final frame = DemoFrame(device: SimulatedFrameDevice());
+    final frame = DemoFrame(
+      device: SimulatedFrameDevice(),
+      previewBrowserChooser: true,
+    );
     var step = OnboardingStep.welcome;
     FrameLocation? location;
     try {

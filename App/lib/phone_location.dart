@@ -5,12 +5,12 @@ import 'frame_location.dart';
 const _channel = MethodChannel('chirpcanvas/phone_location');
 const _savedOffsetPrefix = 'offset:';
 
-/// 清除坐标后，Android 模拟相框仍需要在 App 重启时恢复固定 UTC 偏移。
-String? encodeAndroidSavedPosition(FrameLocation? location, Duration? offset) =>
+/// 清除坐标后，模拟相框仍需要在 App 重启时恢复固定 UTC 偏移。
+String? encodeSavedPosition(FrameLocation? location, Duration? offset) =>
     location?.id ??
     (offset == null ? null : '$_savedOffsetPrefix${offset.inMinutes}');
 
-Duration? decodeAndroidSavedOffset(String? saved) {
+Duration? decodeSavedOffset(String? saved) {
   if (saved == null || !saved.startsWith(_savedOffsetPrefix)) return null;
   final minutes = int.tryParse(saved.substring(_savedOffsetPrefix.length));
   if (minutes == null || minutes.abs() > 14 * 60) return null;

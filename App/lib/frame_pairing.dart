@@ -31,11 +31,7 @@ class PairingCandidate {
 abstract class FramePairingTransport {
   const FramePairingTransport();
 
-  /// Web Bluetooth 选择器须在用户点击时直接打开。
-  bool get scanRequiresUserGesture => false;
-  List<PairingCandidate> get initialCandidates => const [];
-
-  /// 演示 Web 选择流程，仅返回浏览器选中的名称供展示。
+  /// 仅在独立预览中从点击直接打开浏览器选择器，展示名称后即结束。
   Future<String?> Function()? get previewBrowserChooser => null;
 
   Future<List<PairingCandidate>> scan();
@@ -71,8 +67,7 @@ class _NearbyFramesCardState extends State<NearbyFramesCard> {
   @override
   void initState() {
     super.initState();
-    _candidates = widget.transport.initialCandidates;
-    if (!widget.transport.scanRequiresUserGesture) _scan();
+    _scan();
   }
 
   Future<void> _scan() async {
@@ -130,7 +125,6 @@ class _NearbyFramesCardState extends State<NearbyFramesCard> {
 
   @override
   Widget build(BuildContext context) {
-    final clickToScan = widget.transport.scanRequiresUserGesture;
     final previewChooser = widget.transport.previewBrowserChooser;
     final phase = _scanning
         ? _SearchPhase.scanning
@@ -146,22 +140,20 @@ class _NearbyFramesCardState extends State<NearbyFramesCard> {
         children: [
           ListTile(
             title: const Text('附近设备'),
-            trailing: clickToScan
-                ? null
-                : IconButton(
-                    onPressed: canSelect ? _scan : null,
-                    tooltip: '重新搜索',
-                    icon: const Icon(Icons.refresh_rounded),
-                  ),
+            trailing: IconButton(
+              onPressed: canSelect ? _scan : null,
+              tooltip: '重新搜索',
+              icon: const Icon(Icons.refresh_rounded),
+            ),
           ),
           if (phase != _SearchPhase.ready)
             const LinearProgressIndicator()
           else
             const Divider(height: 4),
           if (phase == _SearchPhase.scanning)
-            ListTile(
-              leading: const Icon(Icons.bluetooth_searching_rounded),
-              title: Text(clickToScan ? '等待浏览器选择设备…' : '正在搜索附近设备…'),
+            const ListTile(
+              leading: Icon(Icons.bluetooth_searching_rounded),
+              title: Text('正在搜索附近设备…'),
             )
           else if (phase == _SearchPhase.connecting)
             const ListTile(title: Text('正在连接并配对…'))
@@ -171,17 +163,15 @@ class _NearbyFramesCardState extends State<NearbyFramesCard> {
                 leading: const Icon(Icons.info_outline_rounded),
                 title: Text(message),
               ),
-            if (clickToScan)
+            if (previewChooser != null)
               Padding(
                 padding: const EdgeInsets.all(12),
                 child: FilledButton.tonalIcon(
                   onPressed: !canSelect
                       ? null
-                      : previewChooser == null
-                      ? _scan
                       : () => _previewBrowserSelection(previewChooser),
                   icon: const Icon(Icons.bluetooth_searching_rounded),
-                  label: const Text('在浏览器中选择相框'),
+                  label: const Text('预览浏览器设备选择'),
                 ),
               ),
             if (_message == null || previewChooser != null)
@@ -207,12 +197,15 @@ class FramePairingCamera extends StatelessWidget {
 
   final ValueChanged<BarcodeCapture> onDetect;
 
+  static bool get isSupported =>
+      kIsWeb || defaultTargetPlatform == TargetPlatform.android;
+
   @override
   Widget build(BuildContext context) => AspectRatio(
     aspectRatio: 1,
     child: ClipRRect(
       borderRadius: BorderRadius.circular(24),
-      child: kIsWeb || defaultTargetPlatform == TargetPlatform.android
+      child: isSupported
           ? _LivePairingCamera(onDetect: onDetect)
           : const _CameraMessage('当前平台暂不支持扫码。'),
     ),

@@ -19,24 +19,21 @@ void main() {
       TestDefaultBinaryMessengerBinding.instance.defaultBinaryMessenger;
   tearDown(() => messenger.setMockMethodCallHandler(_channel, null));
 
-  test(
-    'a cleared Android position restores just the UTC offset after restart',
-    () {
-      const offset = Duration(hours: 8);
-      final saved = encodeAndroidSavedPosition(null, offset);
-      expect(saved, isNotNull);
-      expect(FrameLocation.forId(saved), isNull);
-      final device = SimulatedFrameDevice(
-        initialUtcOffset: decodeAndroidSavedOffset(saved),
-      );
-      final session = device.bind('test-phone');
-      final position = device.readPosition(session);
-      expect(position.location, isNull);
-      expect(position.utcOffset, offset);
-      expect(decodeAndroidSavedOffset('offset:841'), isNull);
-      expect(decodeAndroidSavedOffset('hong-kong'), isNull);
-    },
-  );
+  test('a cleared position restores just the UTC offset after restart', () {
+    const offset = Duration(hours: 8);
+    final saved = encodeSavedPosition(null, offset);
+    expect(saved, isNotNull);
+    expect(FrameLocation.forId(saved), isNull);
+    final device = SimulatedFrameDevice(
+      initialUtcOffset: decodeSavedOffset(saved),
+    );
+    final session = device.bind('test-phone');
+    final position = device.readPosition(session);
+    expect(position.location, isNull);
+    expect(position.utcOffset, offset);
+    expect(decodeSavedOffset('offset:841'), isNull);
+    expect(decodeSavedOffset('hong-kong'), isNull);
+  });
 
   test(
     'a previous Android location request still pending reports busy',

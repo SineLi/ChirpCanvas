@@ -13,7 +13,7 @@ import 'hit_log_sync.dart';
 import 'simulated_frame_device.dart';
 import 'web_bluetooth.dart';
 
-/// 在没有连板时提供可操作的相框状态与固定历史样例。
+/// 在没有连板时提供可操作的模拟相框与历史。
 class DemoFrame extends FrameController {
   DemoFrame({
     HitLogSynchronizer? historySync,
@@ -21,11 +21,13 @@ class DemoFrame extends FrameController {
     SimulatedFrameDevice? device,
     String clientId = 'demo-client',
     DateTime Function()? utcNow,
+    bool previewBrowserChooser = false,
     this.readPhoneLocation,
   }) : _historySync = historySync,
        _historyUnavailable = historyUnavailable,
        _device = device ?? SimulatedFrameDevice(),
        _clientId = clientId,
+       _previewBrowserChooser = previewBrowserChooser,
        _utcNow = utcNow ?? DateTime.now {
     if (device == null) connect();
   }
@@ -34,6 +36,7 @@ class DemoFrame extends FrameController {
   final ReadPhoneLocation? readPhoneLocation;
   final SimulatedFrameDevice _device;
   final String _clientId;
+  final bool _previewBrowserChooser;
   final DateTime Function() _utcNow;
   Object? _session;
   FrameConnection _connection = FrameConnection.unpaired;
@@ -46,6 +49,7 @@ class DemoFrame extends FrameController {
 
   @override
   late final pairingTransport = DemoFramePairingTransport(
+    showBrowserChooser: _previewBrowserChooser,
     onPaired: () {
       if (!_disposed) connect();
     },
@@ -353,20 +357,17 @@ class DemoFrame extends FrameController {
 }
 
 class DemoFramePairingTransport extends FramePairingTransport {
-  const DemoFramePairingTransport({this.onPaired});
+  const DemoFramePairingTransport({
+    this.onPaired,
+    this.showBrowserChooser = false,
+  });
 
   final VoidCallback? onPaired;
-
-  @override
-  bool get scanRequiresUserGesture => kIsWeb;
-
-  @override
-  List<PairingCandidate> get initialCandidates =>
-      kIsWeb ? const [candidate] : const [];
+  final bool showBrowserChooser;
 
   @override
   Future<String?> Function()? get previewBrowserChooser =>
-      kIsWeb ? selectBrowserFrame : null;
+      kIsWeb && showBrowserChooser ? selectBrowserFrame : null;
 
   static const candidate = PairingCandidate(
     'demo-frame',
