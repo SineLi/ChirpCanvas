@@ -42,12 +42,18 @@ class HitLogSynchronizer {
     void Function() checkSession,
   ) async {
     checkSession();
+    // 在联系设备前记住缓存世代。收到页后才读取会遗漏其他页面刚完成的世代切换。
+    var cachedGeneration = await store.readCurrentGeneration(deviceId);
+    checkSession();
     var bounds = await client.getBounds();
     // 每次响应都可能碰到重置或淘汰。几次仍不稳定时交给用户下次重试。
     for (var attempt = 0; attempt < 4; attempt++) {
       try {
         checkSession();
-        await _readGeneration(bounds, onPageCommitted, checkSession);
+        await _readGeneration(bounds, cachedGeneration, (generation) async {
+          cachedGeneration = generation;
+          await onPageCommitted(generation);
+        }, checkSession);
         return;
       } on _RetryFromBounds catch (retry) {
         bounds = retry.bounds;
@@ -58,11 +64,16 @@ class HitLogSynchronizer {
 
   Future<void> _readGeneration(
     HitLogBounds bounds,
+    BigInt? cachedGeneration,
     HitLogPageCommitted onPageCommitted,
     void Function() checkSession,
   ) async {
     final generation = bounds.generation;
     var cursor = await store.readCursor(deviceId, generation);
+    if (cursor != null && cachedGeneration != generation) {
+      // 合同规定重置会创建全新的世代。已经归档的世代不能再次成为当前世代。
+      throw StateError('相框返回已归档的日志世代，请重新连接后同步');
+    }
 
     Future<void> commit(HitLogCursor next, [HitLogPage? page]) async {
       // 旧会话等待响应时可能断开并重连。即使现在已连接，迟到的页也须作废。
@@ -71,9 +82,11 @@ class HitLogSynchronizer {
         deviceId: deviceId,
         generation: generation,
         blocks: page?.blocks ?? const [],
+        expectedCurrentGeneration: cachedGeneration,
         expectedCursor: cursor,
         cursor: next,
       );
+      cachedGeneration = generation;
       cursor = next;
       await onPageCommitted(generation);
       checkSession();

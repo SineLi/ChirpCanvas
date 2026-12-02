@@ -20,62 +20,157 @@ class StoredHitLog {
   final List<StoredHitLogBlock> blocks;
 }
 
-/// 缓存按设备、世代和块序号去重。游标与一整页共用 SQLite 事务。
-class HitLogStore {
-  HitLogStore._(this._database);
-
-  final Database _database;
-
+/// 同步器只依赖这些操作。每次提交须原子写入整页、游标和当前世代。
+abstract interface class HitLogStore {
   static Future<HitLogStore> open(DatabaseFactory factory, String path) async {
     final database = await factory.openDatabase(
       path,
       options: OpenDatabaseOptions(
         version: 1,
-        onCreate: (db, _) async {
-          await db.execute('''
-            CREATE TABLE hit_blocks (
-              device TEXT NOT NULL,
-              generation TEXT NOT NULL,
-              sequence INTEGER NOT NULL,
-              raw BLOB NOT NULL,
-              PRIMARY KEY (device, generation, sequence)
-            )
-          ''');
-          await db.execute('''
-            CREATE TABLE hit_cursors (
-              device TEXT NOT NULL,
-              generation TEXT NOT NULL,
-              latest_sequence INTEGER NOT NULL,
-              next_backfill_sequence INTEGER NOT NULL,
-              PRIMARY KEY (device, generation)
-            )
-          ''');
-          await db.execute('''
-            CREATE TABLE hit_current_generations (
-              device TEXT NOT NULL PRIMARY KEY,
-              generation TEXT NOT NULL
-            )
-          ''');
-        },
+        onCreate: (db, _) => SqlHitLogStore.createTables(_SqfliteCommands(db)),
       ),
     );
-    return HitLogStore._(database);
+    return SqlHitLogStore(_SqfliteDatabase(database));
   }
 
+  Future<void> close();
+  Future<BigInt?> readCurrentGeneration(String deviceId);
+  Future<HitLogCursor?> readCursor(String deviceId, BigInt generation);
+  Future<StoredHitLog> readLog(String deviceId);
+  Future<void> commitPage({
+    required String deviceId,
+    required BigInt generation,
+    required Iterable<HitLogBlock> blocks,
+    required BigInt? expectedCurrentGeneration,
+    required HitLogCursor? expectedCursor,
+    required HitLogCursor cursor,
+  });
+}
+
+/// 另一个标签页如果先换了世代，旧请求不得把当前世代切回去。
+void verifyHitLogGeneration(BigInt? saved, BigInt? expected) {
+  if (saved != expected) throw StateError('日志世代已更新，请重试同步');
+}
+
+/// 同设备的另一次读取如果先提交了，旧请求须重新读取游标，避免回退。
+void verifyHitLogCursor(HitLogCursor? saved, HitLogCursor? expected) {
+  if (saved != expected) throw StateError('日志游标已更新，请重试同步');
+}
+
+/// 固件合同规定已提交块不可改。发现不同内容时，存储端须回滚整页和游标。
+void verifyHitLogBlock(Uint8List existing, Uint8List incoming) {
+  if (!listEquals(existing, incoming)) {
+    throw const FormatException('相同日志块序号返回了不同数据');
+  }
+}
+
+/// Android sqflite 与鸿蒙系统 RDB 共用同一套 SQL，只适配这两种操作。
+abstract interface class HitLogSqlCommands {
+  Future<List<Map<String, Object?>>> query(String sql, List<Object?> args);
+  Future<void> execute(String sql, [List<Object?> args = const []]);
+}
+
+abstract interface class HitLogSqlDatabase {
+  Future<T> transaction<T>(Future<T> Function(HitLogSqlCommands) run);
+  Future<void> close();
+}
+
+class _SqfliteCommands implements HitLogSqlCommands {
+  const _SqfliteCommands(this._executor);
+
+  final DatabaseExecutor _executor;
+
+  @override
+  Future<List<Map<String, Object?>>> query(String sql, List<Object?> args) =>
+      _executor.rawQuery(sql, args);
+
+  @override
+  Future<void> execute(String sql, [List<Object?> args = const []]) =>
+      _executor.execute(sql, args);
+}
+
+class _SqfliteDatabase implements HitLogSqlDatabase {
+  const _SqfliteDatabase(this._database);
+
+  final Database _database;
+
+  @override
+  Future<T> transaction<T>(Future<T> Function(HitLogSqlCommands) run) =>
+      _database.transaction(
+        (transaction) => run(_SqfliteCommands(transaction)),
+      );
+
+  @override
+  Future<void> close() => _database.close();
+}
+
+/// 原始块保留 BLOB，64 位世代使用十进制字符串，避免跨平台整数精度损失。
+class SqlHitLogStore implements HitLogStore {
+  SqlHitLogStore(this._database);
+
+  final HitLogSqlDatabase _database;
+  static const _readBatchSize = 512;
+
+  static Future<void> createTables(HitLogSqlCommands db) async {
+    await db.execute('''
+      CREATE TABLE IF NOT EXISTS hit_blocks (
+        device TEXT NOT NULL,
+        generation TEXT NOT NULL,
+        sequence INTEGER NOT NULL,
+        raw BLOB NOT NULL,
+        PRIMARY KEY (device, generation, sequence)
+      )
+    ''');
+    await db.execute('''
+      CREATE TABLE IF NOT EXISTS hit_cursors (
+        device TEXT NOT NULL,
+        generation TEXT NOT NULL,
+        latest_sequence INTEGER NOT NULL,
+        next_backfill_sequence INTEGER NOT NULL,
+        PRIMARY KEY (device, generation)
+      )
+    ''');
+    await db.execute('''
+      CREATE TABLE IF NOT EXISTS hit_current_generations (
+        device TEXT NOT NULL PRIMARY KEY,
+        generation TEXT NOT NULL
+      )
+    ''');
+  }
+
+  @override
   Future<void> close() => _database.close();
 
+  @override
+  Future<BigInt?> readCurrentGeneration(String deviceId) =>
+      _database.transaction((db) => _readCurrentGeneration(db, deviceId));
+
+  Future<BigInt?> _readCurrentGeneration(
+    HitLogSqlCommands db,
+    String deviceId,
+  ) async {
+    final rows = await db.query(
+      'SELECT generation FROM hit_current_generations WHERE device = ?',
+      [deviceId],
+    );
+    return rows.isEmpty
+        ? null
+        : BigInt.parse(rows.single['generation'] as String);
+  }
+
+  @override
   Future<HitLogCursor?> readCursor(String deviceId, BigInt generation) =>
-      _readCursor(_database, deviceId, generation.toString());
+      _database.transaction((db) => _readCursor(db, deviceId, '$generation'));
 
   Future<HitLogCursor?> _readCursor(
-    DatabaseExecutor db,
+    HitLogSqlCommands db,
     String deviceId,
     String generation,
   ) async {
     final rows = await db.query(
-      'hit_cursors',
-      where: 'device = ? AND generation = ?',
-      whereArgs: [deviceId, generation],
+      'SELECT latest_sequence, next_backfill_sequence FROM hit_cursors '
+      'WHERE device = ? AND generation = ?',
+      [deviceId, generation],
     );
     if (rows.isEmpty) return null;
     final row = rows.single;
@@ -85,79 +180,81 @@ class HitLogStore {
     );
   }
 
-  Future<StoredHitLog> readLog(String deviceId) =>
-      _database.transaction((transaction) async {
-        final current = await transaction.query(
-          'hit_current_generations',
-          columns: ['generation'],
-          where: 'device = ?',
-          whereArgs: [deviceId],
-        );
-        final rows = await transaction.query(
-          'hit_blocks',
-          columns: ['generation', 'raw'],
-          where: 'device = ?',
-          whereArgs: [deviceId],
-          orderBy: 'generation, sequence',
-        );
-        return StoredHitLog(
-          generation: current.isEmpty
-              ? null
-              : BigInt.parse(current.single['generation'] as String),
-          blocks: List.unmodifiable([
-            for (final row in rows)
-              StoredHitLogBlock(
-                BigInt.parse(row['generation'] as String),
-                HitLogBlock.decode(row['raw'] as Uint8List),
-              ),
-          ]),
-        );
-      });
+  @override
+  Future<StoredHitLog> readLog(String deviceId) => _database.transaction((
+    transaction,
+  ) async {
+    final current = await _readCurrentGeneration(transaction, deviceId);
+    final blocks = <StoredHitLogBlock>[];
+    // 鸿蒙一次查询有行数上限。分批仍留在同一事务中，避免中途混入新页。
+    while (true) {
+      final rows = await transaction.query(
+        'SELECT generation, raw FROM hit_blocks WHERE device = ? '
+        'ORDER BY generation, sequence LIMIT ? OFFSET ?',
+        [deviceId, _readBatchSize, blocks.length],
+      );
+      blocks.addAll(
+        rows.map(
+          (row) => StoredHitLogBlock(
+            BigInt.parse(row['generation'] as String),
+            HitLogBlock.decode(row['raw'] as Uint8List),
+          ),
+        ),
+      );
+      if (rows.length < _readBatchSize) break;
+    }
+    return StoredHitLog(generation: current, blocks: List.unmodifiable(blocks));
+  });
 
+  @override
   Future<void> commitPage({
     required String deviceId,
     required BigInt generation,
     required Iterable<HitLogBlock> blocks,
+    required BigInt? expectedCurrentGeneration,
     required HitLogCursor? expectedCursor,
     required HitLogCursor cursor,
   }) => _database.transaction((transaction) async {
     final generationId = generation.toString();
-    final savedCursor = await _readCursor(transaction, deviceId, generationId);
-    // 同设备的另一次读取如果先提交了，旧请求须重新读取游标，避免回退。
-    if (savedCursor != expectedCursor) {
-      throw StateError('日志游标已更新，请重试同步');
-    }
+    verifyHitLogGeneration(
+      await _readCurrentGeneration(transaction, deviceId),
+      expectedCurrentGeneration,
+    );
+    verifyHitLogCursor(
+      await _readCursor(transaction, deviceId, generationId),
+      expectedCursor,
+    );
     for (final block in blocks) {
       final existing = await transaction.query(
-        'hit_blocks',
-        columns: ['raw'],
-        where: 'device = ? AND generation = ? AND sequence = ?',
-        whereArgs: [deviceId, generationId, block.sequence],
+        'SELECT raw FROM hit_blocks '
+        'WHERE device = ? AND generation = ? AND sequence = ?',
+        [deviceId, generationId, block.sequence],
       );
       if (existing.isEmpty) {
-        await transaction.insert('hit_blocks', {
-          'device': deviceId,
-          'generation': generationId,
-          'sequence': block.sequence,
-          'raw': block.bytes,
-        });
-      } else if (!listEquals(
-        existing.single['raw'] as Uint8List,
-        block.bytes,
-      )) {
-        // 固件合同规定已提交块不可改。发现不同内容就回滚整页和游标。
-        throw const FormatException('相同日志块序号返回了不同数据');
+        await transaction.execute(
+          'INSERT INTO hit_blocks (device, generation, sequence, raw) '
+          'VALUES (?, ?, ?, ?)',
+          [deviceId, generationId, block.sequence, block.bytes],
+        );
+      } else {
+        verifyHitLogBlock(existing.single['raw'] as Uint8List, block.bytes);
       }
     }
-    await transaction.insert('hit_cursors', {
-      'device': deviceId,
-      'generation': generationId,
-      'latest_sequence': cursor.latestSequence,
-      'next_backfill_sequence': cursor.nextBackfillSequence,
-    }, conflictAlgorithm: ConflictAlgorithm.replace);
-    await transaction.insert('hit_current_generations', {
-      'device': deviceId,
-      'generation': generationId,
-    }, conflictAlgorithm: ConflictAlgorithm.replace);
+    await transaction.execute(
+      'INSERT OR REPLACE INTO hit_cursors '
+      '(device, generation, latest_sequence, next_backfill_sequence) '
+      'VALUES (?, ?, ?, ?)',
+      [
+        deviceId,
+        generationId,
+        cursor.latestSequence,
+        cursor.nextBackfillSequence,
+      ],
+    );
+    await transaction.execute(
+      'INSERT OR REPLACE INTO hit_current_generations (device, generation) '
+      'VALUES (?, ?)',
+      [deviceId, generationId],
+    );
   });
 }

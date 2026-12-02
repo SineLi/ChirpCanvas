@@ -252,6 +252,7 @@ void main() {
         deviceId: _deviceId,
         generation: _generation,
         blocks: blocks,
+        expectedCurrentGeneration: expected == null ? null : _generation,
         expectedCursor: expected,
         cursor: next,
       );
@@ -270,6 +271,69 @@ void main() {
       expect((await store.readLog('different-device')).blocks, isEmpty);
     },
   );
+
+  test(
+    'another session switching generations invalidates a delayed page',
+    () async {
+      await newSync().sync(onPageCommitted: ignorePage);
+      frame.blocks = _range(1, 7);
+      final replacement = SimulatedHitLog(
+        generation: _generation + BigInt.one,
+        blocks: [_block(1)],
+      );
+      final newSession = HitLogSynchronizer(
+        deviceId: _deviceId,
+        client: HitLogProtocolClient(replacement.exchange),
+        store: store,
+      );
+      final oldSession = HitLogSynchronizer(
+        deviceId: _deviceId,
+        client: HitLogProtocolClient((request) async {
+          final oldResponse = await frame.exchange(request);
+          if (HitLogWire.decodeMessage(request).type ==
+              HitLogMessageType.readPage) {
+            await newSession.sync(onPageCommitted: ignorePage);
+          }
+          return oldResponse;
+        }),
+        store: store,
+      );
+      await expectLater(
+        oldSession.sync(onPageCommitted: ignorePage),
+        throwsStateError,
+      );
+      final afterReset = await store.readLog(_deviceId);
+      expect(afterReset.generation, replacement.generation);
+      expect(
+        afterReset.blocks.where((row) => row.generation == _generation),
+        hasLength(6),
+      );
+      expect(
+        (await store.readCursor(_deviceId, _generation))!.latestSequence,
+        6,
+      );
+      await expectLater(
+        newSync().sync(onPageCommitted: ignorePage),
+        throwsStateError,
+      );
+    },
+  );
+
+  test('SQLite restores every block across query batches', () async {
+    final fixture = _range(1, 513);
+    await store.commitPage(
+      deviceId: _deviceId,
+      generation: _generation,
+      blocks: fixture,
+      expectedCurrentGeneration: null,
+      expectedCursor: null,
+      cursor: (latestSequence: 513, nextBackfillSequence: 0),
+    );
+    expect(
+      (await store.readLog(_deviceId)).blocks.map((row) => row.block.sequence),
+      fixture.map((block) => block.sequence),
+    );
+  });
 
   test(
     'unavailable read leaves both cursors in place and retry works',
