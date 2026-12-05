@@ -1,6 +1,8 @@
 import 'dart:async';
 
+import 'package:flutter/foundation.dart';
 import 'package:flutter/material.dart';
+import 'package:flutter/services.dart';
 import 'package:mobile_scanner/mobile_scanner.dart';
 
 import 'frame_location.dart';
@@ -11,7 +13,7 @@ import 'welcome_illustration.dart';
 
 enum OnboardingStep { welcome, pairing, location }
 
-class OnboardingFlow extends StatelessWidget {
+class OnboardingFlow extends StatefulWidget {
   const OnboardingFlow({
     super.key,
     required this.step,
@@ -38,51 +40,326 @@ class OnboardingFlow extends StatelessWidget {
   final VoidCallback? onClose;
 
   @override
-  Widget build(BuildContext context) => AnimatedSwitcher(
-    duration: MediaQuery.disableAnimationsOf(context)
+  State<OnboardingFlow> createState() => _OnboardingFlowState();
+}
+
+class _OnboardingFlowState extends State<OnboardingFlow> {
+  final ScrollController _scrollController = ScrollController();
+  bool _allowNetwork = false;
+  bool _submittingWelcome = false;
+  bool _pairingConnecting = false;
+  bool _pairingSucceeded = false;
+  Timer? _pairingSuccessTimer;
+  bool _locationCelebrating = false;
+  Timer? _locationCelebrationTimer;
+
+  @override
+  void didUpdateWidget(covariant OnboardingFlow oldWidget) {
+    super.didUpdateWidget(oldWidget);
+    if (widget.step != oldWidget.step) {
+      _pairingSuccessTimer?.cancel();
+      _locationCelebrationTimer?.cancel();
+      _submittingWelcome = false;
+      _pairingConnecting = false;
+      _pairingSucceeded = false;
+      _locationCelebrating = false;
+      if (_scrollController.hasClients) {
+        _scrollController.jumpTo(0);
+      }
+    }
+  }
+
+  @override
+  void dispose() {
+    _pairingSuccessTimer?.cancel();
+    _locationCelebrationTimer?.cancel();
+    _scrollController.dispose();
+    super.dispose();
+  }
+
+  OobeAnimationPhase get _currentPhase => switch (widget.step) {
+    OnboardingStep.welcome => OobeAnimationPhase.welcome,
+    OnboardingStep.pairing =>
+      _pairingSucceeded
+          ? OobeAnimationPhase.pairingSuccess
+          : OobeAnimationPhase.pairing,
+    OnboardingStep.location =>
+      _locationCelebrating
+          ? OobeAnimationPhase.locationOutro
+          : OobeAnimationPhase.location,
+  };
+
+  Future<void> _acceptWelcome() async {
+    if (_submittingWelcome) return;
+    setState(() => _submittingWelcome = true);
+    try {
+      await widget.onAccept(_allowNetwork);
+    } finally {
+      if (mounted) setState(() => _submittingWelcome = false);
+    }
+  }
+
+  Future<void> _declineWelcome() async {
+    if (widget.onClose != null) {
+      widget.onClose!();
+      return;
+    }
+    await _showDeclinePolicyDialog(context);
+  }
+
+  void _handlePaired() {
+    final onPaired = widget.onPaired;
+    if (onPaired == null) return;
+    if (OobeIllustration.supportsLiveAnimation &&
+        !MediaQuery.disableAnimationsOf(context)) {
+      setState(() => _pairingSucceeded = true);
+      _pairingSuccessTimer?.cancel();
+      _pairingSuccessTimer = Timer(const Duration(milliseconds: 1600), () {
+        if (mounted) widget.onPaired?.call();
+      });
+      return;
+    }
+    onPaired();
+  }
+
+  void _completeLocation() {
+    final onDone = widget.onLocationDone;
+    if (onDone == null) return;
+    if (_locationCelebrating) {
+      _locationCelebrationTimer?.cancel();
+      onDone();
+      return;
+    }
+    if (widget.location != null &&
+        OobeIllustration.supportsLiveAnimation &&
+        !MediaQuery.disableAnimationsOf(context)) {
+      setState(() => _locationCelebrating = true);
+      _locationCelebrationTimer = Timer(const Duration(milliseconds: 3800), () {
+        if (mounted) widget.onLocationDone?.call();
+      });
+      return;
+    }
+    onDone();
+  }
+
+  @override
+  Widget build(BuildContext context) {
+    final disableAnimations = MediaQuery.disableAnimationsOf(context);
+    final duration = disableAnimations
         ? Duration.zero
-        : const Duration(milliseconds: 280),
-    switchInCurve: Curves.easeOutCubic,
-    switchOutCurve: Curves.easeInCubic,
-    transitionBuilder: (child, animation) => FadeTransition(
-      opacity: animation,
-      child: SlideTransition(
-        position: Tween(
-          begin: const Offset(0, 0.035),
-          end: Offset.zero,
-        ).animate(animation),
-        child: child,
-      ),
-    ),
-    layoutBuilder: (current, previous) => Stack(
-      fit: StackFit.expand,
-      children: [
-        for (final child in previous)
-          IgnorePointer(
-            child: ExcludeSemantics(child: ExcludeFocus(child: child)),
+        : const Duration(milliseconds: 280);
+    final stepTitle = switch (widget.step) {
+      OnboardingStep.welcome => '欢迎使用 ChirpCanvas',
+      OnboardingStep.pairing => '配对相框',
+      OnboardingStep.location => '设置相框位置',
+    };
+    final locked = _pairingConnecting || _locationCelebrating;
+    final footer = switch (widget.step) {
+      OnboardingStep.welcome => Wrap(
+        key: const ValueKey(OnboardingStep.welcome),
+        spacing: 8,
+        runSpacing: 8,
+        alignment: WrapAlignment.end,
+        crossAxisAlignment: WrapCrossAlignment.center,
+        children: [
+          TextButton(
+            onPressed: _submittingWelcome ? null : _declineWelcome,
+            child: const Text('暂不同意'),
           ),
-        ?current,
+          FilledButton.icon(
+            onPressed: _submittingWelcome ? null : _acceptWelcome,
+            icon: const Icon(Icons.check_rounded),
+            label: const Text('同意并继续'),
+          ),
+        ],
+      ),
+      OnboardingStep.pairing =>
+        widget.onSkip == null
+            ? const SizedBox.shrink(key: ValueKey(OnboardingStep.pairing))
+            : TextButton(
+                key: const ValueKey(OnboardingStep.pairing),
+                onPressed: _pairingConnecting ? null : widget.onSkip,
+                child: const Text('稍后配对'),
+              ),
+      OnboardingStep.location => FilledButton(
+        key: const ValueKey(OnboardingStep.location),
+        onPressed: widget.onLocationDone == null ? null : _completeLocation,
+        child: Text(
+          _locationCelebrating
+              ? '立即进入'
+              : widget.location == null
+              ? '跳过位置'
+              : '完成',
+        ),
+      ),
+    };
+
+    return PopScope(
+      canPop: !locked,
+      child: _OnboardingLayout(
+        title: stepTitle,
+        scrollController: _scrollController,
+        onClose: locked ? null : widget.onClose,
+        footer: AnimatedSwitcher(duration: duration, child: footer),
+        children: [
+          Padding(
+            padding: const EdgeInsets.symmetric(horizontal: 12),
+            child: OobeIllustration(phase: _currentPhase),
+          ),
+          AnimatedSwitcher(
+            duration: duration,
+            switchInCurve: Curves.easeOutCubic,
+            switchOutCurve: Curves.easeInCubic,
+            transitionBuilder: (child, animation) => FadeTransition(
+              opacity: animation,
+              child: SlideTransition(
+                position: Tween(
+                  begin: const Offset(0, 0.035),
+                  end: Offset.zero,
+                ).animate(animation),
+                child: child,
+              ),
+            ),
+            layoutBuilder: (current, previous) => Stack(
+              alignment: Alignment.topCenter,
+              children: [
+                for (final child in previous)
+                  IgnorePointer(
+                    child: ExcludeSemantics(child: ExcludeFocus(child: child)),
+                  ),
+                ?current,
+              ],
+            ),
+            child: switch (widget.step) {
+              OnboardingStep.welcome => KeyedSubtree(
+                key: const ValueKey(OnboardingStep.welcome),
+                child: Column(
+                  crossAxisAlignment: CrossAxisAlignment.stretch,
+                  children: [
+                    const SizedBox(height: 32),
+                    _WelcomePolicyCard(
+                      allowNetwork: _allowNetwork,
+                      submitting: _submittingWelcome,
+                      onNetworkChanged: (enabled) =>
+                          setState(() => _allowNetwork = enabled),
+                    ),
+                  ],
+                ),
+              ),
+              OnboardingStep.pairing => KeyedSubtree(
+                key: const ValueKey(OnboardingStep.pairing),
+                child: Padding(
+                  padding: const EdgeInsets.only(top: 24),
+                  child: DevicePairingPage(
+                    embedded: true,
+                    transport: widget.transport,
+                    onPaired: widget.onPaired == null ? null : _handlePaired,
+                    onConnectingChanged: (connecting) {
+                      if (mounted) {
+                        setState(() => _pairingConnecting = connecting);
+                      }
+                    },
+                  ),
+                ),
+              ),
+              OnboardingStep.location => KeyedSubtree(
+                key: const ValueKey(OnboardingStep.location),
+                child: Padding(
+                  padding: const EdgeInsets.only(top: 24),
+                  child: _LocationSetupBody(
+                    location: widget.location,
+                    readPhoneLocation: widget.readPhoneLocation,
+                    onChanged: _locationCelebrating
+                        ? null
+                        : widget.onLocationChanged,
+                  ),
+                ),
+              ),
+            },
+          ),
+        ],
+      ),
+    );
+  }
+}
+
+Future<void> _showDeclinePolicyDialog(BuildContext context) => showDialog<void>(
+  context: context,
+  builder: (dialogContext) => AlertDialog(
+    title: const Text('暂不使用 ChirpCanvas？'),
+    content: const Text('同意用户协议与隐私政策后才能继续使用本应用。'),
+    actions: [
+      if (kIsWeb)
+        TextButton(
+          onPressed: () => Navigator.of(dialogContext).pop(),
+          child: const Text('知道了'),
+        )
+      else ...[
+        TextButton(
+          onPressed: () => Navigator.of(dialogContext).pop(),
+          child: const Text('返回阅读'),
+        ),
+        TextButton(
+          onPressed: () {
+            Navigator.of(dialogContext).pop();
+            unawaited(SystemNavigator.pop());
+          },
+          child: const Text('退出应用'),
+        ),
+      ],
+    ],
+  ),
+);
+
+class _WelcomePolicyCard extends StatelessWidget {
+  const _WelcomePolicyCard({
+    required this.allowNetwork,
+    required this.submitting,
+    required this.onNetworkChanged,
+  });
+
+  final bool allowNetwork;
+  final bool submitting;
+  final ValueChanged<bool> onNetworkChanged;
+
+  void _showLegalPage(BuildContext context, Widget page) {
+    Navigator.of(context).push<void>(MaterialPageRoute(builder: (_) => page));
+  }
+
+  @override
+  Widget build(BuildContext context) => Card.outlined(
+    margin: EdgeInsets.zero,
+    clipBehavior: Clip.antiAlias,
+    semanticContainer: false,
+    child: Column(
+      crossAxisAlignment: CrossAxisAlignment.stretch,
+      children: [
+        ListTile(
+          leading: const Icon(Icons.article_outlined),
+          title: const Text('用户协议'),
+          trailing: const Icon(Icons.chevron_right_rounded),
+          onTap: submitting
+              ? null
+              : () => _showLegalPage(context, const UserAgreementPage()),
+        ),
+        const Divider(height: 1),
+        ListTile(
+          leading: const Icon(Icons.privacy_tip_outlined),
+          title: const Text('隐私政策'),
+          trailing: const Icon(Icons.chevron_right_rounded),
+          onTap: submitting
+              ? null
+              : () => _showLegalPage(context, const PrivacyPolicyPage()),
+        ),
+        const Divider(height: 1),
+        SwitchListTile(
+          secondary: const Icon(Icons.public_outlined),
+          title: const Text('允许App访问网络'),
+          value: allowNetwork,
+          onChanged: submitting ? null : onNetworkChanged,
+        ),
       ],
     ),
-    child: switch (step) {
-      OnboardingStep.welcome => WelcomePage(
-        onAccept: onAccept,
-        onClose: onClose,
-      ),
-      OnboardingStep.pairing => DevicePairingPage(
-        transport: transport,
-        onPaired: onPaired,
-        onSkip: onSkip,
-        onClose: onClose,
-      ),
-      OnboardingStep.location => _LocationSetupPage(
-        location: location,
-        readPhoneLocation: readPhoneLocation,
-        onChanged: onLocationChanged,
-        onDone: onLocationDone,
-        onClose: onClose,
-      ),
-    },
   );
 }
 
@@ -109,10 +386,12 @@ class _WelcomePageState extends State<WelcomePage> {
     }
   }
 
-  void _showPolicy() {
-    Navigator.of(
-      context,
-    ).push<void>(MaterialPageRoute(builder: (_) => const PrivacyPolicyPage()));
+  Future<void> _declinePolicy() async {
+    if (widget.onClose != null) {
+      widget.onClose!();
+      return;
+    }
+    await _showDeclinePolicyDialog(context);
   }
 
   @override
@@ -120,10 +399,22 @@ class _WelcomePageState extends State<WelcomePage> {
     return _OnboardingLayout(
       title: '欢迎使用 ChirpCanvas',
       onClose: widget.onClose,
-      footer: FilledButton.icon(
-        onPressed: _submitting ? null : _acceptPolicy,
-        icon: const Icon(Icons.check_rounded),
-        label: const Text('同意隐私政策'),
+      footer: Wrap(
+        spacing: 8,
+        runSpacing: 8,
+        alignment: WrapAlignment.end,
+        crossAxisAlignment: WrapCrossAlignment.center,
+        children: [
+          TextButton(
+            onPressed: _submitting ? null : _declinePolicy,
+            child: const Text('暂不同意'),
+          ),
+          FilledButton.icon(
+            onPressed: _submitting ? null : _acceptPolicy,
+            icon: const Icon(Icons.check_rounded),
+            label: const Text('同意并继续'),
+          ),
+        ],
       ),
       children: [
         const Padding(
@@ -131,28 +422,113 @@ class _WelcomePageState extends State<WelcomePage> {
           child: WelcomeIllustration(),
         ),
         const SizedBox(height: 32),
-        Card.outlined(
-          margin: EdgeInsets.zero,
-          clipBehavior: Clip.antiAlias,
-          semanticContainer: false,
+        _WelcomePolicyCard(
+          allowNetwork: _allowNetwork,
+          submitting: _submitting,
+          onNetworkChanged: (enabled) =>
+              setState(() => _allowNetwork = enabled),
+        ),
+      ],
+    );
+  }
+}
+
+class UserAgreementPage extends StatelessWidget {
+  const UserAgreementPage({super.key});
+
+  @override
+  Widget build(BuildContext context) =>
+      const LegalDocumentPage(document: userAgreementDocument);
+}
+
+class PrivacyPolicyPage extends StatelessWidget {
+  const PrivacyPolicyPage({super.key});
+
+  @override
+  Widget build(BuildContext context) =>
+      const LegalDocumentPage(document: privacyPolicyDocument);
+}
+
+class LegalDocumentPage extends StatelessWidget {
+  const LegalDocumentPage({super.key, required this.document});
+
+  final LegalDocument document;
+
+  @override
+  Widget build(BuildContext context) {
+    final theme = Theme.of(context);
+    final colors = theme.colorScheme;
+    final bodyStyle = theme.textTheme.bodyMedium?.copyWith(height: 1.7);
+    return _OnboardingLayout(
+      title: document.title,
+      showBack: true,
+      children: [
+        SelectionArea(
           child: Column(
             crossAxisAlignment: CrossAxisAlignment.stretch,
             children: [
-              ListTile(
-                leading: const Icon(Icons.privacy_tip_outlined),
-                title: const Text('查看隐私政策'),
-                trailing: const Icon(Icons.chevron_right_rounded),
-                onTap: _submitting ? null : _showPolicy,
+              Card.filled(
+                margin: EdgeInsets.zero,
+                color: colors.surfaceContainerLow,
+                child: Padding(
+                  padding: const EdgeInsets.all(16),
+                  child: Column(
+                    crossAxisAlignment: CrossAxisAlignment.stretch,
+                    children: [
+                      for (final (index, item)
+                          in document.metadata.indexed) ...[
+                        if (index > 0) const SizedBox(height: 6),
+                        Row(
+                          crossAxisAlignment: CrossAxisAlignment.start,
+                          children: [
+                            SizedBox(
+                              width: 108,
+                              child: Text(
+                                item.label,
+                                style: theme.textTheme.labelMedium?.copyWith(
+                                  color: colors.onSurfaceVariant,
+                                ),
+                              ),
+                            ),
+                            Expanded(
+                              child: Text(
+                                item.value,
+                                style: theme.textTheme.bodyMedium,
+                              ),
+                            ),
+                          ],
+                        ),
+                      ],
+                    ],
+                  ),
+                ),
               ),
-              const Divider(height: 1),
-              SwitchListTile(
-                secondary: const Icon(Icons.public_outlined),
-                title: const Text('允许App访问网络'),
-                value: _allowNetwork,
-                onChanged: _submitting
-                    ? null
-                    : (enabled) => setState(() => _allowNetwork = enabled),
-              ),
+              if (document.intro case final intro?) ...[
+                const SizedBox(height: 20),
+                Text(
+                  intro,
+                  style: theme.textTheme.bodyLarge?.copyWith(height: 1.65),
+                ),
+              ],
+              for (final section in document.sections) ...[
+                const SizedBox(height: 24),
+                Semantics(
+                  header: true,
+                  child: Text(
+                    section.heading,
+                    style: theme.textTheme.titleMedium?.copyWith(
+                      fontWeight: FontWeight.w600,
+                    ),
+                  ),
+                ),
+                const SizedBox(height: 8),
+                for (final (index, paragraph)
+                    in section.paragraphs.indexed) ...[
+                  if (index > 0) const SizedBox(height: 12),
+                  Text(paragraph, style: bodyStyle),
+                ],
+              ],
+              const SizedBox(height: 24),
             ],
           ),
         ),
@@ -161,56 +537,42 @@ class _WelcomePageState extends State<WelcomePage> {
   }
 }
 
-class PrivacyPolicyPage extends StatelessWidget {
-  const PrivacyPolicyPage({super.key});
-
-  @override
-  Widget build(BuildContext context) => _OnboardingLayout(
-    title: '隐私政策',
-    showBack: true,
-    children: [
-      SelectableText(
-        privacyPolicyText.trim(),
-        style: Theme.of(context).textTheme.bodyLarge,
-      ),
-    ],
-  );
-}
-
-class _LocationSetupPage extends StatelessWidget {
-  const _LocationSetupPage({
+class _LocationSetupBody extends StatelessWidget {
+  const _LocationSetupBody({
     required this.location,
     required this.readPhoneLocation,
     required this.onChanged,
-    required this.onDone,
-    required this.onClose,
   });
 
   final FrameLocation? location;
   final ReadPhoneLocation? readPhoneLocation;
   final FutureOr<void> Function(FrameLocation?)? onChanged;
-  final VoidCallback? onDone;
-  final VoidCallback? onClose;
 
   @override
-  Widget build(BuildContext context) => _OnboardingLayout(
-    title: '设置相框位置',
-    onClose: onClose,
-    footer: FilledButton(
-      onPressed: onDone,
-      child: Text(location == null ? '跳过位置' : '完成'),
-    ),
-    children: [
-      FrameLocationCard(
-        location: location,
-        readPhoneLocation: readPhoneLocation,
-        onChanged: onChanged == null
-            ? null
-            : (value) => saveFrameChange(context, () => onChanged!(value)),
-        margin: EdgeInsets.zero,
-      ),
-    ],
-  );
+  Widget build(BuildContext context) {
+    final theme = Theme.of(context);
+    return Column(
+      crossAxisAlignment: CrossAxisAlignment.stretch,
+      children: [
+        Text(
+          '位置信息仅用于计算日出日落时间，可手动选择城市或跳过',
+          style: theme.textTheme.bodyMedium?.copyWith(
+            color: theme.colorScheme.onSurfaceVariant,
+            height: 1.6,
+          ),
+        ),
+        const SizedBox(height: 16),
+        FrameLocationCard(
+          location: location,
+          readPhoneLocation: readPhoneLocation,
+          onChanged: onChanged == null
+              ? null
+              : (value) => saveFrameChange(context, () => onChanged!(value)),
+          margin: EdgeInsets.zero,
+        ),
+      ],
+    );
+  }
 }
 
 enum _PairingMethod { nearby, qrCode }
@@ -223,12 +585,16 @@ class DevicePairingPage extends StatefulWidget {
     this.onSkip,
     this.onClose,
     this.showBack = false,
+    this.embedded = false,
+    this.onConnectingChanged,
   });
 
   final VoidCallback? onPaired;
   final VoidCallback? onSkip;
   final VoidCallback? onClose;
   final bool showBack;
+  final bool embedded;
+  final ValueChanged<bool>? onConnectingChanged;
   final FramePairingTransport transport;
 
   @override
@@ -246,6 +612,7 @@ class _DevicePairingPageState extends State<DevicePairingPage> {
       _connecting = true;
       _failure = null;
     });
+    widget.onConnectingChanged?.call(true);
     String? error;
     try {
       await widget.transport.pair(candidate);
@@ -262,6 +629,7 @@ class _DevicePairingPageState extends State<DevicePairingPage> {
         _connecting = false;
         _failure = error;
       });
+      widget.onConnectingChanged?.call(false);
     }
   }
 
@@ -281,60 +649,38 @@ class _DevicePairingPageState extends State<DevicePairingPage> {
     }
   }
 
-  @override
-  Widget build(BuildContext context) => PopScope(
-    // 绑定可能已经落盘，等待设备回执后再继续或退出流程。
-    canPop: !_connecting,
-    child: _buildPairingLayout(context),
+  Widget _buildQrScanner(ThemeData theme) => Column(
+    mainAxisSize: MainAxisSize.min,
+    children: [
+      ConstrainedBox(
+        constraints: const BoxConstraints(maxWidth: 344),
+        child: _connecting
+            ? const AspectRatio(
+                aspectRatio: 1,
+                child: Card.filled(
+                  child: Center(
+                    child: CircularProgressIndicator(semanticsLabel: '正在连接并配对'),
+                  ),
+                ),
+              )
+            : FramePairingCamera(onDetect: _onCodeDetected),
+      ),
+      const SizedBox(height: 12),
+      if (FramePairingCamera.isSupported)
+        Text(
+          _failure ?? (_connecting ? '正在连接并配对…' : '将相框上的配对二维码对准取景框。'),
+          textAlign: TextAlign.center,
+          style: theme.textTheme.bodyMedium?.copyWith(
+            color: _failure != null
+                ? theme.colorScheme.error
+                : theme.colorScheme.onSurfaceVariant,
+          ),
+        ),
+    ],
   );
 
-  Widget _buildPairingLayout(BuildContext context) {
-    final theme = Theme.of(context);
-    final useQr = _method == _PairingMethod.qrCode;
-    return _OnboardingLayout(
-      title: '配对相框',
-      onClose: _connecting ? null : widget.onClose,
-      showBack: widget.showBack,
-      footer: widget.onSkip == null
-          ? null
-          : TextButton(
-              onPressed: _connecting ? null : widget.onSkip,
-              child: const Text('稍后配对'),
-            ),
-      centeredChild: useQr
-          ? Column(
-              mainAxisSize: MainAxisSize.min,
-              children: [
-                ConstrainedBox(
-                  constraints: const BoxConstraints(maxWidth: 344),
-                  child: _connecting
-                      ? const AspectRatio(
-                          aspectRatio: 1,
-                          child: Card.filled(
-                            child: Center(
-                              child: CircularProgressIndicator(
-                                semanticsLabel: '正在连接并配对',
-                              ),
-                            ),
-                          ),
-                        )
-                      : FramePairingCamera(onDetect: _onCodeDetected),
-                ),
-                const SizedBox(height: 12),
-                if (FramePairingCamera.isSupported)
-                  Text(
-                    _failure ?? (_connecting ? '正在连接并配对…' : '将相框上的配对二维码对准取景框。'),
-                    textAlign: TextAlign.center,
-                    style: theme.textTheme.bodyMedium?.copyWith(
-                      color: _failure != null
-                          ? theme.colorScheme.error
-                          : theme.colorScheme.onSurfaceVariant,
-                    ),
-                  ),
-              ],
-            )
-          : null,
-      children: [
+  List<Widget> _buildPairingControls(ThemeData theme, {required bool useQr}) =>
+      [
         SegmentedButton<_PairingMethod>(
           segments: const [
             ButtonSegment(
@@ -373,7 +719,40 @@ class _DevicePairingPageState extends State<DevicePairingPage> {
             connecting: _connecting,
           ),
         ],
-      ],
+      ];
+
+  @override
+  Widget build(BuildContext context) {
+    final theme = Theme.of(context);
+    final useQr = _method == _PairingMethod.qrCode;
+    if (widget.embedded) {
+      return Column(
+        crossAxisAlignment: CrossAxisAlignment.stretch,
+        children: [
+          ..._buildPairingControls(theme, useQr: useQr),
+          if (useQr) ...[
+            const SizedBox(height: 24),
+            Center(child: _buildQrScanner(theme)),
+          ],
+        ],
+      );
+    }
+    return PopScope(
+      // 绑定可能已经落盘，等待设备回执后再继续或退出流程。
+      canPop: !_connecting,
+      child: _OnboardingLayout(
+        title: '配对相框',
+        onClose: _connecting ? null : widget.onClose,
+        showBack: widget.showBack,
+        footer: widget.onSkip == null
+            ? null
+            : TextButton(
+                onPressed: _connecting ? null : widget.onSkip,
+                child: const Text('稍后配对'),
+              ),
+        centeredChild: useQr ? _buildQrScanner(theme) : null,
+        children: _buildPairingControls(theme, useQr: useQr),
+      ),
     );
   }
 }
@@ -382,6 +761,7 @@ class _OnboardingLayout extends StatelessWidget {
   const _OnboardingLayout({
     required this.title,
     required this.children,
+    this.scrollController,
     this.footer,
     this.centeredChild,
     this.onClose,
@@ -390,6 +770,7 @@ class _OnboardingLayout extends StatelessWidget {
 
   final String title;
   final List<Widget> children;
+  final ScrollController? scrollController;
   final Widget? footer;
   final Widget? centeredChild;
   final VoidCallback? onClose;
@@ -401,6 +782,7 @@ class _OnboardingLayout extends StatelessWidget {
       top: false,
       bottom: footer == null,
       child: CustomScrollView(
+        controller: scrollController,
         primary: false,
         slivers: [
           SliverAppBar.large(

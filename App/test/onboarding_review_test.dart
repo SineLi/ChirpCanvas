@@ -70,11 +70,12 @@ void main() {
     SharedPreferences.setMockInitialValues({});
     final preferences = await SharedPreferences.getInstance();
     await tester.pumpWidget(ChirpCanvasApp(preferences: preferences));
-    await tester.tap(find.text('同意隐私政策'));
+    await tester.tap(find.text('同意并继续'));
     await tester.pumpAndSettle();
     await tester.tap(find.text(DemoFrame.demoName));
     await tester.pumpAndSettle();
     expect(find.byType(FrameLocationCard), findsOneWidget);
+    expect(find.textContaining('计算日出日落时间'), findsOneWidget);
     expect(find.text('已自动校时'), findsNothing);
     expect(preferences.getBool('first_launch_location_pending'), isTrue);
 
@@ -194,4 +195,80 @@ void main() {
       await tester.pump();
     },
   );
+
+  testWidgets(
+    'welcome page opens user agreement and privacy policy, and decline keeps user on welcome',
+    (tester) async {
+      SharedPreferences.setMockInitialValues({});
+      final preferences = await SharedPreferences.getInstance();
+      await tester.pumpWidget(ChirpCanvasApp(preferences: preferences));
+
+      expect(find.text('仅用于加载鸟种参考照片；百科链接由外部浏览器打开'), findsNothing);
+
+      await tester.ensureVisible(find.text('用户协议'));
+      await tester.pumpAndSettle();
+      await tester.tap(find.text('用户协议'));
+      await tester.pumpAndSettle();
+      expect(find.text('1. 适用范围'), findsOneWidget);
+      expect(find.text('2. 功能与参考边界'), findsOneWidget);
+      await tester.tap(find.byType(BackButton));
+      await tester.pumpAndSettle();
+
+      await tester.ensureVisible(find.text('隐私政策'));
+      await tester.pumpAndSettle();
+      await tester.tap(find.text('隐私政策'));
+      await tester.pumpAndSettle();
+      expect(find.text('1. 音频处理'), findsOneWidget);
+      expect(find.text('5. 未成年人'), findsOneWidget);
+      await tester.tap(find.byType(BackButton));
+      await tester.pumpAndSettle();
+
+      await tester.tap(find.text('暂不同意'));
+      await tester.pumpAndSettle();
+      expect(find.text('暂不使用 ChirpCanvas？'), findsOneWidget);
+      await tester.tap(find.text('返回阅读'));
+      await tester.pumpAndSettle();
+      expect(find.text('同意并继续'), findsOneWidget);
+      expect(preferences.getInt('accepted_privacy_policy_version'), isNull);
+
+      await tester.pumpWidget(const SizedBox.shrink());
+      await tester.pump();
+    },
+  );
+
+  testWidgets('about page opens user agreement and privacy policy', (
+    tester,
+  ) async {
+    tester.view.physicalSize = const Size(390, 740);
+    tester.view.devicePixelRatio = 1;
+    addTearDown(tester.view.resetPhysicalSize);
+    addTearDown(tester.view.resetDevicePixelRatio);
+    SharedPreferences.setMockInitialValues({
+      'accepted_privacy_policy_version': privacyPolicyVersion,
+      'first_launch_device_paired': true,
+    });
+    final preferences = await SharedPreferences.getInstance();
+    await tester.pumpWidget(ChirpCanvasApp(preferences: preferences));
+
+    await tester.tap(find.widgetWithText(NavigationDestination, '相框设置'));
+    await tester.pumpAndSettle();
+    final aboutTile = find.text('关于 ChirpCanvas');
+    await tester.ensureVisible(aboutTile);
+    await tester.pumpAndSettle();
+    await tester.tap(aboutTile);
+    await tester.pumpAndSettle();
+
+    await tester.tap(find.text('用户协议'));
+    await tester.pumpAndSettle();
+    expect(find.text('1. 适用范围'), findsOneWidget);
+    await tester.tap(find.byType(BackButton));
+    await tester.pumpAndSettle();
+
+    await tester.tap(find.text('隐私政策'));
+    await tester.pumpAndSettle();
+    expect(find.text('1. 音频处理'), findsOneWidget);
+
+    await tester.pumpWidget(const SizedBox.shrink());
+    await tester.pump();
+  });
 }
