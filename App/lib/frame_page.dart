@@ -242,13 +242,44 @@ class _AboutPage extends StatelessWidget {
                   child: Column(
                     crossAxisAlignment: CrossAxisAlignment.start,
                     children: [
-                      Text(
-                        'ChirpCanvas',
-                        style: Theme.of(context).textTheme.titleLarge,
+                      Row(
+                        crossAxisAlignment: CrossAxisAlignment.center,
+                        children: [
+                          ClipRRect(
+                            borderRadius: BorderRadius.circular(16),
+                            child: Image.asset(
+                              'assets/app_icon.png',
+                              width: 64,
+                              height: 64,
+                              filterQuality: FilterQuality.medium,
+                              semanticLabel: 'ChirpCanvas 图标',
+                            ),
+                          ),
+                          const SizedBox(width: 16),
+                          Expanded(
+                            child: Column(
+                              crossAxisAlignment: CrossAxisAlignment.start,
+                              children: [
+                                Text(
+                                  'ChirpCanvas',
+                                  style: Theme.of(context).textTheme.titleLarge,
+                                ),
+                                const SizedBox(height: 4),
+                                Text(
+                                  '版本 $_prototypeVersion · 原型',
+                                  style: Theme.of(context).textTheme.bodyMedium
+                                      ?.copyWith(
+                                        color: Theme.of(
+                                          context,
+                                        ).colorScheme.onSurfaceVariant,
+                                      ),
+                                ),
+                              ],
+                            ),
+                          ),
+                        ],
                       ),
-                      const SizedBox(height: 8),
-                      const Text('版本 $_prototypeVersion · 原型'),
-                      const SizedBox(height: 8),
+                      const SizedBox(height: 16),
                       const Text('离线鸟鸣识别相框的配套应用，可用于查看识别记录和管理相框。'),
                     ],
                   ),

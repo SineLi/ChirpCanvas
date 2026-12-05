@@ -35,5 +35,6 @@ dev_dependencies:
 flutter:
   uses-material-design: true
   assets:
+    - assets/app_icon.png
     - assets/birds/
     - assets/oobe/
