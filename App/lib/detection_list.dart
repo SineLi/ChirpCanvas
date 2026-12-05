@@ -115,9 +115,6 @@ class DetectionList extends StatelessWidget {
             AppNetworkAccess.of(context).allowed &&
             entry.bird.photos.isNotEmpty;
         final metadata = [
-          if (entry.endedAt case final end? when entry.timeValid)
-            '结束于 ${_recordTimestamp(end)}',
-          if (entry.hitCount case final count?) '命中 $count 个识别窗口',
           if (entry.logGeneration case final generation?
               when entry.previousGeneration)
             '旧日志世代 $generation',

@@ -248,21 +248,6 @@ class _FrameLocationCardState extends State<FrameLocationCard> {
                         overflow: TextOverflow.ellipsis,
                         style: theme.textTheme.titleMedium,
                       ),
-                      Visibility(
-                        visible: location != null,
-                        maintainSize: true,
-                        maintainAnimation: true,
-                        maintainState: true,
-                        child: Text(
-                          location?.coordinatesLabel ??
-                              FrameLocation
-                                  .defaultDemoLocation
-                                  .coordinatesLabel,
-                          style: theme.textTheme.bodySmall?.copyWith(
-                            color: theme.colorScheme.onSurfaceVariant,
-                          ),
-                        ),
-                      ),
                     ],
                   ),
                 ),
@@ -438,9 +423,6 @@ class _CityPickerSheetState extends State<_CityPickerSheet> {
         return ListTile(
           selected: hasSelection,
           title: Text(province.name),
-          subtitle: isDirect
-              ? Text(province.cities.single.coordinatesLabel)
-              : null,
           trailing: isDirect
               ? (hasSelection ? const Icon(Icons.check_rounded) : null)
               : Row(
@@ -486,7 +468,6 @@ class _CityPickerSheetState extends State<_CityPickerSheet> {
         return ListTile(
           selected: isSelected,
           title: Text(location.city),
-          subtitle: Text(location.coordinatesLabel),
           trailing: isSelected ? const Icon(Icons.check_rounded) : null,
           onTap: () => Navigator.of(context).pop(location),
         );

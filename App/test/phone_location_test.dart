@@ -114,7 +114,7 @@ void main() {
       expect(requests, 0);
       await tester.tap(find.text('手动选城市'));
       await tester.pumpAndSettle();
-      expect(find.text('北纬 39.907° · 东经 116.397°'), findsOneWidget);
+      expect(find.text('北纬 39.907° · 东经 116.397°'), findsNothing);
       await tester.tap(find.text('北京市'));
       await tester.pumpAndSettle();
       expect(requests, 0);
@@ -128,7 +128,7 @@ void main() {
       expect(requests, 2);
       expect(selected?.city, '香港附近');
       expect(find.text('香港附近'), findsOneWidget);
-      expect(find.text('北纬 22.352° · 东经 114.125°'), findsOneWidget);
+      expect(find.text('北纬 22.352° · 东经 114.125°'), findsNothing);
       expect(selected?.latitude, 22.352);
       expect(selected?.utcOffset, DateTime.now().timeZoneOffset);
     },
