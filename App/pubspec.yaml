@@ -36,4 +36,4 @@ flutter:
   uses-material-design: true
   assets:
     - assets/birds/
-    - assets/oobe/welcome.svg
+    - assets/oobe/

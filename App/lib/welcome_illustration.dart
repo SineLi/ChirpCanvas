@@ -3,16 +3,36 @@ import 'package:flutter/material.dart';
 import 'welcome_illustration_native.dart'
     if (dart.library.js_interop) 'welcome_illustration_web.dart';
 
-class WelcomeIllustration extends StatefulWidget {
+enum OobeAnimationPhase {
+  welcome,
+  pairing,
+  pairingSuccess,
+  location,
+  locationOutro,
+}
+
+class WelcomeIllustration extends StatelessWidget {
   const WelcomeIllustration({super.key});
 
   @override
-  State<WelcomeIllustration> createState() => _WelcomeIllustrationState();
+  Widget build(BuildContext context) =>
+      const OobeIllustration(phase: OobeAnimationPhase.welcome);
 }
 
-class _WelcomeIllustrationState extends State<WelcomeIllustration> {
+class OobeIllustration extends StatefulWidget {
+  const OobeIllustration({super.key, required this.phase});
+
+  static bool get supportsLiveAnimation => oobeAnimationSupported;
+
+  final OobeAnimationPhase phase;
+
+  @override
+  State<OobeIllustration> createState() => _OobeIllustrationState();
+}
+
+class _OobeIllustrationState extends State<OobeIllustration> {
   AssetBundle? _bundle;
-  late Future<String> _svg;
+  late Future<({String welcomeSvg, String motionScript})> _assetsFuture;
 
   @override
   void didChangeDependencies() {
@@ -20,8 +40,18 @@ class _WelcomeIllustrationState extends State<WelcomeIllustration> {
     final bundle = DefaultAssetBundle.of(context);
     if (_bundle != bundle) {
       _bundle = bundle;
-      _svg = bundle.loadString('assets/oobe/welcome.svg');
+      _assetsFuture = _loadAssets(bundle);
     }
+  }
+
+  Future<({String welcomeSvg, String motionScript})> _loadAssets(
+    AssetBundle bundle,
+  ) async {
+    final results = await Future.wait([
+      bundle.loadString('assets/oobe/welcome.svg'),
+      bundle.loadString('assets/oobe/oobe_motion.js'),
+    ]);
+    return (welcomeSvg: results[0], motionScript: results[1]);
   }
 
   @override
@@ -29,38 +59,60 @@ class _WelcomeIllustrationState extends State<WelcomeIllustration> {
     final colors = Theme.of(context).colorScheme;
     final background = colors.surfaceContainer;
     final reducedMotion = MediaQuery.disableAnimationsOf(context);
+    final isDark = colors.brightness == Brightness.dark;
+    // Intentionally exclude widget.phase so the underlying WebView/iframe stays
+    // mounted for the entire OOBE flow and transitions seamlessly in place.
     final cacheKey = (
       colors.surfaceContainer,
       colors.surfaceContainerLowest,
       colors.primaryContainer,
       colors.secondaryContainer,
+      colors.primary,
+      colors.tertiary,
       colors.outlineVariant,
       colors.onSurface,
+      isDark,
       reducedMotion,
     );
-    return AspectRatio(
-      aspectRatio: 16 / 9,
-      child: ClipRRect(
-        borderRadius: BorderRadius.circular(24),
-        child: ColoredBox(
-          color: background,
-          child: FutureBuilder<String>(
-            future: _svg,
-            builder: (context, snapshot) {
-              final svg = snapshot.data;
-              if (svg == null) return const SizedBox.expand();
-              return Semantics(
-                image: true,
-                excludeSemantics: true,
-                label: '手机化作一扇窗，窗外小鸟落枝鸣唱',
-                child: IgnorePointer(
-                  child: WelcomeIllustrationView(
-                    cacheKey: cacheKey,
-                    document: _document(svg, colors, reducedMotion),
-                  ),
-                ),
-              );
-            },
+    final maxHeight = (MediaQuery.sizeOf(context).height * 0.30).clamp(
+      140.0,
+      256.0,
+    );
+    return Center(
+      child: ConstrainedBox(
+        constraints: BoxConstraints(maxHeight: maxHeight),
+        child: AspectRatio(
+          aspectRatio: 16 / 9,
+          child: ClipRRect(
+            borderRadius: BorderRadius.circular(24),
+            child: ColoredBox(
+              color: background,
+              child: FutureBuilder<({String welcomeSvg, String motionScript})>(
+                future: _assetsFuture,
+                builder: (context, snapshot) {
+                  final assets = snapshot.data;
+                  if (assets == null) return const SizedBox.expand();
+                  return Semantics(
+                    image: true,
+                    excludeSemantics: true,
+                    label: _semanticsLabel(widget.phase),
+                    child: IgnorePointer(
+                      child: WelcomeIllustrationView(
+                        cacheKey: cacheKey,
+                        phase: widget.phase.name,
+                        document: _oobeStageDocument(
+                          assets.welcomeSvg,
+                          assets.motionScript,
+                          colors,
+                          reducedMotion,
+                          widget.phase,
+                        ),
+                      ),
+                    ),
+                  );
+                },
+              ),
+            ),
           ),
         ),
       ),
@@ -68,42 +120,298 @@ class _WelcomeIllustrationState extends State<WelcomeIllustration> {
   }
 }
 
+String _semanticsLabel(OobeAnimationPhase phase) => switch (phase) {
+  OobeAnimationPhase.welcome => '手机化作一扇窗，窗外小鸟落枝鸣唱',
+  OobeAnimationPhase.pairing => '手机与相框通过蓝牙配对连接',
+  OobeAnimationPhase.pairingSuccess => '相框与手机蓝牙配对成功',
+  OobeAnimationPhase.location => '相框融入地球定位并展示日夜轮转',
+  OobeAnimationPhase.locationOutro => '完成设置并弹出相框庆祝动画',
+};
+
 String _cssColor(Color color) =>
     '#${(color.toARGB32() & 0xffffff).toRadixString(16).padLeft(6, '0')}';
 
-String _document(String svg, ColorScheme colors, bool reducedMotion) {
-  final content = reducedMotion
-      ? svg.replaceFirst(
-          '@media (prefers-reduced-motion: reduce)',
-          '@media all',
-        )
-      : svg;
-  // Supply the theme only to the phone and frame's color tokens. The SVG's
-  // outdoor shapes keep their own palette, independently of the app theme.
+String _themeVariablesCss(ColorScheme colors) {
+  final isDark = colors.brightness == Brightness.dark;
+  final success = isDark ? '#7AD79B' : '#2E7D52';
+  final successContainer = isDark ? '#1B4B2F' : '#D4F0DE';
   return '''
-<!doctype html>
-<html lang="zh-CN">
-<head>
-<meta charset="utf-8">
-<meta name="viewport" content="width=device-width, initial-scale=1">
-<meta http-equiv="Content-Security-Policy" content="default-src 'none'; style-src 'unsafe-inline'">
-<style>
 :root {
   color-scheme: only light;
   --m3-surface: ${_cssColor(colors.surfaceContainer)};
   --m3-surfaceContainerLowest: ${_cssColor(colors.surfaceContainerLowest)};
   --m3-primaryContainer: ${_cssColor(colors.primaryContainer)};
   --m3-secondaryContainer: ${_cssColor(colors.secondaryContainer)};
+  --m3-primary: ${_cssColor(colors.primary)};
+  --m3-tertiary: ${_cssColor(colors.tertiary)};
   --m3-outlineVariant: ${_cssColor(colors.outlineVariant)};
   --m3-onSurface: ${_cssColor(colors.onSurface)};
+  --m3-success: $success;
+  --m3-successContainer: $successContainer;
+}''';
 }
+
+String _oobeStageDocument(
+  String welcomeSvg,
+  String motionScript,
+  ColorScheme colors,
+  bool reducedMotion,
+  OobeAnimationPhase initialPhase,
+) {
+  final preparedSvg =
+      (reducedMotion
+              ? welcomeSvg.replaceFirst(
+                  '@media (prefers-reduced-motion: reduce)',
+                  '@media all',
+                )
+              : welcomeSvg)
+          .replaceAll('</script', '<\\/script');
+  final safeScript = motionScript.replaceAll('</script', '<\\/script');
+  return '''
+<!doctype html>
+<html lang="zh-CN">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<meta http-equiv="Content-Security-Policy" content="default-src 'none'; style-src 'unsafe-inline'; script-src 'unsafe-inline'">
+<style>
+${_themeVariablesCss(colors)}
 html, body { width: 100%; height: 100%; margin: 0; overflow: hidden; }
 body { background: var(--m3-surface); }
-svg { display: block; width: 100%; height: 100%; }
+#stage { position: relative; width: 100%; height: 100%; overflow: hidden; }
+#welcome-wrap { position: absolute; inset: 0; }
+#welcome-wrap > svg, #stage > svg { display: block; width: 100%; height: 100%; }
 </style>
 </head>
 <body>
-$content
+<div id="stage">
+  <div id="welcome-wrap">$preparedSvg</div>
+</div>
+<script>
+$safeScript
+</script>
+<script>
+(function () {
+  var motion = window.ChirpOobeMotion;
+  if (!motion) return;
+
+  var S1_END = 10 / 1.5;
+  var S2_LOOP_START = S1_END + motion.SEGMENT_2_LOOP_START;
+  var S2_LOOP_END = S1_END + motion.SEGMENT_2_LOOP_END;
+  var S2_END = S1_END + motion.SEGMENT_2_DURATION;
+  var S3_LOOP_START = S2_END + motion.SEGMENT_3_LOOP_START;
+  var S3_LOOP_END = S2_END + motion.SEGMENT_3_LOOP_END;
+  var S3_END = S2_END + motion.SEGMENT_3_DURATION;
+  var PAIRING_PERIOD = motion.PAIRING_LOOP_PERIOD;
+  var DAYNIGHT_PERIOD = motion.DAY_NIGHT_LOOP_PERIOD;
+
+  var stage = document.getElementById('stage');
+  var welcomeWrap = document.getElementById('welcome-wrap');
+  var welcomeSvg = welcomeWrap ? welcomeWrap.querySelector('svg') : null;
+  var innerRect = welcomeSvg ? welcomeSvg.querySelector('.cc-inner') : null;
+  var edgeRect = welcomeSvg ? welcomeSvg.querySelector('.cc-edge') : null;
+
+  var pairing = motion.createPairingSegment();
+  pairing.element.style.position = 'absolute';
+  pairing.element.style.inset = '0';
+  pairing.element.style.display = 'none';
+
+  var locationSeg = motion.createLocationSegment();
+  locationSeg.element.style.position = 'absolute';
+  locationSeg.element.style.inset = '0';
+  locationSeg.element.style.display = 'none';
+
+  stage.appendChild(pairing.element);
+  stage.appendChild(locationSeg.element);
+
+  var CLIP_PROPS = ['x', 'y', 'width', 'height', 'rx'];
+  function syncClipRectFromEdge() {
+    if (!innerRect || !edgeRect) return;
+    var edgeStyle = getComputedStyle(edgeRect);
+    var innerStyle = getComputedStyle(innerRect);
+    if (innerStyle.width === edgeStyle.width) return;
+    for (var i = 0; i < CLIP_PROPS.length; i += 1) {
+      var prop = CLIP_PROPS[i];
+      var value = edgeStyle.getPropertyValue(prop);
+      if (!value) continue;
+      innerRect.style.setProperty(prop, value);
+      innerRect.setAttribute(prop, value.replace(/px\$/, ''));
+    }
+  }
+
+  function scrubSvgAnimations(timeMs) {
+    if (!welcomeSvg || typeof welcomeSvg.getAnimations !== 'function') return;
+    var anims = welcomeSvg.getAnimations({ subtree: true });
+    for (var i = 0; i < anims.length; i += 1) {
+      var anim = anims[i];
+      if (anim.playState !== 'paused') anim.pause();
+      anim.currentTime = timeMs;
+    }
+  }
+
+  var reduced = ${reducedMotion ? 'true' : 'false'};
+  var target = '${initialPhase.name}';
+
+  if (welcomeSvg && !reduced) {
+    welcomeSvg.getBoundingClientRect();
+    scrubSvgAnimations(0);
+  }
+  pairing.update(0);
+  locationSeg.update(0);
+
+  function initialTimeFor(phase) {
+    if (phase === 'pairing') return S1_END;
+    if (phase === 'pairingSuccess') return S2_LOOP_END;
+    if (phase === 'location') return S2_END;
+    if (phase === 'locationOutro') return S3_LOOP_END;
+    return 0;
+  }
+
+  function reducedTimeFor(phase) {
+    if (phase === 'pairing') return S2_LOOP_START;
+    if (phase === 'pairingSuccess') return S2_END;
+    if (phase === 'location') return S3_LOOP_START;
+    if (phase === 'locationOutro') return S3_END;
+    return 0;
+  }
+
+  function renderAt(timeSec) {
+    if (timeSec < S1_END) {
+      if (welcomeWrap) welcomeWrap.style.display = 'block';
+      pairing.element.style.display = 'none';
+      locationSeg.element.style.display = 'none';
+      if (!reduced && welcomeSvg) {
+        scrubSvgAnimations(timeSec * 1000);
+        welcomeSvg.getBoundingClientRect();
+        syncClipRectFromEdge();
+      }
+    } else if (timeSec < S2_END) {
+      if (welcomeWrap) welcomeWrap.style.display = 'none';
+      pairing.element.style.display = 'block';
+      locationSeg.element.style.display = 'none';
+      pairing.update(timeSec - S1_END);
+    } else {
+      if (welcomeWrap) welcomeWrap.style.display = 'none';
+      pairing.element.style.display = 'none';
+      locationSeg.element.style.display = 'block';
+      locationSeg.update(Math.min(motion.SEGMENT_3_DURATION, timeSec - S2_END));
+    }
+  }
+
+  var t = reduced ? reducedTimeFor(target) : initialTimeFor(target);
+  renderAt(t);
+
+  if (reduced) {
+    window.__oobeSetPhase = function (nextPhase) {
+      if (!nextPhase) return;
+      target = nextPhase;
+      renderAt(reducedTimeFor(target));
+    };
+  } else {
+    var rafId = 0;
+    var lastTs = null;
+
+    function isSettled() {
+      return (target === 'pairingSuccess' && t >= S2_END) ||
+        (target === 'locationOutro' && t >= S3_END);
+    }
+
+    function step(ts) {
+      if (lastTs === null) {
+        lastTs = ts;
+        rafId = requestAnimationFrame(step);
+        return;
+      }
+      var dt = Math.min(0.05, Math.max(0, (ts - lastTs) / 1000));
+      lastTs = ts;
+
+      if (target === 'welcome') {
+        t = (t + dt) % S1_END;
+      } else if (target === 'pairing') {
+        if (t < S1_END) {
+          var speed1 = (S1_END - t) > 0.6 ? 2.2 : 1.0;
+          t = Math.min(S1_END, t + dt * speed1);
+        } else if (t < S2_LOOP_START) {
+          t = Math.min(S2_LOOP_START, t + dt);
+        } else {
+          t = S2_LOOP_START + (((t - S2_LOOP_START) + dt) % PAIRING_PERIOD);
+        }
+      } else if (target === 'pairingSuccess') {
+        if (t < S1_END) {
+          t = Math.min(S1_END, t + dt * 3.0);
+        } else if (t < S2_LOOP_START) {
+          t += dt * 2.5;
+          if (t >= S2_LOOP_START) t = S2_LOOP_END;
+        } else if (t < S2_LOOP_END) {
+          t = Math.min(S2_LOOP_END, t + dt * 1.8);
+        } else if (t < S2_END) {
+          t = Math.min(S2_END, t + dt);
+        }
+      } else if (target === 'location') {
+        if (t < S1_END) {
+          t = Math.min(S1_END, t + dt * 3.0);
+        } else if (t < S2_LOOP_START) {
+          t += dt * 2.5;
+          if (t >= S2_LOOP_START) t = S2_LOOP_END;
+        } else if (t < S2_LOOP_END) {
+          t = Math.min(S2_LOOP_END, t + dt * 1.8);
+        } else if (t < S2_END) {
+          t = Math.min(S2_END, t + dt);
+        } else if (t < S3_LOOP_START) {
+          t = Math.min(S3_LOOP_START, t + dt);
+        } else {
+          t = S3_LOOP_START + (((t - S3_LOOP_START) + dt) % DAYNIGHT_PERIOD);
+        }
+      } else if (target === 'locationOutro') {
+        if (t < S1_END) {
+          t = Math.min(S1_END, t + dt * 3.0);
+        } else if (t < S2_LOOP_START) {
+          t += dt * 2.5;
+          if (t >= S2_LOOP_START) t = S2_LOOP_END;
+        } else if (t < S2_LOOP_END) {
+          t = Math.min(S2_LOOP_END, t + dt * 1.8);
+        } else if (t < S2_END) {
+          t = Math.min(S2_END, t + dt);
+        } else if (t < S3_LOOP_START) {
+          t += dt * 2.5;
+          if (t >= S3_LOOP_START) t = S3_LOOP_END;
+        } else if (t < S3_LOOP_END) {
+          t = Math.min(S3_LOOP_END, t + dt * 2.2);
+        } else if (t < S3_END) {
+          t = Math.min(S3_END, t + dt);
+        }
+      }
+
+      renderAt(t);
+      if (isSettled()) {
+        rafId = 0;
+        lastTs = null;
+      } else {
+        rafId = requestAnimationFrame(step);
+      }
+    }
+
+    window.__oobeSetPhase = function (nextPhase) {
+      if (!nextPhase || nextPhase === target) return;
+      target = nextPhase;
+      if (!isSettled() && !rafId) {
+        lastTs = null;
+        rafId = requestAnimationFrame(step);
+      }
+    };
+
+    if (!isSettled()) {
+      rafId = requestAnimationFrame(step);
+    }
+  }
+
+  window.addEventListener('message', function (event) {
+    if (typeof event.data === 'string' && window.__oobeSetPhase) {
+      window.__oobeSetPhase(event.data);
+    }
+  });
+})();
+</script>
 </body>
 </html>
 ''';
