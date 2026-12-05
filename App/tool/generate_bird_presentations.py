@@ -1,4 +1,8 @@
-"""Generate App/lib/bird_presentations.g.dart for all 256 deployment species."""
+"""Generate App/lib/bird_presentations.g.dart for all 256 deployment species.
+
+懂鸟 encyclopedia IDs come from App/tool/dongniao_ids.json, a snapshot of the
+official AviList taxonomy.
+"""
 
 from collections import Counter
 import csv
@@ -19,7 +23,7 @@ LICENSE_LABELS = {
     "cc-by-nc-sa": "CC BY-NC-SA 4.0",
 }
 
-# 手工核对过的 4 个重点物种，保留双图、懂鸟 ID 与主题配色。
+# 手工核对过的 4 个重点物种：保留双图与主题配色，懂鸟 ID 与 AviList 快照交叉核对。
 MANUAL_PRESENTATIONS = {
     14: {
         "dongniao_id": 3334,
@@ -147,9 +151,22 @@ def main() -> None:
 
     csv_by_sci = load_csv_by_scientific_name(csv_path)
 
+    dongniao_path = root / "App/tool/dongniao_ids.json"
+    dongniao_payload = json.loads(dongniao_path.read_text(encoding="utf-8"))
+    dongniao_ids = {
+        name: int(value) for name, value in dongniao_payload["ids"].items()
+    }
+    catalog_names = {row["scientific_name"] for row in species_rows}
+    if set(dongniao_ids) != catalog_names:
+        missing = sorted(catalog_names - set(dongniao_ids))
+        extra = sorted(set(dongniao_ids) - catalog_names)
+        raise ValueError(
+            f"dongniao_ids.json must match the deployment catalog; "
+            f"missing={missing}, extra={extra}"
+        )
+
     license_counts: Counter[str] = Counter()
     ext_counts: Counter[str] = Counter()
-    dongniao_count = 0
     photo_count = 0
 
     lines = [
@@ -162,14 +179,18 @@ def main() -> None:
     for row in species_rows:
         idx = row["deployment_index"]
         sci = row["scientific_name"]
+        dongniao_id = dongniao_ids[sci]
 
         if idx in MANUAL_PRESENTATIONS:
             manual = MANUAL_PRESENTATIONS[idx]
-            dongniao_id = str(manual["dongniao_id"])
+            if manual["dongniao_id"] != dongniao_id:
+                raise ValueError(
+                    f"Dongniao ID mismatch for {idx} {sci}: "
+                    f"manual {manual['dongniao_id']} vs AviList {dongniao_id}"
+                )
             tint = manual["tint"]
             marker_color = manual["marker_color"]
             photos = manual["photos"]
-            dongniao_count += 1
         else:
             csv_row = csv_by_sci.get(sci)
             if csv_row is None:
@@ -190,7 +211,6 @@ def main() -> None:
                     "license_url": license_url,
                 }
             ]
-            dongniao_id = "null"
             tint = "null"
             marker_color = "null"
 
@@ -217,7 +237,8 @@ def main() -> None:
 
     print(
         f"Generated {target_path.relative_to(root)}: "
-        f"{len(species_rows)} species, {photo_count} photos, {dongniao_count} dongniao IDs"
+        f"{len(species_rows)} species, {photo_count} photos, "
+        f"{len(dongniao_ids)} dongniao IDs"
     )
     print("Licenses:", dict(sorted(license_counts.items())))
     print("Extensions:", dict(sorted(ext_counts.items())))

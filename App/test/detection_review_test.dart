@@ -229,4 +229,18 @@ void main() {
       }
     }
   });
+
+  test('all deployment species have distinct dongniao encyclopedia pages', () {
+    final ids = <String>{};
+    for (final bird in deploymentSpecies) {
+      final uri = bird.encyclopediaUri;
+      final segments = uri.pathSegments;
+      expect(uri.host, 'dongniao.net', reason: bird.scientificName);
+      expect(segments, hasLength(5), reason: bird.scientificName);
+      expect(segments.first, 'nd', reason: bird.scientificName);
+      expect(int.tryParse(segments[1]), isNotNull, reason: bird.scientificName);
+      expect(ids.add(segments[1]), isTrue, reason: bird.scientificName);
+    }
+    expect(ids, hasLength(deploymentSpecies.length));
+  });
 }
