@@ -1,6 +1,10 @@
 import 'package:flutter/services.dart';
 
 import 'frame_location.dart';
+import 'ohos_capabilities.dart';
+
+export 'phone_location_stub.dart'
+    if (dart.library.js_interop) 'phone_location_web.dart';
 
 const _channel = MethodChannel('chirpcanvas/phone_location');
 const _savedOffsetPrefix = 'offset:';
@@ -24,9 +28,14 @@ Future<void> writeAndroidSavedLocation(String? id) =>
     _channel.invokeMethod<void>('writeSavedLocation', id);
 
 /// 单次读取 Android 提供的 WGS84 位置。固定偏移取定位时手机的系统时区，随坐标写入相框。
-Future<FrameLocation> readAndroidPhoneLocation() async {
+Future<FrameLocation> readAndroidPhoneLocation() => _readPosition(_channel);
+
+Future<FrameLocation> readOhosPhoneLocation() =>
+    _readPosition(ohosCapabilities);
+
+Future<FrameLocation> _readPosition(MethodChannel channel) async {
   try {
-    final result = await _channel.invokeMapMethod<String, num>(
+    final result = await channel.invokeMapMethod<String, num>(
       'readCurrentLocation',
     );
     final latitude = result?['latitude'];

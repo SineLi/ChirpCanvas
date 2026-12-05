@@ -373,7 +373,9 @@ class _FrameOverviewCard extends StatelessWidget {
                     Text(
                       paired
                           ? '固件版本 ${frame.firmwareVersion}'
-                          : '搜索附近设备或扫描相框二维码',
+                          : canScanFrameQr
+                          ? '搜索附近设备或扫描相框二维码'
+                          : '搜索附近设备',
                       style: theme.textTheme.bodySmall?.copyWith(
                         color: colors.onSurfaceVariant,
                       ),

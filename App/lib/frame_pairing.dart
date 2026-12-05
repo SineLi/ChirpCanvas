@@ -4,6 +4,10 @@ import 'package:flutter/foundation.dart';
 import 'package:flutter/material.dart';
 import 'package:mobile_scanner/mobile_scanner.dart';
 
+import 'ohos_capabilities.dart';
+
+bool get canScanFrameQr => isOhos || FramePairingCamera.isSupported;
+
 enum FramePairingFailure implements Exception {
   bluetoothOff('请开启蓝牙后重新搜索。'),
   permissionDenied('请允许蓝牙权限后重试。'),
@@ -198,7 +202,7 @@ class FramePairingCamera extends StatelessWidget {
   final ValueChanged<BarcodeCapture> onDetect;
 
   static bool get isSupported =>
-      kIsWeb || defaultTargetPlatform == TargetPlatform.android;
+      !kIsWeb && defaultTargetPlatform == TargetPlatform.android;
 
   @override
   Widget build(BuildContext context) => AspectRatio(

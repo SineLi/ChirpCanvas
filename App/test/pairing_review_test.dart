@@ -3,9 +3,11 @@ import 'dart:async';
 import 'package:chirpcanvas/demo_data.dart';
 import 'package:chirpcanvas/frame_pairing.dart';
 import 'package:chirpcanvas/main.dart';
+import 'package:chirpcanvas/ohos_capabilities.dart';
 import 'package:chirpcanvas/onboarding_page.dart';
 import 'package:chirpcanvas/privacy_policy.dart';
 import 'package:flutter/material.dart';
+import 'package:flutter/services.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:mobile_scanner/mobile_scanner.dart';
 import 'package:shared_preferences/shared_preferences.dart';
@@ -145,6 +147,58 @@ void main() {
     await tester.pumpWidget(const SizedBox.shrink());
     await tester.pump();
   });
+
+  testWidgets(
+    'OHOS scan results use the shared binding and search fallback',
+    (tester) async {
+      final messenger = tester.binding.defaultBinaryMessenger;
+      addTearDown(
+        () => messenger.setMockMethodCallHandler(ohosCapabilities, null),
+      );
+      var nextScan = 0;
+      messenger.setMockMethodCallHandler(ohosCapabilities, (call) async {
+        expect(call.method, 'scanQrCode');
+        return switch (nextScan++) {
+          0 => 'not-a-pairing-code',
+          1 => null,
+          2 => throw PlatformException(code: 'unavailable'),
+          _ => DemoFrame.pairingCode,
+        };
+      });
+      final transport = _Transport();
+      var paired = 0;
+      await tester.pumpWidget(
+        MaterialApp(
+          home: DevicePairingPage(
+            transport: transport,
+            onPaired: () => paired++,
+          ),
+        ),
+      );
+      await tester.pumpAndSettle();
+      await tester.tap(find.text('扫码'));
+      await tester.pumpAndSettle();
+      for (final message in ['未识别为相框配对码，请重试。', '已取消扫码。', '系统扫码不可用，请使用蓝牙搜索。']) {
+        await tester.tap(find.text('打开系统扫码'));
+        await tester.pumpAndSettle();
+        expect(find.text(message), findsOneWidget);
+        expect(transport.attempts, 0);
+      }
+      await tester.tap(find.text('蓝牙搜索'));
+      await tester.pumpAndSettle();
+      expect(find.text(DemoFrame.demoName), findsOneWidget);
+      await tester.tap(find.text('扫码'));
+      await tester.pumpAndSettle();
+      await tester.tap(find.text('打开系统扫码'));
+      await tester.pump();
+      expect(transport.attempts, 1);
+      transport.binding.complete();
+      await tester.pump();
+      expect(paired, 1);
+      expect(camera.starts, 0);
+    },
+    variant: const TargetPlatformVariant({TargetPlatform.ohos}),
+  );
 
   testWidgets('onboarding skip and settings use the same injected controller', (
     tester,

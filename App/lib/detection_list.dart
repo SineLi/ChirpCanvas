@@ -8,6 +8,7 @@ import 'bird_catalog.dart';
 import 'frame_dates.dart';
 import 'detection.dart';
 import 'network_access.dart';
+import 'ohos_capabilities.dart';
 
 class DetectionList extends StatelessWidget {
   const DetectionList({
@@ -191,6 +192,12 @@ String _recordTimestamp(DateTime time) =>
 Future<void> _openEncyclopedia(BuildContext context, BirdSpecies bird) async {
   final uri = bird.encyclopediaUri;
   try {
+    if (isOhos) {
+      await ohosCapabilities.invokeMethod<void>('openBrowser', {
+        'url': uri.toString(),
+      });
+      return;
+    }
     if (await launchUrl(uri, mode: LaunchMode.externalApplication)) return;
   } on PlatformException {
     // The system could not launch the URL.
@@ -204,6 +211,13 @@ Future<void> _openEncyclopedia(BuildContext context, BirdSpecies bird) async {
       title: const Text('鸟种百科链接'),
       content: SelectableText(uri.toString()),
       actions: [
+        TextButton(
+          onPressed: () async {
+            await Clipboard.setData(ClipboardData(text: uri.toString()));
+            if (context.mounted) Navigator.pop(context);
+          },
+          child: const Text('复制链接'),
+        ),
         TextButton(
           onPressed: () => Navigator.pop(context),
           child: const Text('关闭'),

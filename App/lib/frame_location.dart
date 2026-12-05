@@ -13,6 +13,7 @@ enum FrameLocationLookupFailure implements Exception {
   denied('未获定位权限，可以手动选城市。'),
   busy('上一次定位尚未结束，请稍后重试。'),
   unavailable('无法读取手机位置，请检查系统定位或手动选城市。'),
+  insecureContext('请通过 HTTPS 打开网页以使用定位，或手动选城市。'),
   timeout('手机定位超时，请重试或手动选城市。');
 
   const FrameLocationLookupFailure(this.message);
@@ -175,12 +176,14 @@ class FrameLocationCard extends StatefulWidget {
     required this.location,
     required this.onChanged,
     this.readPhoneLocation,
+    this.useDemoLocation = false,
     this.margin,
   });
 
   final FrameLocation? location;
   final ValueChanged<FrameLocation?>? onChanged;
   final ReadPhoneLocation? readPhoneLocation;
+  final bool useDemoLocation;
   final EdgeInsetsGeometry? margin;
 
   @override
@@ -190,8 +193,13 @@ class FrameLocationCard extends StatefulWidget {
 class _FrameLocationCardState extends State<FrameLocationCard> {
   bool _findingLocation = false;
 
-  Future<void> _usePhoneLocation(ReadPhoneLocation read) async {
+  Future<void> _usePhoneLocation() async {
     if (_findingLocation || widget.onChanged == null) return;
+    final read = widget.readPhoneLocation;
+    if (read == null) {
+      showFeedback(context, FrameLocationLookupFailure.unavailable.message);
+      return;
+    }
     setState(() => _findingLocation = true);
     try {
       final location = await read();
@@ -220,7 +228,6 @@ class _FrameLocationCardState extends State<FrameLocationCard> {
     final location = widget.location;
     final city = location?.city;
     final change = _findingLocation ? null : widget.onChanged;
-    final read = widget.readPhoneLocation;
     return Card.outlined(
       margin: widget.margin,
       semanticContainer: false,
@@ -298,12 +305,12 @@ class _FrameLocationCardState extends State<FrameLocationCard> {
                 TextButton.icon(
                   onPressed: change == null
                       ? null
-                      : read == null
+                      : widget.useDemoLocation
                       ? () => change(FrameLocation.defaultDemoLocation)
-                      : () => _usePhoneLocation(read),
+                      : _usePhoneLocation,
                   icon: const Icon(Icons.my_location_rounded, size: 18),
                   label: Text(
-                    read == null
+                    widget.useDemoLocation
                         ? '使用演示定位'
                         : _findingLocation
                         ? '正在定位…'

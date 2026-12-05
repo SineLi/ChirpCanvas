@@ -11,6 +11,9 @@ import 'package:flutter_test/flutter_test.dart';
 import 'package:shared_preferences/shared_preferences.dart';
 
 class _DelayedLocationFrame extends DemoFrame {
+  _DelayedLocationFrame()
+    : super(readPhoneLocation: () async => FrameLocation.defaultDemoLocation);
+
   final ack = Completer<void>();
   int writes = 0;
 
@@ -171,7 +174,7 @@ void main() {
               frame,
         ),
       );
-      await tester.tap(find.text('使用演示定位'));
+      await tester.tap(find.text('使用当前位置'));
       await tester.pumpAndSettle();
       expect(frame.writes, 1);
       expect(

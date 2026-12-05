@@ -3,7 +3,6 @@ import 'dart:async';
 import 'package:flutter/foundation.dart';
 import 'package:flutter/material.dart';
 import 'package:flutter_localizations/flutter_localizations.dart';
-import 'package:mobile_scanner/mobile_scanner.dart';
 import 'package:shared_preferences/shared_preferences.dart';
 
 import 'demo_data.dart';
@@ -17,6 +16,7 @@ import 'hit_log_sync.dart';
 import 'home_page.dart';
 import 'local_hit_log.dart';
 import 'network_access.dart';
+import 'ohos_capabilities.dart';
 import 'onboarding_page.dart';
 import 'phone_location.dart';
 import 'privacy_policy.dart';
@@ -40,12 +40,6 @@ Future<void> main() async {
       'ChirpCanvas selects and matches WGS84 city reference points from the GeoNames cities15000 data export.',
     );
   });
-  if (kIsWeb) {
-    // Ship the browser decoder with the app so scanning needs no third-party CDN.
-    MobileScannerPlatform.instance.setBarcodeLibraryScriptUrl(
-      'vendor/zxing-0.21.3.min.js',
-    );
-  }
   SharedPreferences? preferences;
   try {
     preferences = await SharedPreferences.getInstance();
@@ -83,7 +77,12 @@ Future<void> main() async {
       initialUtcOffset: decodeSavedOffset(
         locationPreference?.savedId ?? preferences?.getString(_locationKey),
       ),
-      readPhoneLocation: isAndroid ? readAndroidPhoneLocation : null,
+      readPhoneLocation: switch ((kIsWeb, isAndroid, isOhos)) {
+        (true, _, _) => readWebPhoneLocation,
+        (_, true, _) => readAndroidPhoneLocation,
+        (_, _, true) => readOhosPhoneLocation,
+        _ => null,
+      },
     );
   }
   runApp(
@@ -484,6 +483,7 @@ class _ShellState extends State<_Shell> {
                 onPaired: () =>
                     setPreviewState(() => step = OnboardingStep.location),
                 location: location,
+                useDemoLocation: true,
                 onLocationChanged: (value) =>
                     setPreviewState(() => location = value),
                 onLocationDone: close,

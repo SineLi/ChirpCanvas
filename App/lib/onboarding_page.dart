@@ -1,10 +1,12 @@
 import 'dart:async';
 
 import 'package:flutter/material.dart';
+import 'package:flutter/services.dart';
 import 'package:mobile_scanner/mobile_scanner.dart';
 
 import 'frame_location.dart';
 import 'frame_pairing.dart';
+import 'ohos_capabilities.dart';
 import 'privacy_policy.dart';
 import 'ui.dart';
 import 'welcome_illustration.dart';
@@ -21,6 +23,7 @@ class OnboardingFlow extends StatelessWidget {
     required this.onSkip,
     this.location,
     this.readPhoneLocation,
+    this.useDemoLocation = false,
     this.onLocationChanged,
     this.onLocationDone,
     this.onClose,
@@ -30,6 +33,7 @@ class OnboardingFlow extends StatelessWidget {
   final FramePairingTransport transport;
   final FrameLocation? location;
   final ReadPhoneLocation? readPhoneLocation;
+  final bool useDemoLocation;
   final FutureOr<void> Function(FrameLocation?)? onLocationChanged;
   final VoidCallback? onLocationDone;
   final Future<void> Function(bool allowNetwork) onAccept;
@@ -78,6 +82,7 @@ class OnboardingFlow extends StatelessWidget {
       OnboardingStep.location => _LocationSetupPage(
         location: location,
         readPhoneLocation: readPhoneLocation,
+        useDemoLocation: useDemoLocation,
         onChanged: onLocationChanged,
         onDone: onLocationDone,
         onClose: onClose,
@@ -181,6 +186,7 @@ class _LocationSetupPage extends StatelessWidget {
   const _LocationSetupPage({
     required this.location,
     required this.readPhoneLocation,
+    required this.useDemoLocation,
     required this.onChanged,
     required this.onDone,
     required this.onClose,
@@ -188,6 +194,7 @@ class _LocationSetupPage extends StatelessWidget {
 
   final FrameLocation? location;
   final ReadPhoneLocation? readPhoneLocation;
+  final bool useDemoLocation;
   final FutureOr<void> Function(FrameLocation?)? onChanged;
   final VoidCallback? onDone;
   final VoidCallback? onClose;
@@ -204,6 +211,7 @@ class _LocationSetupPage extends StatelessWidget {
       FrameLocationCard(
         location: location,
         readPhoneLocation: readPhoneLocation,
+        useDemoLocation: useDemoLocation,
         onChanged: onChanged == null
             ? null
             : (value) => saveFrameChange(context, () => onChanged!(value)),
@@ -238,6 +246,7 @@ class DevicePairingPage extends StatefulWidget {
 class _DevicePairingPageState extends State<DevicePairingPage> {
   _PairingMethod _method = _PairingMethod.nearby;
   bool _connecting = false;
+  bool _scanningQr = false;
   String? _failure;
 
   Future<void> _pair(PairingCandidate candidate) async {
@@ -266,19 +275,50 @@ class _DevicePairingPageState extends State<DevicePairingPage> {
   }
 
   void _onCodeDetected(BarcodeCapture capture) {
-    if (!mounted || _connecting || _method != _PairingMethod.qrCode) return;
     for (final code in capture.barcodes) {
-      if (code.format != BarcodeFormat.qrCode || code.rawValue == null) {
-        continue;
+      if (code.format == BarcodeFormat.qrCode && code.rawValue != null) {
+        if (_acceptCode(code.rawValue!)) return;
       }
-      final candidate = widget.transport.fromCode(code.rawValue!);
-      if (candidate != null) {
-        _pair(candidate);
-        return;
-      }
-      const invalidCode = '未识别为相框配对码，请重试。';
-      if (_failure == null) setState(() => _failure = invalidCode);
     }
+  }
+
+  bool _acceptCode(String code) {
+    if (!mounted || _connecting || _method != _PairingMethod.qrCode) {
+      return false;
+    }
+    final candidate = widget.transport.fromCode(code);
+    if (candidate == null) {
+      if (_failure == null) setState(() => _failure = '未识别为相框配对码，请重试。');
+      return false;
+    }
+    unawaited(_pair(candidate));
+    return true;
+  }
+
+  Future<void> _openSystemScanner() async {
+    if (_scanningQr || _connecting || widget.onPaired == null) return;
+    setState(() {
+      _scanningQr = true;
+      _failure = null;
+    });
+    String? code;
+    String? failure;
+    try {
+      code = await ohosCapabilities.invokeMethod<String>('scanQrCode');
+      if (code == null) failure = '已取消扫码。';
+    } on PlatformException {
+      failure = '系统扫码不可用，请使用蓝牙搜索。';
+    } on MissingPluginException {
+      failure = '系统扫码不可用，请使用蓝牙搜索。';
+    } finally {
+      if (mounted) {
+        setState(() {
+          _scanningQr = false;
+          _failure = failure;
+        });
+      }
+    }
+    if (code != null) _acceptCode(code);
   }
 
   @override
@@ -291,6 +331,7 @@ class _DevicePairingPageState extends State<DevicePairingPage> {
   Widget _buildPairingLayout(BuildContext context) {
     final theme = Theme.of(context);
     final useQr = _method == _PairingMethod.qrCode;
+    final canScan = canScanFrameQr;
     return _OnboardingLayout(
       title: '配对相框',
       onClose: _connecting ? null : widget.onClose,
@@ -318,12 +359,25 @@ class _DevicePairingPageState extends State<DevicePairingPage> {
                             ),
                           ),
                         )
+                      : isOhos
+                      ? FilledButton.tonalIcon(
+                          onPressed: _scanningQr || widget.onPaired == null
+                              ? null
+                              : _openSystemScanner,
+                          icon: const Icon(Icons.qr_code_scanner_rounded),
+                          label: Text(_scanningQr ? '正在扫码…' : '打开系统扫码'),
+                        )
                       : FramePairingCamera(onDetect: _onCodeDetected),
                 ),
                 const SizedBox(height: 12),
-                if (FramePairingCamera.isSupported)
+                if (canScan)
                   Text(
-                    _failure ?? (_connecting ? '正在连接并配对…' : '将相框上的配对二维码对准取景框。'),
+                    _failure ??
+                        (_connecting
+                            ? '正在连接并配对…'
+                            : isOhos
+                            ? '使用系统扫码识别相框的配对二维码。'
+                            : '将相框上的配对二维码对准取景框。'),
                     textAlign: TextAlign.center,
                     style: theme.textTheme.bodyMedium?.copyWith(
                       color: _failure != null
@@ -335,28 +389,30 @@ class _DevicePairingPageState extends State<DevicePairingPage> {
             )
           : null,
       children: [
-        SegmentedButton<_PairingMethod>(
-          segments: const [
-            ButtonSegment(
-              value: _PairingMethod.nearby,
-              icon: Icon(Icons.bluetooth_searching_rounded),
-              label: Text('蓝牙搜索'),
-            ),
-            ButtonSegment(
-              value: _PairingMethod.qrCode,
-              icon: Icon(Icons.qr_code_scanner_rounded),
-              label: Text('扫码'),
-            ),
-          ],
-          showSelectedIcon: false,
-          selected: {_method},
-          onSelectionChanged: _connecting || widget.onPaired == null
-              ? null
-              : (selected) => setState(() {
-                  _method = selected.single;
-                  _failure = null;
-                }),
-        ),
+        if (canScan)
+          SegmentedButton<_PairingMethod>(
+            segments: const [
+              ButtonSegment(
+                value: _PairingMethod.nearby,
+                icon: Icon(Icons.bluetooth_searching_rounded),
+                label: Text('蓝牙搜索'),
+              ),
+              ButtonSegment(
+                value: _PairingMethod.qrCode,
+                icon: Icon(Icons.qr_code_scanner_rounded),
+                label: Text('扫码'),
+              ),
+            ],
+            showSelectedIcon: false,
+            selected: {_method},
+            onSelectionChanged:
+                _connecting || _scanningQr || widget.onPaired == null
+                ? null
+                : (selected) => setState(() {
+                    _method = selected.single;
+                    _failure = null;
+                  }),
+          ),
         if (!useQr) ...[
           const SizedBox(height: 24),
           if (_failure case final String failure)

@@ -1,6 +1,10 @@
 {
   "string": [
     {
+      "name": "location_permission_reason",
+      "value": "Use your approximate location to set the frame’s city and UTC offset."
+    },
+    {
       "name": "module_desc",
       "value": "module description"
     },
