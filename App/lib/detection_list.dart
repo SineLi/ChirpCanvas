@@ -399,7 +399,7 @@ class _BirdPhotoGalleryState extends State<_BirdPhotoGallery> {
         content: SelectableText(
           '摄影者 ${photo.author}\n\n'
           '照片来源 iNaturalist\n${photo.source}\n\n'
-          '许可 ${BirdPhoto.license}\n${BirdPhoto.licenseUrl}\n\n'
+          '许可 ${photo.license}\n${photo.licenseUrl}\n\n'
           '详情使用平台的大尺寸照片。',
         ),
         actions: [

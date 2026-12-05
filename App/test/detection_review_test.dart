@@ -214,4 +214,19 @@ void main() {
     await tester.pumpWidget(const SizedBox.shrink());
     await tester.pump();
   });
+
+  test('all deployment species have licensed online reference photos', () {
+    for (final bird in deploymentSpecies) {
+      expect(bird.photos, isNotEmpty, reason: bird.scientificName);
+      for (final photo in bird.photos) {
+        expect(photo.author.trim(), isNotEmpty, reason: bird.scientificName);
+        expect(photo.license.trim(), isNotEmpty, reason: bird.scientificName);
+        expect(
+          photo.licenseUrl,
+          startsWith('https://'),
+          reason: bird.scientificName,
+        );
+      }
+    }
+  });
 }

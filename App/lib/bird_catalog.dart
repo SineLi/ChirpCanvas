@@ -2,6 +2,7 @@ import 'package:flutter/material.dart';
 
 part 'deployment_species.g.dart';
 part 'bird_portraits.g.dart';
+part 'bird_presentations.g.dart';
 
 /// A stable species identity from the frame's deployment catalog.
 class BirdSpecies {
@@ -63,51 +64,13 @@ class _BirdPresentation {
     this.markerColor,
   );
 
-  final int dongniaoId;
+  final int? dongniaoId;
   final List<BirdPhoto> photos;
-  final Color tint;
-  final Color markerColor;
+  final Color? tint;
+  final Color? markerColor;
 }
 
-// 增补已核对的参考照片、百科和主题颜色。全体鸟种的离线简图在生成目录中。
-const _presentations = <int, _BirdPresentation>{
-  212: _BirdPresentation(
-    7201,
-    [
-      BirdPhoto(329427285, 'Kalvin Chan'),
-      BirdPhoto(426347288, 'Jiao Sun (孙娇)'),
-    ],
-    Color(0xffe3ebd5),
-    Color(0xff19624b),
-  ),
-  211: _BirdPresentation(
-    7199,
-    [
-      BirdPhoto(30951212, 'Sam Kieschnick', extension: 'jpeg'),
-      BirdPhoto(30951215, 'Sam Kieschnick', extension: 'jpeg'),
-    ],
-    Color(0xfff7e9db),
-    Color(0xffae4735),
-  ),
-  255: _BirdPresentation(
-    10892,
-    [
-      BirdPhoto(267693518, 'tlaloc27'),
-      BirdPhoto(470601689, 'Millie Basden', extension: 'jpeg'),
-    ],
-    Color(0xffe4ecda),
-    Color(0xff8c6008),
-  ),
-  14: _BirdPresentation(
-    3334,
-    [
-      BirdPhoto(163772236, 'Alexis Lours'),
-      BirdPhoto(163772175, 'Alexis Lours'),
-    ],
-    Color(0xffdcebe9),
-    Color(0xff315da0),
-  ),
-};
+// 全体鸟种的参考照片、百科和主题颜色在生成目录中，离线简图在 bird_portraits.g.dart 中。
 
 /// Framing for a bundled illustration. The app aligns the anchor to the avatar center.
 class BirdPortrait {
@@ -132,14 +95,19 @@ class BirdPortrait {
 
 /// A licensed iNaturalist reference loaded on demand in the record detail sheet.
 class BirdPhoto {
-  const BirdPhoto(this.id, this.author, {this.extension = 'jpg'});
-
-  static const license = 'CC BY 4.0';
-  static const licenseUrl = 'https://creativecommons.org/licenses/by/4.0/';
+  const BirdPhoto(
+    this.id,
+    this.author, {
+    this.extension = 'jpg',
+    this.license = 'CC BY 4.0',
+    this.licenseUrl = 'https://creativecommons.org/licenses/by/4.0/',
+  });
 
   final int id;
   final String author;
   final String extension;
+  final String license;
+  final String licenseUrl;
 
   String get source => 'https://www.inaturalist.org/photos/$id';
   String get url =>
