@@ -21,10 +21,9 @@ enum _Range {
 }
 
 class HistoryPage extends StatefulWidget {
-  const HistoryPage({super.key, required this.frame, this.toolbarAction});
+  const HistoryPage({super.key, required this.frame});
 
   final FrameController frame;
-  final Widget? toolbarAction;
 
   @override
   State<HistoryPage> createState() => _HistoryPageState();
@@ -112,7 +111,6 @@ class _HistoryPageState extends State<HistoryPage>
           final onLog = _tabs.index == 0;
           final searchOpen = onLog ? _searchOpen : _speciesSearchOpen;
           final actions = [
-            ?widget.toolbarAction,
             IconButton(
               tooltip: searchOpen ? '关闭搜索' : (onLog ? '搜索识别记录' : '搜索我的鸟种'),
               onPressed: () => _toggleSearch(context, innerBoxIsScrolled),

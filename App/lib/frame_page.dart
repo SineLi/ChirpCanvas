@@ -14,14 +14,14 @@ class FramePage extends StatefulWidget {
   const FramePage({
     super.key,
     required this.frame,
-    this.toolbarAction,
+    this.onOpenDemoMenu,
     required this.onDarkModeChanged,
     required this.onPaired,
     required this.onLocationChanged,
   });
 
   final FrameController frame;
-  final Widget? toolbarAction;
+  final ValueChanged<BuildContext>? onOpenDemoMenu;
   final ValueChanged<bool> onDarkModeChanged;
   final VoidCallback onPaired;
   final ValueChanged<FrameLocation?> onLocationChanged;
@@ -89,9 +89,12 @@ class _FramePageState extends State<FramePage> {
             leading: const Icon(Icons.info_outline_rounded),
             title: const Text('关于 ChirpCanvas'),
             trailing: const Icon(Icons.chevron_right_rounded),
-            onTap: () => Navigator.of(
-              context,
-            ).push<void>(MaterialPageRoute(builder: (_) => const _AboutPage())),
+            onTap: () => Navigator.of(context).push<void>(
+              MaterialPageRoute(
+                builder: (_) =>
+                    _AboutPage(onOpenDemoMenu: widget.onOpenDemoMenu),
+              ),
+            ),
           ),
         ),
       ],
@@ -104,7 +107,6 @@ class _FramePageState extends State<FramePage> {
             expandedHeight: pageAppBarExpandedHeight,
             toolbarHeight: toolbarHeight,
             title: const Text('相框设置'),
-            actions: [?widget.toolbarAction],
           ),
           SliverToBoxAdapter(
             child: ConstrainedBox(
@@ -223,7 +225,9 @@ class _PairedFrameContentState extends State<_PairedFrameContent> {
 const _prototypeVersion = '0.1.0';
 
 class _AboutPage extends StatelessWidget {
-  const _AboutPage();
+  const _AboutPage({this.onOpenDemoMenu});
+
+  final ValueChanged<BuildContext>? onOpenDemoMenu;
 
   @override
   Widget build(BuildContext context) => Scaffold(
@@ -237,51 +241,61 @@ class _AboutPage extends StatelessWidget {
           child: PageContent(
             children: [
               Card.outlined(
-                child: Padding(
-                  padding: const EdgeInsets.all(20),
-                  child: Column(
-                    crossAxisAlignment: CrossAxisAlignment.start,
-                    children: [
-                      Row(
-                        crossAxisAlignment: CrossAxisAlignment.center,
-                        children: [
-                          ClipRRect(
-                            borderRadius: BorderRadius.circular(16),
-                            child: Image.asset(
-                              'assets/app_icon.png',
-                              width: 64,
-                              height: 64,
-                              filterQuality: FilterQuality.medium,
-                              semanticLabel: 'ChirpCanvas 图标',
+                clipBehavior: Clip.antiAlias,
+                child: InkWell(
+                  onLongPress: onOpenDemoMenu == null
+                      ? null
+                      : () => onOpenDemoMenu!(context),
+                  child: Padding(
+                    padding: const EdgeInsets.all(20),
+                    child: Column(
+                      crossAxisAlignment: CrossAxisAlignment.start,
+                      children: [
+                        Row(
+                          crossAxisAlignment: CrossAxisAlignment.center,
+                          children: [
+                            ClipRRect(
+                              borderRadius: BorderRadius.circular(16),
+                              child: Image.asset(
+                                'assets/app_icon.png',
+                                width: 64,
+                                height: 64,
+                                filterQuality: FilterQuality.medium,
+                                semanticLabel: 'ChirpCanvas 图标',
+                              ),
                             ),
-                          ),
-                          const SizedBox(width: 16),
-                          Expanded(
-                            child: Column(
-                              crossAxisAlignment: CrossAxisAlignment.start,
-                              children: [
-                                Text(
-                                  'ChirpCanvas',
-                                  style: Theme.of(context).textTheme.titleLarge,
-                                ),
-                                const SizedBox(height: 4),
-                                Text(
-                                  '版本 $_prototypeVersion · 原型',
-                                  style: Theme.of(context).textTheme.bodyMedium
-                                      ?.copyWith(
-                                        color: Theme.of(
-                                          context,
-                                        ).colorScheme.onSurfaceVariant,
-                                      ),
-                                ),
-                              ],
+                            const SizedBox(width: 16),
+                            Expanded(
+                              child: Column(
+                                crossAxisAlignment: CrossAxisAlignment.start,
+                                children: [
+                                  Text(
+                                    'ChirpCanvas',
+                                    style: Theme.of(
+                                      context,
+                                    ).textTheme.titleLarge,
+                                  ),
+                                  const SizedBox(height: 4),
+                                  Text(
+                                    '版本 $_prototypeVersion · 原型',
+                                    style: Theme.of(context)
+                                        .textTheme
+                                        .bodyMedium
+                                        ?.copyWith(
+                                          color: Theme.of(
+                                            context,
+                                          ).colorScheme.onSurfaceVariant,
+                                        ),
+                                  ),
+                                ],
+                              ),
                             ),
-                          ),
-                        ],
-                      ),
-                      const SizedBox(height: 16),
-                      const Text('离线鸟鸣识别相框的配套应用，可用于查看识别记录和管理相框。'),
-                    ],
+                          ],
+                        ),
+                        const SizedBox(height: 16),
+                        const Text('离线鸟鸣识别相框的配套应用，可用于查看识别记录和管理相框。'),
+                      ],
+                    ),
                   ),
                 ),
               ),

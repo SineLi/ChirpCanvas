@@ -456,6 +456,47 @@ class _ShellState extends State<_Shell> {
     }
   }
 
+  Future<void> _showDemoDialog(
+    BuildContext aboutContext,
+    DemoFrame frame,
+  ) async {
+    final action = await showDialog<_DemoAction>(
+      context: aboutContext,
+      builder: (dialogContext) => AlertDialog(
+        title: const Text('测试功能'),
+        scrollable: true,
+        contentPadding: const EdgeInsets.only(top: 12),
+        content: Column(
+          mainAxisSize: MainAxisSize.min,
+          children: [
+            for (final item in const [
+              (_DemoAction.paired, '预览已配对状态'),
+              (_DemoAction.unpaired, '预览未配对状态'),
+              (_DemoAction.disconnected, '预览未连接状态'),
+              (_DemoAction.pairingError, '预览连接异常'),
+              (_DemoAction.onboarding, '预览 OOBE'),
+            ])
+              ListTile(
+                title: Text(item.$2),
+                onTap: () => Navigator.of(dialogContext).pop(item.$1),
+              ),
+          ],
+        ),
+        actions: [
+          TextButton(
+            onPressed: () => Navigator.of(dialogContext).pop(),
+            child: const Text('关闭'),
+          ),
+        ],
+      ),
+    );
+    if (action == null || !mounted) return;
+    if (aboutContext.mounted && ModalRoute.isCurrentOf(aboutContext) == true) {
+      Navigator.of(aboutContext).pop();
+    }
+    _selectDemoAction(frame, action);
+  }
+
   Future<void> _previewOnboarding() async {
     // 演示首次引导独用一个控制器，避免改动当前会话或首启偏好。
     final frame = DemoFrame(
@@ -528,47 +569,19 @@ class _ShellState extends State<_Shell> {
             child: ListenableBuilder(
               listenable: frame,
               builder: (context, _) {
-                final toolbarAction = frame is DemoFrame
-                    ? PopupMenuButton<_DemoAction>(
-                        icon: const Icon(Icons.science_outlined),
-                        tooltip: '切换演示状态',
-                        onSelected: (action) =>
-                            _selectDemoAction(frame, action),
-                        itemBuilder: (_) => const [
-                          PopupMenuItem(
-                            value: _DemoAction.paired,
-                            child: Text('预览已配对状态'),
-                          ),
-                          PopupMenuItem(
-                            value: _DemoAction.unpaired,
-                            child: Text('预览未配对状态'),
-                          ),
-                          PopupMenuItem(
-                            value: _DemoAction.disconnected,
-                            child: Text('预览未连接状态'),
-                          ),
-                          PopupMenuItem(
-                            value: _DemoAction.pairingError,
-                            child: Text('预览连接异常'),
-                          ),
-                          PopupMenuItem(
-                            value: _DemoAction.onboarding,
-                            child: Text('预览 OOBE'),
-                          ),
-                        ],
-                      )
-                    : null;
                 final pages = [
                   HomePage(
                     frame: frame,
                     openHistory: () => _navigate(1),
                     openSettings: () => _navigate(2),
-                    toolbarAction: toolbarAction,
                   ),
-                  HistoryPage(frame: frame, toolbarAction: toolbarAction),
+                  HistoryPage(frame: frame),
                   FramePage(
                     frame: frame,
-                    toolbarAction: toolbarAction,
+                    onOpenDemoMenu: frame is DemoFrame
+                        ? (aboutContext) =>
+                              unawaited(_showDemoDialog(aboutContext, frame))
+                        : null,
                     onDarkModeChanged: widget.onDarkModeChanged,
                     onPaired: widget.onFramePaired,
                     onLocationChanged: widget.onLocationChanged,

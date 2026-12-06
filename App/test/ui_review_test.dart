@@ -159,9 +159,20 @@ void main() {
       final preferences = await SharedPreferences.getInstance();
       await tester.pumpWidget(ChirpCanvasApp(preferences: preferences));
 
+      expect(find.byTooltip('切换演示状态'), findsNothing);
+      expect(find.byIcon(Icons.science_outlined), findsNothing);
+
       Future<void> preview(String label) async {
-        await tester.tap(find.byTooltip('切换演示状态'));
+        await tester.tap(find.widgetWithText(NavigationDestination, '相框设置'));
         await tester.pumpAndSettle();
+        final aboutTile = find.text('关于 ChirpCanvas');
+        await tester.ensureVisible(aboutTile);
+        await tester.pumpAndSettle();
+        await tester.tap(aboutTile);
+        await tester.pumpAndSettle();
+        await tester.longPress(find.text('离线鸟鸣识别相框的配套应用，可用于查看识别记录和管理相框。'));
+        await tester.pumpAndSettle();
+        expect(find.text('测试功能'), findsOneWidget);
         expect(find.text('预览相框告警'), findsNothing);
         await tester.tap(find.text(label));
         await tester.pumpAndSettle();

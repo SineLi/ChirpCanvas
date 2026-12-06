@@ -17,13 +17,11 @@ class HomePage extends StatefulWidget {
     required this.frame,
     required this.openHistory,
     required this.openSettings,
-    this.toolbarAction,
   });
 
   final FrameController frame;
   final VoidCallback openHistory;
   final VoidCallback openSettings;
-  final Widget? toolbarAction;
 
   @override
   State<HomePage> createState() => _HomePageState();
@@ -148,7 +146,6 @@ class _HomePageState extends State<HomePage> {
                 ),
               ],
             ),
-            actions: [?widget.toolbarAction],
           ),
           SliverToBoxAdapter(
             child: PageContent(
