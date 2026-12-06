@@ -69,6 +69,7 @@ class _OobeIllustrationState extends State<OobeIllustration> {
       colors.secondaryContainer,
       colors.primary,
       colors.tertiary,
+      colors.tertiaryContainer,
       colors.outlineVariant,
       colors.onSurface,
       isDark,
@@ -144,6 +145,7 @@ String _themeVariablesCss(ColorScheme colors) {
   --m3-secondaryContainer: ${_cssColor(colors.secondaryContainer)};
   --m3-primary: ${_cssColor(colors.primary)};
   --m3-tertiary: ${_cssColor(colors.tertiary)};
+  --m3-tertiaryContainer: ${_cssColor(colors.tertiaryContainer)};
   --m3-outlineVariant: ${_cssColor(colors.outlineVariant)};
   --m3-onSurface: ${_cssColor(colors.onSurface)};
   --m3-success: $success;
@@ -201,9 +203,20 @@ $safeScript
   var S2_END = S1_END + motion.SEGMENT_2_DURATION;
   var S3_LOOP_START = S2_END + motion.SEGMENT_3_LOOP_START;
   var S3_LOOP_END = S2_END + motion.SEGMENT_3_LOOP_END;
-  var S3_END = S2_END + motion.SEGMENT_3_DURATION;
+  var S3_DAY_OUTRO_END = S2_END + motion.SEGMENT_3_DURATION;
+  // Strictly < SEGMENT_3_NIGHT_OUTRO_START so Day outro settles without tripping Night outro's entry frame.
+  var S3_DAY_OUTRO_SETTLE = S3_DAY_OUTRO_END - 1e-3;
+  var S3_NIGHT_OUTRO_START = S2_END + motion.SEGMENT_3_NIGHT_OUTRO_START;
+  var S3_NIGHT_OUTRO_END = S2_END + motion.SEGMENT_3_NIGHT_OUTRO_END;
   var PAIRING_PERIOD = motion.PAIRING_LOOP_PERIOD;
   var DAYNIGHT_PERIOD = motion.DAY_NIGHT_LOOP_PERIOD;
+  var DAY_HOLD_END_GLOBAL = S3_LOOP_START + DAYNIGHT_PERIOD * 0.3;
+  var NIGHT_WIN = motion.NIGHT_OUTRO_ENTRY_LOOP_WINDOW || [
+    DAYNIGHT_PERIOD * 0.5,
+    DAYNIGHT_PERIOD * 0.8,
+  ];
+  var NIGHT_ENTRY_GLOBAL = S3_LOOP_START + NIGHT_WIN[0];
+  var NIGHT_EXIT_GLOBAL = S3_LOOP_START + NIGHT_WIN[1];
 
   var stage = document.getElementById('stage');
   var welcomeWrap = document.getElementById('welcome-wrap');
@@ -271,7 +284,7 @@ $safeScript
     if (phase === 'pairing') return S2_LOOP_START;
     if (phase === 'pairingSuccess') return S2_END;
     if (phase === 'location') return S3_LOOP_START;
-    if (phase === 'locationOutro') return S3_END;
+    if (phase === 'locationOutro') return S3_NIGHT_OUTRO_END;
     return 0;
   }
 
@@ -294,7 +307,7 @@ $safeScript
       if (welcomeWrap) welcomeWrap.style.display = 'none';
       pairing.element.style.display = 'none';
       locationSeg.element.style.display = 'block';
-      locationSeg.update(Math.min(motion.SEGMENT_3_DURATION, timeSec - S2_END));
+      locationSeg.update(Math.min(motion.SEGMENT_3_EXTENDED_DURATION, timeSec - S2_END));
     }
   }
 
@@ -310,10 +323,15 @@ $safeScript
   } else {
     var rafId = 0;
     var lastTs = null;
+    var outroMode = target === 'locationOutro' ? 'day' : null;
 
     function isSettled() {
-      return (target === 'pairingSuccess' && t >= S2_END) ||
-        (target === 'locationOutro' && t >= S3_END);
+      if (target === 'pairingSuccess') return t >= S2_END;
+      if (target === 'locationOutro') {
+        if (outroMode === 'night') return t >= S3_NIGHT_OUTRO_END;
+        if (outroMode === 'day') return t >= S3_DAY_OUTRO_SETTLE;
+      }
+      return false;
     }
 
     function step(ts) {
@@ -374,11 +392,26 @@ $safeScript
           t = Math.min(S2_END, t + dt);
         } else if (t < S3_LOOP_START) {
           t += dt * 2.5;
-          if (t >= S3_LOOP_START) t = S3_LOOP_END;
-        } else if (t < S3_LOOP_END) {
-          t = Math.min(S3_LOOP_END, t + dt * 2.2);
-        } else if (t < S3_END) {
-          t = Math.min(S3_END, t + dt);
+          if (t >= S3_LOOP_START) {
+            outroMode = 'day';
+            t = S3_LOOP_END;
+          }
+        } else if (outroMode === 'night') {
+          if (t < NIGHT_ENTRY_GLOBAL) {
+            t += dt * 1.4;
+            if (t >= NIGHT_ENTRY_GLOBAL) t = S3_NIGHT_OUTRO_START;
+          } else if (t < S3_NIGHT_OUTRO_START) {
+            t = S3_NIGHT_OUTRO_START;
+          } else if (t < S3_NIGHT_OUTRO_END) {
+            t = Math.min(S3_NIGHT_OUTRO_END, t + dt);
+          }
+        } else {
+          outroMode = 'day';
+          if (t < S3_LOOP_END) {
+            t = Math.min(S3_LOOP_END, t + dt * 1.4);
+          } else if (t < S3_DAY_OUTRO_SETTLE) {
+            t = Math.min(S3_DAY_OUTRO_SETTLE, t + dt);
+          }
         }
       }
 
@@ -394,6 +427,27 @@ $safeScript
     window.__oobeSetPhase = function (nextPhase) {
       if (!nextPhase || nextPhase === target) return;
       target = nextPhase;
+      if (nextPhase !== 'locationOutro') {
+        outroMode = null;
+      } else if (t >= S3_LOOP_START && t < S3_LOOP_END) {
+        if (t <= DAY_HOLD_END_GLOBAL) {
+          // Steady Day hold [0..1.2s]: enter Day outro immediately (identical pose).
+          outroMode = 'day';
+          t = S3_LOOP_END;
+        } else if (t < NIGHT_ENTRY_GLOBAL) {
+          // Mid-flip Day -> Night (1.2..2.0s): finish flip into Night, then Night outro.
+          outroMode = 'night';
+        } else if (t <= NIGHT_EXIT_GLOBAL) {
+          // Steady Night hold [2.0..3.2s]: enter Night outro immediately (identical pose).
+          outroMode = 'night';
+          t = S3_NIGHT_OUTRO_START;
+        } else {
+          // Mid-flip Night -> Day (3.2..4.0s): finish flip into Day, then Day outro.
+          outroMode = 'day';
+        }
+      } else if (t < S3_LOOP_START) {
+        outroMode = 'day';
+      }
       if (!isSettled() && !rafId) {
         lastTs = null;
         rafId = requestAnimationFrame(step);

@@ -78,6 +78,12 @@ def main() -> None:
         "SEGMENT_3_LOOP_END",
         "SEGMENT_3_OUTRO_DURATION",
         "SEGMENT_3_DURATION",
+        "SEGMENT_3_NIGHT_OUTRO_START",
+        "SEGMENT_3_NIGHT_OUTRO_DURATION",
+        "SEGMENT_3_NIGHT_OUTRO_END",
+        "SEGMENT_3_EXTENDED_DURATION",
+        "NIGHT_OUTRO_ENTRY_LOOP_TIME",
+        "NIGHT_OUTRO_ENTRY_LOOP_WINDOW",
         "createLocationSegment",
     ]
 

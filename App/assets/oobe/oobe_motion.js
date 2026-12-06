@@ -229,24 +229,143 @@ function projectPoint(lonDeg, latDeg, lonCamDeg, latCamDeg, cx, cy, R) {
   };
 }
 
-function subdivideRing(ring, maxStepDeg = 4) {
+// --- Outline smoothing -------------------------------------------------------
+// Rings are smoothed with Catmull-Rom/Hermite so coastlines read as curves
+// instead of 4-degree polylines. Edges that form the boundary between two
+// neighbouring regional polygons stay linear, so both sides keep tracing the
+// same overlapping segment and smoothing cannot open a seam where the
+// continents were partitioned. Matching is tolerant because those regional
+// boundaries were authored by hand and differ by about a degree.
+const SMOOTH_TENSION = 0.5;
+const SMOOTH_STEP_DEG = 2.5;
+const LINEAR_STEP_DEG = 4;
+const SHARED_TOL_DEG = 2.5;
+const SHARED_MIN_OVERLAP = 0.5;
+
+function edgeKey(a, b) {
+  const ka = `${a[0]},${a[1]}`;
+  const kb = `${b[0]},${b[1]}`;
+  return ka < kb ? `${ka}|${kb}` : `${kb}|${ka}`;
+}
+
+/** True when segment cd lies along segment ab and overlaps most of the shorter one. */
+function isCoincident(a, b, c, d) {
+  const ux = b[0] - a[0];
+  const uy = b[1] - a[1];
+  const len = Math.hypot(ux, uy);
+  if (len < 1e-6) return false;
+  const tx = ux / len;
+  const ty = uy / len;
+
+  const perp = (p) => Math.abs((p[0] - a[0]) * ty - (p[1] - a[1]) * tx);
+  if (perp(c) > SHARED_TOL_DEG || perp(d) > SHARED_TOL_DEG) return false;
+
+  const along = (p) => (p[0] - a[0]) * tx + (p[1] - a[1]) * ty;
+  const lo = Math.max(0, Math.min(along(c), along(d)));
+  const hi = Math.min(len, Math.max(along(c), along(d)));
+  if (hi <= lo) return false;
+  return (hi - lo) / len >= SHARED_MIN_OVERLAP;
+}
+
+function buildSharedEdgeSet(polygons) {
+  const shared = new Set();
+  for (let i = 0; i < polygons.length; i += 1) {
+    const ringA = polygons[i];
+    for (let a = 0; a < ringA.length; a += 1) {
+      const p0 = ringA[a];
+      const p1 = ringA[(a + 1) % ringA.length];
+      for (let j = i + 1; j < polygons.length; j += 1) {
+        const ringB = polygons[j];
+        for (let b = 0; b < ringB.length; b += 1) {
+          const q0 = ringB[b];
+          const q1 = ringB[(b + 1) % ringB.length];
+          if (edgeKey(p0, p1) === edgeKey(q0, q1) || isCoincident(p0, p1, q0, q1)) {
+            shared.add(edgeKey(p0, p1));
+            shared.add(edgeKey(q0, q1));
+          }
+        }
+      }
+    }
+  }
+  return shared;
+}
+
+const SHARED_EDGES = buildSharedEdgeSet(WORLD_POLYGONS);
+
+/** Per-vertex tangent; along a shared edge so both polygons leave it tangentially. */
+function tangentAt(ring, i, sharedFlags) {
+  const n = ring.length;
+  const prev = ring[(i - 1 + n) % n];
+  const curr = ring[i];
+  const next = ring[(i + 1) % n];
+  const prevShared = sharedFlags[(i - 1 + n) % n];
+  const nextShared = sharedFlags[i];
+  if (nextShared && !prevShared) {
+    return [
+      (next[0] - curr[0]) * SMOOTH_TENSION,
+      (next[1] - curr[1]) * SMOOTH_TENSION,
+    ];
+  }
+  if (prevShared && !nextShared) {
+    return [
+      (curr[0] - prev[0]) * SMOOTH_TENSION,
+      (curr[1] - prev[1]) * SMOOTH_TENSION,
+    ];
+  }
+  return [
+    (next[0] - prev[0]) * 0.5 * SMOOTH_TENSION,
+    (next[1] - prev[1]) * 0.5 * SMOOTH_TENSION,
+  ];
+}
+
+function subdivideRing(ring) {
+  const n = ring.length;
+  const sharedFlags = [];
+  for (let i = 0; i < n; i += 1) {
+    sharedFlags.push(SHARED_EDGES.has(edgeKey(ring[i], ring[(i + 1) % n])));
+  }
+  const tangents = [];
+  for (let i = 0; i < n; i += 1) {
+    tangents.push(tangentAt(ring, i, sharedFlags));
+  }
+
   const out = [];
-  for (let i = 0; i < ring.length; i += 1) {
+  for (let i = 0; i < n; i += 1) {
     const a = ring[i];
-    const b = ring[(i + 1) % ring.length];
+    const b = ring[(i + 1) % n];
     const dLon = b[0] - a[0];
     const dLat = b[1] - a[1];
-    const steps = Math.max(1, Math.ceil(Math.max(Math.abs(dLon), Math.abs(dLat)) / maxStepDeg));
+    const span = Math.max(Math.abs(dLon), Math.abs(dLat));
+    if (sharedFlags[i]) {
+      const steps = Math.max(1, Math.ceil(span / LINEAR_STEP_DEG));
+      for (let s = 0; s < steps; s += 1) {
+        const f = s / steps;
+        out.push([a[0] + dLon * f, a[1] + dLat * f]);
+      }
+      continue;
+    }
+    const steps = Math.max(2, Math.ceil(span / SMOOTH_STEP_DEG));
+    const ta = tangents[i];
+    const tb = tangents[(i + 1) % n];
     for (let s = 0; s < steps; s += 1) {
-      const f = s / steps;
-      out.push([a[0] + dLon * f, a[1] + dLat * f]);
+      const u = s / steps;
+      const u2 = u * u;
+      const u3 = u2 * u;
+      const h00 = 2 * u3 - 3 * u2 + 1;
+      const h10 = u3 - 2 * u2 + u;
+      const h01 = -2 * u3 + 3 * u2;
+      const h11 = u3 - u2;
+      out.push([
+        h00 * a[0] + h10 * ta[0] + h01 * b[0] + h11 * tb[0],
+        h00 * a[1] + h10 * ta[1] + h01 * b[1] + h11 * tb[1],
+      ]);
     }
   }
   return out;
 }
 
 function projectPolygonPath(ring, lonCamDeg, latCamDeg, cx, cy, R) {
-  const dense = subdivideRing(ring, 4);
+  const dense = subdivideRing(ring);
   const projected = dense.map(([lon, lat]) =>
     projectPoint(lon, lat, lonCamDeg, latCamDeg, cx, cy, R),
   );
@@ -813,7 +932,7 @@ function createPairingSegment() {
       d: describeArc(260, 160, r, -38, 38),
       fill: 'none',
       stroke: 'var(--m3-primary, #2B5496)',
-      'stroke-width': 2.2,
+      'stroke-width': 2.8,
       'stroke-linecap': 'round',
       opacity: 0,
     });
@@ -826,7 +945,7 @@ function createPairingSegment() {
       d: describeArc(412, 160, r, 142, 218),
       fill: 'none',
       stroke: 'var(--m3-tertiary, #8E5278)',
-      'stroke-width': 2.2,
+      'stroke-width': 2.8,
       'stroke-linecap': 'round',
       opacity: 0,
     });
@@ -851,30 +970,30 @@ function createPairingSegment() {
       d: `M${upperCurve.p0.x} ${upperCurve.p0.y} Q${upperCurve.p1.x} ${upperCurve.p1.y} ${upperCurve.p2.x} ${upperCurve.p2.y}`,
       fill: 'none',
       stroke: 'var(--m3-outlineVariant, #C4C6D0)',
-      'stroke-width': 1.5,
+      'stroke-width': 2,
       'stroke-dasharray': '4 5',
       'stroke-linecap': 'round',
-      opacity: 0.65,
+      opacity: 0.85,
     }),
     svgEl('path', {
       d: `M${lowerCurve.p0.x} ${lowerCurve.p0.y} Q${lowerCurve.p1.x} ${lowerCurve.p1.y} ${lowerCurve.p2.x} ${lowerCurve.p2.y}`,
       fill: 'none',
       stroke: 'var(--m3-outlineVariant, #C4C6D0)',
-      'stroke-width': 1.5,
+      'stroke-width': 2,
       'stroke-dasharray': '4 5',
       'stroke-linecap': 'round',
-      opacity: 0.65,
+      opacity: 0.85,
     }),
   );
 
   // Moving packets (3 forward L->R, 3 reverse R->L)
   const forwardPackets = [0, 1, 2].map((idx) => {
     const pill = svgEl('rect', {
-      x: -6,
-      y: -2.6,
-      width: 12,
-      height: 5.2,
-      rx: 2.6,
+      x: -8,
+      y: -3.4,
+      width: 16,
+      height: 6.8,
+      rx: 3.4,
       fill: 'var(--m3-primary, #2B5496)',
       opacity: 0,
     });
@@ -884,11 +1003,11 @@ function createPairingSegment() {
 
   const reversePackets = [0, 1, 2].map((idx) => {
     const pill = svgEl('rect', {
-      x: -6,
-      y: -2.6,
-      width: 12,
-      height: 5.2,
-      rx: 2.6,
+      x: -8,
+      y: -3.4,
+      width: 16,
+      height: 6.8,
+      rx: 3.4,
       fill: 'var(--m3-tertiary, #8E5278)',
       opacity: 0,
     });
@@ -900,37 +1019,37 @@ function createPairingSegment() {
   const syncPulseRing = svgEl('circle', {
     cx: 336,
     cy: 160,
-    r: 14,
+    r: 15,
     fill: 'none',
     stroke: 'var(--m3-primary, #2B5496)',
-    'stroke-width': 1.6,
+    'stroke-width': 2,
     opacity: 0,
   });
   const syncNodeBg = svgEl('circle', {
     cx: 336,
     cy: 160,
-    r: 11,
+    r: 13,
     fill: 'var(--m3-surfaceContainerLowest, #FFFFFF)',
     stroke: 'var(--m3-outlineVariant, #C4C6D0)',
-    'stroke-width': 1.6,
+    'stroke-width': 1.8,
   });
   const chevronRight = svgEl('path', {
-    d: 'M-2.2 -2.6 L1.4 0 L-2.2 2.6',
+    d: 'M-2.6 -3 L1.7 0 L-2.6 3',
     fill: 'none',
     stroke: 'var(--m3-primary, #2B5496)',
-    'stroke-width': 1.8,
+    'stroke-width': 2.1,
     'stroke-linecap': 'round',
     'stroke-linejoin': 'round',
-    transform: 'translate(336 156.5)',
+    transform: 'translate(336 156)',
   });
   const chevronLeft = svgEl('path', {
-    d: 'M2.2 -2.6 L-1.4 0 L2.2 2.6',
+    d: 'M2.6 -3 L-1.7 0 L2.6 3',
     fill: 'none',
     stroke: 'var(--m3-tertiary, #8E5278)',
-    'stroke-width': 1.8,
+    'stroke-width': 2.1,
     'stroke-linecap': 'round',
     'stroke-linejoin': 'round',
-    transform: 'translate(336 163.5)',
+    transform: 'translate(336 164)',
   });
   commLayer.append(syncPulseRing, syncNodeBg, chevronRight, chevronLeft);
   svg.append(commLayer);
@@ -943,7 +1062,7 @@ function createPairingSegment() {
       const fadeIn = segmentProgress(cycle, 0, 0.18);
       const fadeOut = 1 - segmentProgress(cycle, 0.82, 1);
       const alpha = Math.min(fadeIn, fadeOut);
-      const scale = lerp(0.65, 1.05, alpha);
+      const scale = lerp(0.72, 1.08, alpha);
       pkt.el.setAttribute(
         'transform',
         `translate(${pos.x.toFixed(2)} ${pos.y.toFixed(2)}) rotate(${pos.angle.toFixed(2)}) scale(${scale.toFixed(3)})`,
@@ -956,7 +1075,7 @@ function createPairingSegment() {
     for (const arc of arcs) {
       const cycle = periodicPhase(baseTime, period, phaseOffset - arc.idx / 3);
       const wave = EASE_SINE(cycle < 0.5 ? cycle * 2 : (1 - cycle) * 2);
-      arc.el.setAttribute('opacity', lerp(0.18, 0.92, wave).toFixed(3));
+      arc.el.setAttribute('opacity', lerp(0.26, 1, wave).toFixed(3));
     }
   }
 
@@ -1027,13 +1146,13 @@ function createPairingSegment() {
       // Central sync node breathing & chevron nudge (unified 1.5s period)
       const pulsePhase = periodicPhase(loopT, PAIRING_LOOP_PERIOD, 0);
       const pulseWave = EASE_SINE(pulsePhase < 0.5 ? pulsePhase * 2 : (1 - pulsePhase) * 2);
-      const syncAlpha = commAlpha * lerp(0.18, 0.72, pulseWave);
-      syncPulseRing.setAttribute('r', lerp(12, 18.5, pulseWave).toFixed(2));
+      const syncAlpha = commAlpha * lerp(0.22, 0.8, pulseWave);
+      syncPulseRing.setAttribute('r', lerp(13.5, 20, pulseWave).toFixed(2));
       syncPulseRing.setAttribute('opacity', syncAlpha.toFixed(3));
 
-      const nudge = lerp(-1.2, 1.4, pulseWave);
-      chevronRight.setAttribute('transform', `translate(${(336 + nudge).toFixed(2)} 156.5)`);
-      chevronLeft.setAttribute('transform', `translate(${(336 - nudge).toFixed(2)} 163.5)`);
+      const nudge = lerp(-1.3, 1.5, pulseWave);
+      chevronRight.setAttribute('transform', `translate(${(336 + nudge).toFixed(2)} 156)`);
+      chevronLeft.setAttribute('transform', `translate(${(336 - nudge).toFixed(2)} 164)`);
 
       // Synchronized alternating halo pulses on Frame & Phone screens (unified 1.5s period)
       const frameHaloPhase = periodicPhase(loopT, PAIRING_LOOP_PERIOD, 0);
@@ -1113,6 +1232,13 @@ function createPairingSegment() {
  * - Outro / Celebration (`8.00s .. 12.00s` local => `20.00s .. 24.00s` global, frames 1200..1440):
  *   Location Pin shrinks smoothly into Chongqing -> Photo Frame pops back out to center with bounce ->
  *   Earth & Day sky exit cleanly -> staggered MD3 celebratory fireworks burst behind the Frame.
+ * - Night Outro / Celebration (`12.00s .. 16.00s` local => `24.00s .. 28.00s` global, frames 1440..1680):
+ *   the same celebration entered from the steady Night pose instead of Day, so a host that is
+ *   already waiting on Night never has to flip the sky back to Day first. The Night sky and Earth
+ *   still exit, so this variant settles on the same plain final frame as the Day outro.
+ *
+ * `SEGMENT_3_DURATION` keeps its original 12.00s meaning (end of the Day outro) so existing
+ * hosts are unaffected; `SEGMENT_3_EXTENDED_DURATION` additionally covers the Night outro.
  */
 const SEGMENT_3_INTRO_DURATION = 4.0;
 const DAY_NIGHT_LOOP_PERIOD = 4.0;
@@ -1120,6 +1246,26 @@ const SEGMENT_3_LOOP_START = SEGMENT_3_INTRO_DURATION;
 const SEGMENT_3_LOOP_END = SEGMENT_3_LOOP_START + DAY_NIGHT_LOOP_PERIOD;
 const SEGMENT_3_OUTRO_DURATION = 4.0;
 const SEGMENT_3_DURATION = SEGMENT_3_LOOP_END + SEGMENT_3_OUTRO_DURATION;
+
+/** Night outro: same 4.00s celebration, entered from the steady Night pose. */
+const SEGMENT_3_NIGHT_OUTRO_START = SEGMENT_3_DURATION;
+const SEGMENT_3_NIGHT_OUTRO_DURATION = 4.0;
+const SEGMENT_3_NIGHT_OUTRO_END =
+  SEGMENT_3_NIGHT_OUTRO_START + SEGMENT_3_NIGHT_OUTRO_DURATION;
+const SEGMENT_3_EXTENDED_DURATION = SEGMENT_3_NIGHT_OUTRO_END;
+
+/**
+ * Loop-local time at which the sky wheel rests on the steady Night pose (wheel angle 180deg,
+ * night veil fully applied). A host should jump to `SEGMENT_3_NIGHT_OUTRO_START` while the
+ * loop is inside the Night hold window, i.e. loop-local `2.00s .. 3.20s`.
+ */
+const NIGHT_OUTRO_ENTRY_LOOP_TIME = DAY_NIGHT_LOOP_PERIOD * 0.5;
+const NIGHT_OUTRO_ENTRY_LOOP_WINDOW = [
+  NIGHT_OUTRO_ENTRY_LOOP_TIME,
+  DAY_NIGHT_LOOP_PERIOD * 0.8,
+];
+/** Night veil opacity applied while the Night outro runs. */
+const NIGHT_VEIL_OPACITY = 0.24;
 
 function easeSpinBrake(u) {
   const x = Math.max(0, Math.min(1, u));
@@ -1160,8 +1306,8 @@ const FIREWORK_BURSTS = [
     cy: 116,
     start: 0.7,
     duration: 1.7,
-    radius: 66,
-    rayCount: 10,
+    radius: 72,
+    rayCount: 14,
     seedAngle: -12,
     launchDist: 82,
     palette: ['#2B5496', '#F4A94B', '#5D87D4'],
@@ -1171,52 +1317,52 @@ const FIREWORK_BURSTS = [
     cy: 108,
     start: 0.9,
     duration: 1.7,
-    radius: 68,
-    rayCount: 10,
+    radius: 74,
+    rayCount: 14,
     seedAngle: 8,
     launchDist: 86,
     palette: ['#8E5278', '#E86F5B', '#F4A94B'],
   },
   {
-    cx: 114,
-    cy: 224,
+    cx: 104,
+    cy: 226,
     start: 1.3,
-    duration: 1.6,
-    radius: 56,
-    rayCount: 8,
+    duration: 1.7,
+    radius: 60,
+    rayCount: 12,
     seedAngle: 18,
     launchDist: 70,
     palette: ['#2E7D52', '#5D87D4', '#FFE08C'],
   },
   {
-    cx: 528,
-    cy: 216,
+    cx: 538,
+    cy: 218,
     start: 1.48,
-    duration: 1.6,
-    radius: 58,
-    rayCount: 8,
+    duration: 1.7,
+    radius: 62,
+    rayCount: 12,
     seedAngle: -16,
     launchDist: 72,
     palette: ['#F4A94B', '#E86F5B', '#8E5278'],
   },
   {
-    cx: 204,
+    cx: 190,
     cy: 70,
     start: 1.84,
-    duration: 1.55,
-    radius: 48,
-    rayCount: 8,
+    duration: 1.6,
+    radius: 52,
+    rayCount: 12,
     seedAngle: 5,
     launchDist: 64,
     palette: ['#8E5278', '#2E7D52', '#F4A94B'],
   },
   {
-    cx: 440,
+    cx: 454,
     cy: 74,
-    start: 2.0,
-    duration: 1.55,
-    radius: 50,
-    rayCount: 8,
+    start: 2.05,
+    duration: 1.8,
+    radius: 54,
+    rayCount: 12,
     seedAngle: -8,
     launchDist: 64,
     palette: ['#2B5496', '#E86F5B', '#6AC295'],
@@ -1286,7 +1432,7 @@ function computeSkyWheelAngle(u) {
 }
 
 function updateFireworkBurst(burstObj, outroT) {
-  const { cfg, group, rocket, ring, core, rays, particles } = burstObj;
+  const { cfg, group, glow, rocket, ring, core, rays, innerRays, particles } = burstObj;
   const p = segmentProgress(outroT, cfg.start, cfg.start + cfg.duration);
   if (p <= 0 || p >= 1) {
     group.setAttribute('opacity', '0');
@@ -1295,6 +1441,16 @@ function updateFireworkBurst(burstObj, outroT) {
 
   group.setAttribute('opacity', '1');
   const { cx, cy, radius, launchDist } = cfg;
+
+  // 0. Soft bloom behind the burst (p in 0.16 .. 0.62)
+  const gp = segmentProgress(p, 0.16, 0.62);
+  if (gp > 0 && gp < 1) {
+    const ge = EASE_OUT_SOFT(gp);
+    glow.setAttribute('r', lerp(radius * 0.2, radius * 0.86, ge).toFixed(2));
+    glow.setAttribute('opacity', (0.2 * Math.sin(gp * Math.PI)).toFixed(3));
+  } else {
+    glow.setAttribute('opacity', '0');
+  }
 
   // 1. Launch streak (p in 0 .. 0.18)
   const rp = segmentProgress(p, 0, 0.18);
@@ -1351,6 +1507,30 @@ function updateFireworkBurst(burstObj, outroT) {
     }
   } else {
     for (const ray of rays) {
+      ray.el.setAttribute('opacity', '0');
+    }
+  }
+
+  // 4b. Staggered inner ring dashes (p in 0.22 .. 0.96)
+  const w = segmentProgress(p, 0.22, 0.96);
+  if (w > 0 && w < 1) {
+    const iHead = EASE_OUT_SOFT(w);
+    const iTail = EASE_EMPHASIZED(segmentProgress(w, 0.1, 1.0));
+    const iDropY = 10 * w * w;
+    const iStroke = lerp(3.6, 1.6, w).toFixed(2);
+    const iAlpha = (w < 0.7 ? 0.9 : 0.9 * (1 - (w - 0.7) / 0.3)).toFixed(3);
+    for (const ray of innerRays) {
+      const rHead = radius * 0.52 * iHead;
+      const rTail = radius * 0.52 * iTail;
+      ray.el.setAttribute('x1', (cx + ray.cos * rTail).toFixed(2));
+      ray.el.setAttribute('y1', (cy + ray.sin * rTail + iDropY).toFixed(2));
+      ray.el.setAttribute('x2', (cx + ray.cos * rHead).toFixed(2));
+      ray.el.setAttribute('y2', (cy + ray.sin * rHead + iDropY).toFixed(2));
+      ray.el.setAttribute('stroke-width', iStroke);
+      ray.el.setAttribute('opacity', iAlpha);
+    }
+  } else {
+    for (const ray of innerRays) {
       ray.el.setAttribute('opacity', '0');
     }
   }
@@ -1612,6 +1792,13 @@ function createLocationSegment() {
       'stroke-linecap': 'round',
       opacity: 0,
     });
+    const glow = svgEl('circle', {
+      cx: cfg.cx,
+      cy: cfg.cy,
+      r: 0,
+      fill: cfg.palette[2],
+      opacity: 0,
+    });
     const ring = svgEl('circle', {
       cx: cfg.cx,
       cy: cfg.cy,
@@ -1628,10 +1815,11 @@ function createLocationSegment() {
       fill: cfg.palette[0],
       opacity: 0,
     });
-    group.append(rocket, ring, core);
+    group.append(glow, rocket, ring, core);
 
     const stepDeg = 360 / cfg.rayCount;
     const rays = [];
+    const innerRays = [];
     const particles = [];
 
     for (let i = 0; i < cfg.rayCount; i += 1) {
@@ -1654,6 +1842,27 @@ function createLocationSegment() {
         cos: Math.cos(rad),
         sin: Math.sin(rad),
         lenFactor: i % 2 === 0 ? 1.0 : 0.76,
+      });
+
+      // Staggered inner ring of short dashes so each burst reads as a full
+      // blossom instead of a single sparse star.
+      const innerDeg = deg + stepDeg / 2;
+      const innerRad = (innerDeg * Math.PI) / 180;
+      const innerEl = svgEl('line', {
+        x1: cfg.cx,
+        y1: cfg.cy,
+        x2: cfg.cx,
+        y2: cfg.cy,
+        stroke: cfg.palette[(i + 2) % cfg.palette.length],
+        'stroke-width': 3.2,
+        'stroke-linecap': 'round',
+        opacity: 0,
+      });
+      group.append(innerEl);
+      innerRays.push({
+        el: innerEl,
+        cos: Math.cos(innerRad),
+        sin: Math.sin(innerRad),
       });
 
       const pDeg = (i + 0.5) * stepDeg + cfg.seedAngle;
@@ -1694,7 +1903,7 @@ function createLocationSegment() {
     }
 
     fireworksLayer.append(group);
-    return { cfg, group, rocket, ring, core, rays, particles };
+    return { cfg, group, glow, rocket, ring, core, rays, innerRays, particles };
   });
   svg.append(fireworksLayer);
 
@@ -1898,11 +2107,14 @@ function createLocationSegment() {
   svg.append(phoneGroup);
 
   // 6. Photo Frame Group (starts at exact Segment 2 end pose: translate(96, 50))
+  // Split into chassis and screen content so the two can dissolve separately
+  // when the Frame sinks into the Earth surface.
   const frameGroup = svgEl('g', {
     transform: 'translate(172 180) scale(1) translate(-76 -130)',
     opacity: 1,
   });
-  frameGroup.append(
+  const frameChassis = svgEl('g');
+  frameChassis.append(
     svgEl('rect', {
       x: 0,
       y: 0,
@@ -1977,6 +2189,9 @@ function createLocationSegment() {
       fill: 'var(--m3-primaryContainer, #D6E2FF)',
       'fill-opacity': 0.18,
     }),
+  );
+  const frameScreenContent = svgEl('g');
+  frameScreenContent.append(
     svgEl('circle', {
       cx: 76,
       cy: 110,
@@ -1993,7 +2208,7 @@ function createLocationSegment() {
     'stroke-width': 2.4,
     opacity: 0,
   });
-  frameGroup.append(
+  frameScreenContent.append(
     frameOutroRipple,
     svgEl('path', {
       d: 'M66.65 110.55 L73.58 117.48 L85.9 103.62',
@@ -2021,6 +2236,7 @@ function createLocationSegment() {
       fill: 'var(--m3-secondaryContainer, #DCE3F5)',
     }),
   );
+  frameGroup.append(frameChassis, frameScreenContent);
   svg.append(frameGroup);
 
   // 7. Pure-filled MD3 Theme-Colored Location Pin (zero stroke, bottom tip (0,0) at (320, 248))
@@ -2083,7 +2299,14 @@ function createLocationSegment() {
     element: svg,
     update(localTime) {
       const t = Math.max(0, localTime);
-      const outroT = Math.max(0, t - SEGMENT_3_LOOP_END);
+      const nightOutroT = t - SEGMENT_3_NIGHT_OUTRO_START;
+      // `>= 0` so the Night outro's entry frame already renders the Night pose.
+      const isNightOutro = nightOutroT >= 0;
+      // The Day outro keeps its original range; the Night outro reuses the same
+      // choreography from the Night entry point onwards.
+      const outroT = isNightOutro
+        ? nightOutroT
+        : Math.max(0, t - SEGMENT_3_LOOP_END);
 
       // Velocity-matched Frame & Phone movement:
       // Shared acceleration (0.04s..0.28s) keeps gap constant; Frame decelerates into center (0.28s..0.74s)
@@ -2115,22 +2338,36 @@ function createLocationSegment() {
       arrivalRipple.setAttribute('ry', lerp(3.5, 13, arrEase).toFixed(2));
       arrivalRipple.setAttribute('opacity', arrAlpha.toFixed(3));
 
-      if (outroT === 0) {
-        const shrinkP = EASE_SHRINK_IN(segmentProgress(t, 1.02, 1.54));
-        const shrinkScale = 1 - shrinkP;
-        const frameFadeOut = 1 - EASE_SHRINK_IN(segmentProgress(t, 1.38, 1.54));
+      // The Night outro reuses the Day outro's choreography but starts at its own
+      // entry point, where `outroT` is also 0 — so the branch is chosen by which
+      // outro is active, not by `outroT`.
+      if (!isNightOutro && outroT === 0) {
+        // Frame sinks into the Earth surface: the ground shadow retracts first, the
+        // chassis then drops behind the horizon clip while its screen content (the
+        // green check) lingers in place and dissolves, so no white plate is left
+        // floating over the ocean.
+        const sinkP = EASE_SHRINK_IN(segmentProgress(t, 1.02, 1.56));
+        const sinkScale = 1 - 0.94 * sinkP;
+        const chassisFade = 1 - EASE_OUT_SOFT(segmentProgress(t, 1.12, 1.4));
+        const screenFade = 1 - EASE_OUT_SOFT(segmentProgress(t, 1.24, 1.5));
         const frameCenterX = 172 + frameOffset;
-        const frameCenterY = lerp(180, 248, shrinkP);
+        const frameCenterY = lerp(180, 250, sinkP);
 
         frameGroup.setAttribute(
           'transform',
-          `translate(${frameCenterX.toFixed(2)} ${frameCenterY.toFixed(2)}) scale(${shrinkScale.toFixed(4)}) translate(-76 -130)`,
+          `translate(${frameCenterX.toFixed(2)} ${frameCenterY.toFixed(2)}) scale(${sinkScale.toFixed(4)}) translate(-76 -130)`,
         );
-        frameGroup.setAttribute('opacity', frameFadeOut.toFixed(3));
+        frameGroup.setAttribute('opacity', '1');
+        frameChassis.setAttribute('opacity', chassisFade.toFixed(3));
+        frameScreenContent.setAttribute('opacity', screenFade.toFixed(3));
+        frameScreenContent.setAttribute(
+          'transform',
+          `translate(76 110) scale(${lerp(1, 0.86, 1 - screenFade).toFixed(3)}) translate(-76 -110)`,
+        );
 
-        const frameShadowFade = 1 - EASE_OUT_SOFT(segmentProgress(t, 1.02, 1.24));
+        const frameShadowFade = 1 - EASE_OUT_SOFT(segmentProgress(t, 1.0, 1.2));
         frameShadow.setAttribute('cx', frameCenterX.toFixed(2));
-        frameShadow.setAttribute('rx', '68');
+        frameShadow.setAttribute('rx', lerp(34, 68, frameShadowFade).toFixed(2));
         frameShadow.setAttribute('opacity', (0.35 * frameShadowFade).toFixed(3));
         frameOutroRipple.setAttribute('opacity', '0');
 
@@ -2168,7 +2405,10 @@ function createLocationSegment() {
           );
 
           const nightMix = inLoop ? 0.5 * (1 - Math.cos((wheelDeg * Math.PI) / 180)) : 0;
-          earthNightVeil.setAttribute('opacity', (0.24 * nightMix * celAlpha).toFixed(3));
+          earthNightVeil.setAttribute(
+            'opacity',
+            (NIGHT_VEIL_OPACITY * nightMix * celAlpha).toFixed(3),
+          );
 
           for (const s of sparkleNodes) {
             const twinkleP = periodicPhase(loopT, DAY_NIGHT_LOOP_PERIOD, s.offset);
@@ -2227,6 +2467,9 @@ function createLocationSegment() {
           `translate(${frameCenterX.toFixed(2)} ${frameCenterY.toFixed(2)}) scale(${popScale.toFixed(4)}) translate(-76 -130)`,
         );
         frameGroup.setAttribute('opacity', popAlpha.toFixed(3));
+        frameChassis.setAttribute('opacity', '1');
+        frameScreenContent.setAttribute('opacity', '1');
+        frameScreenContent.setAttribute('transform', 'translate(76 110) scale(1) translate(-76 -110)');
 
         const shadowAppear = EASE_OUT_SOFT(segmentProgress(outroT, 0.86, 1.34));
         frameShadow.setAttribute('cx', '320');
@@ -2239,7 +2482,7 @@ function createLocationSegment() {
         frameOutroRipple.setAttribute('r', lerp(26, 44, fRipEase).toFixed(2));
         frameOutroRipple.setAttribute('opacity', fRipAlpha.toFixed(3));
 
-        // 4. Earth dome & Day sky exit cleanly
+        // 4. Earth dome & sky exit cleanly (Day outro: Day pose; Night outro: Night pose)
         const earthExit = EASE_SHRINK_IN(segmentProgress(outroT, 0.48, 1.18));
         const earthDy = lerp(0, 295, earthExit);
         const earthAlpha = 1 - EASE_SHRINK_IN(segmentProgress(outroT, 0.82, 1.18));
@@ -2252,8 +2495,27 @@ function createLocationSegment() {
         const celAlpha = 1 - EASE_OUT_SOFT(segmentProgress(outroT, 0.46, 1.06));
         celestialLayer.setAttribute('transform', `translate(0 ${celDy.toFixed(2)})`);
         celestialLayer.setAttribute('opacity', celAlpha.toFixed(3));
-        skyWheelGroup.setAttribute('transform', `translate(${WHEEL_CX} ${WHEEL_CY}) rotate(0.000)`);
-        earthNightVeil.setAttribute('opacity', '0');
+        skyWheelGroup.setAttribute(
+          'transform',
+          `translate(${WHEEL_CX} ${WHEEL_CY}) rotate(${isNightOutro ? '180.000' : '0.000'})`,
+        );
+        earthNightVeil.setAttribute(
+          'opacity',
+          (isNightOutro ? NIGHT_VEIL_OPACITY * celAlpha : 0).toFixed(3),
+        );
+        // The Night outro continues the star twinkle from the loop's Night hold so
+        // jumping in at `NIGHT_OUTRO_ENTRY_LOOP_TIME` is seamless. In the Day outro
+        // the sparkles sit off-screen below the wheel, so the pose is irrelevant.
+        const twinkleT = isNightOutro
+          ? NIGHT_OUTRO_ENTRY_LOOP_TIME + outroT
+          : NIGHT_OUTRO_ENTRY_LOOP_TIME;
+        for (const s of sparkleNodes) {
+          const twinkleP = periodicPhase(twinkleT, DAY_NIGHT_LOOP_PERIOD, s.offset);
+          const twWave = EASE_SINE(twinkleP < 0.5 ? twinkleP * 2 : (1 - twinkleP) * 2);
+          const sc = s.size * lerp(0.88, 1.08, twWave);
+          s.el.setAttribute('transform', `translate(${s.x} ${s.y}) scale(${sc.toFixed(2)})`);
+          s.el.setAttribute('opacity', lerp(0.68, 0.96, twWave).toFixed(3));
+        }
 
         // 5. Background celebratory MD3 fireworks
         if (outroT > 0.68) {
@@ -2268,7 +2530,7 @@ function createLocationSegment() {
     },
   };
 }
-    return { SEGMENT_3_INTRO_DURATION, DAY_NIGHT_LOOP_PERIOD, SEGMENT_3_LOOP_START, SEGMENT_3_LOOP_END, SEGMENT_3_OUTRO_DURATION, SEGMENT_3_DURATION, createLocationSegment };
+    return { SEGMENT_3_INTRO_DURATION, DAY_NIGHT_LOOP_PERIOD, SEGMENT_3_LOOP_START, SEGMENT_3_LOOP_END, SEGMENT_3_OUTRO_DURATION, SEGMENT_3_DURATION, SEGMENT_3_NIGHT_OUTRO_START, SEGMENT_3_NIGHT_OUTRO_DURATION, SEGMENT_3_NIGHT_OUTRO_END, SEGMENT_3_EXTENDED_DURATION, NIGHT_OUTRO_ENTRY_LOOP_TIME, NIGHT_OUTRO_ENTRY_LOOP_WINDOW, createLocationSegment };
   })();
 
   global.ChirpOobeMotion = {

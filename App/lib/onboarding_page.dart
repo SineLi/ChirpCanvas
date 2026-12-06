@@ -134,7 +134,7 @@ class _OnboardingFlowState extends State<OnboardingFlow> {
         OobeIllustration.supportsLiveAnimation &&
         !MediaQuery.disableAnimationsOf(context)) {
       setState(() => _locationCelebrating = true);
-      _locationCelebrationTimer = Timer(const Duration(milliseconds: 3800), () {
+      _locationCelebrationTimer = Timer(const Duration(milliseconds: 4200), () {
         if (mounted) widget.onLocationDone?.call();
       });
       return;
