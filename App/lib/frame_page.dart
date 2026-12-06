@@ -287,18 +287,6 @@ class _AboutPage extends StatelessWidget {
               ),
               Card.outlined(
                 child: ListTile(
-                  leading: const Icon(Icons.article_outlined),
-                  title: const Text('用户协议'),
-                  trailing: const Icon(Icons.chevron_right_rounded),
-                  onTap: () => Navigator.of(context).push<void>(
-                    MaterialPageRoute(
-                      builder: (_) => const UserAgreementPage(),
-                    ),
-                  ),
-                ),
-              ),
-              Card.outlined(
-                child: ListTile(
                   leading: const Icon(Icons.privacy_tip_outlined),
                   title: const Text('隐私政策'),
                   trailing: const Icon(Icons.chevron_right_rounded),

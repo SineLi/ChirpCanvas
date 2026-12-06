@@ -197,35 +197,31 @@ void main() {
   );
 
   testWidgets(
-    'welcome page opens user agreement and privacy policy, and decline keeps user on welcome',
+    'welcome page opens privacy policy, and decline keeps user on welcome',
     (tester) async {
       SharedPreferences.setMockInitialValues({});
       final preferences = await SharedPreferences.getInstance();
       await tester.pumpWidget(ChirpCanvasApp(preferences: preferences));
 
       expect(find.text('仅用于加载鸟种参考照片；百科链接由外部浏览器打开'), findsNothing);
-
-      await tester.ensureVisible(find.text('用户协议'));
-      await tester.pumpAndSettle();
-      await tester.tap(find.text('用户协议'));
-      await tester.pumpAndSettle();
-      expect(find.text('1. 适用范围'), findsOneWidget);
-      expect(find.text('2. 功能与参考边界'), findsOneWidget);
-      await tester.tap(find.byType(BackButton));
-      await tester.pumpAndSettle();
+      expect(find.text('用户协议'), findsNothing);
 
       await tester.ensureVisible(find.text('隐私政策'));
       await tester.pumpAndSettle();
       await tester.tap(find.text('隐私政策'));
       await tester.pumpAndSettle();
-      expect(find.text('1. 音频处理'), findsOneWidget);
-      expect(find.text('5. 未成年人'), findsOneWidget);
+      expect(find.text('1. 我们如何收集和使用您的个人信息'), findsOneWidget);
+      expect(find.text('5. 本地处理、音频与使用说明'), findsOneWidget);
+      expect(find.text('开发者'), findsNothing);
+      expect(find.text('联系邮箱'), findsNothing);
+      expect(find.text('2026年12月6日'), findsOneWidget);
       await tester.tap(find.byType(BackButton));
       await tester.pumpAndSettle();
 
       await tester.tap(find.text('暂不同意'));
       await tester.pumpAndSettle();
       expect(find.text('暂不使用 ChirpCanvas？'), findsOneWidget);
+      expect(find.text('同意隐私政策后才能继续使用本应用。'), findsOneWidget);
       await tester.tap(find.text('返回阅读'));
       await tester.pumpAndSettle();
       expect(find.text('同意并继续'), findsOneWidget);
@@ -236,9 +232,42 @@ void main() {
     },
   );
 
-  testWidgets('about page opens user agreement and privacy policy', (
-    tester,
-  ) async {
+  test(
+    'privacy policy injects store publisher and contact email only when configured',
+    () {
+      final openSourceDoc = buildPrivacyPolicyDocument();
+      expect(
+        openSourceDoc.metadata.map((item) => item.label),
+        equals(['更新与生效日期']),
+      );
+      expect(openSourceDoc.intro, startsWith('ChirpCanvas 是一款'));
+      expect(
+        openSourceDoc.sections.last.paragraphs.first,
+        contains('公开代码仓库的反馈渠道'),
+      );
+
+      final storeDoc = buildPrivacyPolicyDocument(
+        publisher: '示例开发者',
+        contactEmail: 'privacy@example.com',
+        policyDate: '2026年12月6日',
+      );
+      expect(
+        storeDoc.metadata,
+        equals([
+          (label: '开发者', value: '示例开发者'),
+          (label: '联系邮箱', value: 'privacy@example.com'),
+          (label: '更新与生效日期', value: '2026年12月6日'),
+        ]),
+      );
+      expect(storeDoc.intro, startsWith('ChirpCanvas 是由示例开发者（以下简称“我们”）为您提供的'));
+      expect(
+        storeDoc.sections.last.paragraphs,
+        contains('邮箱：privacy@example.com\n我们将在收到您的反馈后 15 个工作日内回复处理。'),
+      );
+    },
+  );
+
+  testWidgets('about page opens privacy policy', (tester) async {
     tester.view.physicalSize = const Size(390, 740);
     tester.view.devicePixelRatio = 1;
     addTearDown(tester.view.resetPhysicalSize);
@@ -258,15 +287,11 @@ void main() {
     await tester.tap(aboutTile);
     await tester.pumpAndSettle();
 
-    await tester.tap(find.text('用户协议'));
-    await tester.pumpAndSettle();
-    expect(find.text('1. 适用范围'), findsOneWidget);
-    await tester.tap(find.byType(BackButton));
-    await tester.pumpAndSettle();
-
+    expect(find.text('用户协议'), findsNothing);
     await tester.tap(find.text('隐私政策'));
     await tester.pumpAndSettle();
-    expect(find.text('1. 音频处理'), findsOneWidget);
+    expect(find.text('1. 我们如何收集和使用您的个人信息'), findsOneWidget);
+    expect(find.text('6. 如何联系我们'), findsOneWidget);
 
     await tester.pumpWidget(const SizedBox.shrink());
     await tester.pump();

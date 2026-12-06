@@ -287,7 +287,7 @@ Future<void> _showDeclinePolicyDialog(BuildContext context) => showDialog<void>(
   context: context,
   builder: (dialogContext) => AlertDialog(
     title: const Text('暂不使用 ChirpCanvas？'),
-    content: const Text('同意用户协议与隐私政策后才能继续使用本应用。'),
+    content: const Text('同意隐私政策后才能继续使用本应用。'),
     actions: [
       if (kIsWeb)
         TextButton(
@@ -322,10 +322,6 @@ class _WelcomePolicyCard extends StatelessWidget {
   final bool submitting;
   final ValueChanged<bool> onNetworkChanged;
 
-  void _showLegalPage(BuildContext context, Widget page) {
-    Navigator.of(context).push<void>(MaterialPageRoute(builder: (_) => page));
-  }
-
   @override
   Widget build(BuildContext context) => Card.outlined(
     margin: EdgeInsets.zero,
@@ -335,21 +331,14 @@ class _WelcomePolicyCard extends StatelessWidget {
       crossAxisAlignment: CrossAxisAlignment.stretch,
       children: [
         ListTile(
-          leading: const Icon(Icons.article_outlined),
-          title: const Text('用户协议'),
-          trailing: const Icon(Icons.chevron_right_rounded),
-          onTap: submitting
-              ? null
-              : () => _showLegalPage(context, const UserAgreementPage()),
-        ),
-        const Divider(height: 1),
-        ListTile(
           leading: const Icon(Icons.privacy_tip_outlined),
           title: const Text('隐私政策'),
           trailing: const Icon(Icons.chevron_right_rounded),
           onTap: submitting
               ? null
-              : () => _showLegalPage(context, const PrivacyPolicyPage()),
+              : () => Navigator.of(context).push<void>(
+                  MaterialPageRoute(builder: (_) => const PrivacyPolicyPage()),
+                ),
         ),
         const Divider(height: 1),
         SwitchListTile(
@@ -433,20 +422,14 @@ class _WelcomePageState extends State<WelcomePage> {
   }
 }
 
-class UserAgreementPage extends StatelessWidget {
-  const UserAgreementPage({super.key});
-
-  @override
-  Widget build(BuildContext context) =>
-      const LegalDocumentPage(document: userAgreementDocument);
-}
-
 class PrivacyPolicyPage extends StatelessWidget {
-  const PrivacyPolicyPage({super.key});
+  const PrivacyPolicyPage({super.key, this.document});
+
+  final LegalDocument? document;
 
   @override
   Widget build(BuildContext context) =>
-      const LegalDocumentPage(document: privacyPolicyDocument);
+      LegalDocumentPage(document: document ?? privacyPolicyDocument);
 }
 
 class LegalDocumentPage extends StatelessWidget {
