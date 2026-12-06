@@ -606,24 +606,20 @@ class _DevicePairingPageState extends State<DevicePairingPage> {
       _failure = null;
     });
     widget.onBusyChanged?.call(true);
-    String? error;
     try {
       await widget.transport.pair(candidate);
-    } on FramePairingFailure catch (failure) {
-      error = failure.message;
-    } catch (_) {
-      error = FramePairingFailure.connectionFailed.message;
-    }
-    if (!mounted) return;
-    if (error == null) {
-      widget.onPaired?.call();
-    } else {
+    } catch (failure) {
+      if (!mounted) return;
       setState(() {
         _connecting = false;
-        _failure = error;
+        _failure = failure is FramePairingFailure
+            ? failure.message
+            : FramePairingFailure.connectionFailed.message;
       });
       widget.onBusyChanged?.call(false);
+      return;
     }
+    if (mounted) widget.onPaired?.call();
   }
 
   void _onCodeDetected(BarcodeCapture capture) {
