@@ -1,0 +1,114 @@
+import { abilityAccessCtrl, common, Permissions } from '@kit.AbilityKit';
+import { BusinessError } from '@kit.BasicServicesKit';
+import { geoLocationManager } from '@kit.LocationKit';
+import { scanBarcode, scanCore } from '@kit.ScanKit';
+import { MethodCall, MethodCallHandler, MethodResult } from '@ohos/flutter_ohos';
+
+const LOCATION_PERMISSION: Permissions = 'ohos.permission.APPROXIMATELY_LOCATION';
+const LOCATION_TIMEOUT_MS = 15000;
+const LOCATION_FAILED = 3301200;
+const SCAN_CANCELED = 1000500002;
+const PERMISSION_DENIED = 201;
+
+export class AppCapabilitiesChannel implements MethodCallHandler {
+  private readonly context: common.UIAbilityContext;
+  private locating = false;
+  private scanning = false;
+
+  constructor(context: common.UIAbilityContext) {
+    this.context = context;
+  }
+
+  async onMethodCall(call: MethodCall, result: MethodResult): Promise<void> {
+    switch (call.method) {
+      case 'openBrowser':
+        await this.openBrowser(call.argument('url') as string, result);
+        break;
+      case 'readCurrentLocation':
+        await this.readLocation(result);
+        break;
+      case 'scanQrCode':
+        await this.scanQrCode(result);
+        break;
+      default:
+        result.notImplemented();
+    }
+  }
+
+  private async openBrowser(url: string, result: MethodResult): Promise<void> {
+    try {
+      if (typeof url !== 'string' || !url.startsWith('https://')) {
+        result.error('invalid_url', 'Expected an HTTPS URL', null);
+        return;
+      }
+      await this.context.openLink(url, { appLinkingOnly: false });
+      result.success(null);
+    } catch (_) {
+      result.error('unavailable', 'Could not open the system browser', null);
+    }
+  }
+
+  private async readLocation(result: MethodResult): Promise<void> {
+    if (this.locating) {
+      result.error('busy', 'A position request is already running', null);
+      return;
+    }
+    this.locating = true;
+    let fixStartedAt: number | undefined;
+    try {
+      if (!geoLocationManager.isLocationEnabled()) {
+        result.error('unavailable', 'System location is turned off', null);
+        return;
+      }
+      const permissions = await abilityAccessCtrl.createAtManager().requestPermissionsFromUser(
+        this.context, [LOCATION_PERMISSION]
+      );
+      if (permissions.authResults[0] !== abilityAccessCtrl.GrantStatus.PERMISSION_GRANTED) {
+        result.error('denied', 'Approximate location permission was denied', null);
+        return;
+      }
+
+      fixStartedAt = Date.now();
+      const location = await geoLocationManager.getCurrentLocation({
+        locatingPriority: geoLocationManager.LocatingPriority.PRIORITY_LOCATING_SPEED,
+        locatingTimeoutMs: LOCATION_TIMEOUT_MS
+      });
+      result.success(new Map<string, number>([
+        ['latitude', location.latitude],
+        ['longitude', location.longitude]
+      ]));
+    } catch (error) {
+      const code = (error as BusinessError).code;
+      // A failed fix can also mean no provider. Report timeout when the request used its time budget.
+      const timedOut = code === LOCATION_FAILED && fixStartedAt !== undefined &&
+        Date.now() - fixStartedAt >= LOCATION_TIMEOUT_MS - 500;
+      result.error(code === PERMISSION_DENIED ? 'denied' : timedOut ? 'timeout' : 'unavailable',
+        'Could not get the device position', null);
+    } finally {
+      this.locating = false;
+    }
+  }
+
+  private async scanQrCode(result: MethodResult): Promise<void> {
+    if (this.scanning) {
+      result.error('busy', 'The system scanner is already open', null);
+      return;
+    }
+    this.scanning = true;
+    try {
+      const code = await scanBarcode.startScanForResult(this.context, {
+        scanTypes: [scanCore.ScanType.QR_CODE],
+        enableAlbum: true
+      });
+      result.success(code.originalValue);
+    } catch (error) {
+      if ((error as BusinessError).code === SCAN_CANCELED) {
+        result.success(null);
+      } else {
+        result.error('unavailable', 'Could not open the system scanner', null);
+      }
+    } finally {
+      this.scanning = false;
+    }
+  }
+}
