@@ -13,7 +13,8 @@
 namespace chirp {
 namespace {
 constexpr unsigned kChannels = 2;
-constexpr unsigned kBufferFrames = BoardCapture::kPeriodFrames * 8;
+constexpr unsigned kPreferredPeriods = 32;  // 320 ms on the first board.
+constexpr unsigned kMinimumPeriods = 8;
 
 void set_mask(snd_pcm_hw_params& params, unsigned key, unsigned value) {
     auto& mask = params.masks[key - SNDRV_PCM_HW_PARAM_FIRST_MASK];
@@ -59,16 +60,25 @@ bool BoardCapture::open(const char* device) {
     set_interval(hardware, SNDRV_PCM_HW_PARAM_CHANNELS, kChannels);
     set_interval(hardware, SNDRV_PCM_HW_PARAM_RATE, kAudioSampleRate);
     set_interval(hardware, SNDRV_PCM_HW_PARAM_PERIOD_SIZE, kPeriodFrames);
-    set_interval(hardware, SNDRV_PCM_HW_PARAM_BUFFER_SIZE, kBufferFrames);
-    if (ioctl(fd_, SNDRV_PCM_IOCTL_HW_PARAMS, &hardware) < 0) return false;
+    for (unsigned periods = kPreferredPeriods; periods >= kMinimumPeriods; periods /= 2) {
+        auto candidate = hardware;
+        const auto frames = static_cast<unsigned>(kPeriodFrames) * periods;
+        set_interval(candidate, SNDRV_PCM_HW_PARAM_BUFFER_SIZE, frames);
+        if (ioctl(fd_, SNDRV_PCM_IOCTL_HW_PARAMS, &candidate) == 0) {
+            buffer_frames_ = frames;
+            break;
+        }
+        if (errno != EINVAL && errno != ENOMEM) return false;
+    }
+    if (buffer_frames_ == 0) return false;
 
     snd_pcm_sw_params software{};
     software.avail_min = kPeriodFrames;
     software.start_threshold = 1;
-    software.stop_threshold = kBufferFrames;
+    software.stop_threshold = buffer_frames_;
     software.xfer_align = 1;
-    software.boundary = kBufferFrames;
-    while (software.boundary <= LONG_MAX / 2 - kBufferFrames) software.boundary *= 2;
+    software.boundary = buffer_frames_;
+    while (software.boundary <= LONG_MAX / 2 - buffer_frames_) software.boundary *= 2;
     return ioctl(fd_, SNDRV_PCM_IOCTL_SW_PARAMS, &software) == 0 && restart();
 }
 
@@ -104,7 +114,7 @@ BoardCapture::Result BoardCapture::read(Period& period) {
     // be treated as a harmless wait.
     if (status_result < 0) return errno == EPIPE ? Result::Overrun : Result::Error;
     if (status.state == SNDRV_PCM_STATE_XRUN) return Result::Overrun;
-    if (status.state != SNDRV_PCM_STATE_RUNNING || status.avail > kBufferFrames) return Result::Error;
+    if (status.state != SNDRV_PCM_STATE_RUNNING || status.avail > buffer_frames_) return Result::Error;
 
     // The kernel may have more unread samples after the period just read.
     // Subtract that backlog to estimate when this captured period ended.

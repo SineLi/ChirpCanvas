@@ -85,7 +85,9 @@ bool pairing_qr(std::array<std::uint8_t, kQrSize * kQrSize>& cells, std::string_
             const auto factor = static_cast<std::uint8_t>(data[block * kDataBytes / 2 + i] ^ rem[0]);
             std::move(rem + 1, rem + kParityBytes, rem);
             rem[kParityBytes - 1] = 0;
-            for (std::size_t j = 0; j < kParityBytes; ++j) rem[j] ^= gf_multiply(divisor[j], factor);
+            for (std::size_t j = 0; j < kParityBytes; ++j) {
+                rem[j] = static_cast<std::uint8_t>(rem[j] ^ gf_multiply(divisor[j], factor));
+            }
         }
     }
     std::uint8_t stream[kDataBytes + 2 * kParityBytes]{};

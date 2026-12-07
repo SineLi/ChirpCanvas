@@ -25,9 +25,11 @@ public:
     bool open(const char* device);
     bool restart();
     Result read(Period& period);
+    unsigned buffer_frames() const { return buffer_frames_; }
 
 private:
     int fd_ = -1;
+    unsigned buffer_frames_ = 0;
 };
 
 MonotonicMs monotonic_ms();

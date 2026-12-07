@@ -41,7 +41,7 @@ constexpr unsigned kLinkLine = 2;  // GPIO1_A2, low when E104 connects.
 constexpr std::size_t kCodeLength = 6;
 constexpr std::uint16_t kFixtureRulesVersion = UINT16_MAX;
 #if defined(CHIRP_RV1103_RESIDENT)
-constexpr char kVersion[] = "panel-d1";
+constexpr char kVersion[] = "panel-d2";
 constexpr std::uint16_t kResidentRulesVersion = 1;
 
 struct ResidentOptions {
@@ -252,6 +252,10 @@ struct BoardService {
             last_pcm = now;
         } else if (result == BoardCapture::Result::Overrun) {
             ++overruns;
+            if (overruns <= 8 || overruns % 32 == 0) {
+                std::printf("CAPTURE overrun count=%u gap_ms=%llu buffer_frames=%u\n", overruns,
+                            static_cast<unsigned long long>(now - last_pcm), capture.buffer_frames());
+            }
             runtime.audio_gap();
             if (!capture.restart()) return false;
         } else if (result == BoardCapture::Result::Error || now - last_pcm >= 1000) {
@@ -499,6 +503,8 @@ int main(int argc, char** argv) {
         std::perror("Could not start resident capture");
         return 1;
     }
+    std::printf("CAPTURE ready period_frames=%zu buffer_frames=%u\n",
+                BoardCapture::kPeriodFrames, capture.buffer_frames());
     BoardService service{core, session, *runtime, capture, reset_button.value, panel.get()};
 #else
     core.boot(monotonic_ms(), {});
