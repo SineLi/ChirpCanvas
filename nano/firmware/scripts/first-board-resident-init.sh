@@ -1,0 +1,81 @@
+#!/bin/sh
+# Install as /etc/init.d/S99zzchirpcanvas on the first-board diagnostic image.
+set -eu
+
+base=/var/lib/chirpcanvas-first-board
+kit=/tmp/chirpdiag
+pid=/run/chirpcanvas-first-board.pid
+log=/run/chirpcanvas-first-board.log
+
+find_diagnostic_volume() {
+    for path in /sys/class/ubi/ubi*/mtd_num; do
+        if [ -r "$path" ] && [ "$(cat "$path")" = "$mtd" ]; then
+            path=${path%/mtd_num}
+            printf '%s\n' "${path##*/}"
+            return
+        fi
+    done
+    return 1
+}
+
+start() {
+    test -x "$base/service"
+    test -d "$base/state"
+    if [ -r "$pid" ] && [ "$(readlink "/proc/$(cat "$pid")/exe" || true)" = "$base/service" ]; then
+        return
+    fi
+    mtd=$(awk -F: '$2 ~ /"chirpdiag"$/ { sub(/^mtd/, "", $1); print $1 }' /proc/mtd)
+    case "$mtd" in ''|*[!0-9]*) echo "Missing chirpdiag NAND partition" >&2; return 1;; esac
+    if ! volume=$(find_diagnostic_volume); then
+        ubiattach -m "$mtd"
+        volume=$(find_diagnostic_volume)
+    fi
+    test "$(cat "/sys/class/ubi/${volume}_0/name")" = chirpdiag
+    mkdir -p "$kit"
+    if ! grep -Fq " $kit ubifs ro," /proc/mounts; then
+        mount -t ubifs -o ro "$volume:chirpdiag" "$kit"
+    fi
+
+    stock=/oem/usr/ko/rknpu.ko
+    compatible=$kit/rknpu098.ko
+    test "$(uname -r)" = 5.10.160
+    test "$(awk '/^CmaTotal:/ { print $2 }' /proc/meminfo)" = 36864
+    test "$(sha256sum "$stock" | cut -d' ' -f1)" = cdfd1efdad4894c4921e350a9bb26f60c0be2487fe2037294512eb28f5eb7b52
+    test "$(sha256sum "$compatible" | cut -d' ' -f1)" = 30cb76a6e23c174589d603e0be98999e15826d80c664d8aaec8d8f91abc3c8ee
+    case "$(cat /sys/module/rknpu/version)" in
+        0.9.8) ;;
+        0.9.2)
+            rmmod rknpu
+            if ! insmod "$compatible"; then
+                insmod "$stock"
+                return 1
+            fi
+            ;;
+        *) echo "Unexpected RKNPU version" >&2; return 1;;
+    esac
+    test "$(cat /sys/module/rknpu/version)" = 0.9.8
+    test -r "$kit/model.rknn"
+    test -r "$kit/librknnmrt.so"
+
+    set --
+    if [ -f "$base/enable-fixture" ]; then set -- --fixture; fi
+    (
+        umask 077
+        printf 'BOOT_ID %s\n' "$(cat /proc/sys/kernel/random/boot_id)"
+        cat "$base/version"
+    ) >> "$log"
+    export LD_LIBRARY_PATH="$kit"
+    start-stop-daemon -S -b -m -p "$pid" -x /bin/sh -- -c \
+        'exec "$1/service" "$1/state" "$2/model.rknn" ${4:+"$4"} >>"$3" 2>&1' \
+        sh "$base" "$kit" "$log" "$@"
+}
+
+case "${1:-}" in
+    start) start ;;
+    stop)
+        if [ -r "$pid" ] && [ "$(readlink "/proc/$(cat "$pid")/exe" || true)" = "$base/service" ]; then
+            start-stop-daemon -K -p "$pid" -x "$base/service"
+        fi
+        ;;
+    *) echo "Usage: $0 start|stop" >&2; exit 2;;
+esac

@@ -3,6 +3,12 @@
 #include "chirp/sqlite_hit_log.hpp"
 #include "chirp/transport.hpp"
 
+#if defined(CHIRP_RV1103_RESIDENT)
+#include "board_capture.hpp"
+#include "board_rtc.hpp"
+#include "species_catalog.hpp"
+#endif
+
 #include <algorithm>
 #include <array>
 #include <cerrno>
@@ -31,6 +37,12 @@ constexpr char kUart[] = "/dev/ttyS4";
 constexpr unsigned kLinkLine = 2;  // GPIO1_A2, low when E104 connects.
 constexpr std::size_t kCodeLength = 6;
 constexpr std::uint16_t kFixtureRulesVersion = UINT16_MAX;
+#if defined(CHIRP_RV1103_RESIDENT)
+constexpr char kVersion[] = "resident-d1";
+constexpr std::uint16_t kResidentRulesVersion = 1;
+#else
+constexpr char kVersion[] = "ble-d1";
+#endif
 volatile std::sig_atomic_t stopping = 0;
 
 void stop(int) { stopping = 1; }
@@ -43,10 +55,12 @@ struct Fd {
     Fd& operator=(const Fd&) = delete;
 };
 
+#if !defined(CHIRP_RV1103_RESIDENT)
 MonotonicMs monotonic_ms() {
     return static_cast<MonotonicMs>(duration_cast<milliseconds>(
         steady_clock::now().time_since_epoch()).count());
 }
+#endif
 
 bool configure_uart(int fd) {
     termios settings{};
@@ -58,14 +72,14 @@ bool configure_uart(int fd) {
            tcflush(fd, TCIOFLUSH) == 0;
 }
 
-int open_link() {
-    Fd bank(open("/dev/gpiochip1", O_RDONLY | O_CLOEXEC));
+int open_gpio_events(const char* path, unsigned line, const char* consumer) {
+    Fd bank(open(path, O_RDONLY | O_CLOEXEC));
     if (bank.value < 0) return -1;
     gpioevent_request request{};
-    request.lineoffset = kLinkLine;
+    request.lineoffset = line;
     request.handleflags = GPIOHANDLE_REQUEST_INPUT;
     request.eventflags = GPIOEVENT_REQUEST_BOTH_EDGES;
-    std::snprintf(request.consumer_label, sizeof(request.consumer_label), "chirp-ble-link");
+    std::snprintf(request.consumer_label, sizeof(request.consumer_label), "%s", consumer);
     if (ioctl(bank.value, GPIO_GET_LINEEVENT_IOCTL, &request) < 0) return -1;
     if (fcntl(request.fd, F_SETFL, O_NONBLOCK) < 0) {
         close(request.fd);
@@ -74,10 +88,10 @@ int open_link() {
     return request.fd;
 }
 
-bool read_link(int fd, bool& connected) {
+bool read_active_low(int fd, bool& active) {
     gpiohandle_data input{};
     if (ioctl(fd, GPIOHANDLE_GET_LINE_VALUES_IOCTL, &input) < 0) return false;
-    connected = input.values[0] == 0;
+    active = input.values[0] == 0;
     return true;
 }
 
@@ -122,9 +136,77 @@ std::string generate_code() {
     return code;
 }
 
-Message handle_request(Message request, DeviceSession& session, BindingService& binding,
+struct BoardService {
+    DeviceCore& core;
+    DeviceSession& session;
+#if defined(CHIRP_RV1103_RESIDENT)
+    DeviceRuntime& runtime;
+    BoardCapture& capture;
+    int reset_fd;
+    MonotonicMs last_pcm = monotonic_ms();
+    unsigned overruns = 0;
+    MonotonicMs next_stats = last_pcm + 30000;
+    bool last_pressed = false;
+#endif
+
+    Message handle(MonotonicMs now, const Message& request) {
+#if defined(CHIRP_RV1103_RESIDENT)
+        return runtime.handle(now, request);
+#else
+        core.tick(now);
+        return session.handle(request);
+#endif
+    }
+
+    bool tick() {
+#if defined(CHIRP_RV1103_RESIDENT)
+        BoardCapture::Period period;
+        const auto result = capture.read(period);
+        const auto now = monotonic_ms();
+        if (runtime.poll(now)) runtime.refresh_complete(now, true);  // No panel attached.
+        bool pressed = false;
+        bool ignored = false;
+        if (!clear_link_events(reset_fd, ignored) || !read_active_low(reset_fd, pressed)) return false;
+        if (pressed != last_pressed) {
+            std::printf("SW2 %s\n", pressed ? "pressed" : "released");
+            last_pressed = pressed;
+        }
+        runtime.feed_reset_button(now, pressed);
+        if (result == BoardCapture::Result::Data) {
+            runtime.push_audio(period.pcm.data(), period.frames, period.end_ms);
+            last_pcm = now;
+        } else if (result == BoardCapture::Result::Overrun) {
+            ++overruns;
+            runtime.audio_gap();
+            if (!capture.restart()) return false;
+        } else if (result == BoardCapture::Result::Error || now - last_pcm >= 1000) {
+            return false;
+        }
+        if (now >= next_stats) {
+            const auto stats = runtime.stats();
+            const auto io = runtime.log_stats();
+            std::printf("CAPTURE submitted=%llu processed=%llu busy=%llu discarded=%llu errors=%llu "
+                        "hits=%llu rejected=%llu overruns=%u write_errors=%llu max_ms=%llu\n",
+                        static_cast<unsigned long long>(stats.submitted),
+                        static_cast<unsigned long long>(stats.processed),
+                        static_cast<unsigned long long>(stats.skipped_busy),
+                        static_cast<unsigned long long>(stats.discarded),
+                        static_cast<unsigned long long>(stats.inference_errors),
+                        static_cast<unsigned long long>(stats.accepted_hits),
+                        static_cast<unsigned long long>(stats.rejected_hits), overruns,
+                        static_cast<unsigned long long>(io.write_failures),
+                        static_cast<unsigned long long>(stats.max_window_latency_ms));
+            next_stats = now + 30000;
+        }
+#endif
+        return true;
+    }
+};
+
+Message handle_request(Message request, BoardService& service, BindingService& binding,
                        std::string_view code) {
-    if (request.type != MsgType::Bind) return session.handle(request);
+    const auto now = monotonic_ms();
+    if (request.type != MsgType::Bind) return service.handle(now, request);
 
     const auto size = request.body.size();
     if (size != kOwnerBytes && size != kOwnerBytes + kCodeLength) {
@@ -135,7 +217,7 @@ Message handle_request(Message request, DeviceSession& session, BindingService& 
         return {request.request_id, request.type, MsgStatus::Unauthorized, {}};
     }
     request.body.resize(kOwnerBytes);
-    return session.handle(request);
+    return service.handle(now, request);
 }
 
 bool seed_fixture(HitLogRecorder& recorder, DeviceCore& core, MonotonicMs now) {
@@ -153,25 +235,43 @@ bool seed_fixture(HitLogRecorder& recorder, DeviceCore& core, MonotonicMs now) {
     return true;
 }
 
-bool serve(int uart, int link, DeviceCore& core, DeviceSession& session, BindingService& binding,
-           HitLogRecorder& recorder, std::string_view code, bool with_fixture) {
+bool write_pairing_code(const std::string& dir, const std::string& code) {
+    return static_cast<bool>(std::ofstream(dir + "/pairing-code") << code << '\n');
+}
+
+bool serve(int uart, int link, BoardService& service, BindingService& binding,
+           HitLogRecorder& recorder, const std::string& dir, bool with_fixture) {
+    auto code = generate_code();
+    if (!write_pairing_code(dir, code)) return false;
     pollfd ports[]{{link, POLLIN, 0}, {uart, POLLIN, 0}};
     FrameParser parser;
     bool connected = false;
-    if (!read_link(link, connected)) return false;
-    std::printf("READY UART4 115200 8N1 link=%s bound=%d\n",
-                connected ? "connected" : "advertising", binding.bound());
+    if (!read_active_low(link, connected)) return false;
+    bool was_bound = binding.bound();
+    std::printf("READY %s UART4 115200 8N1 link=%s bound=%d\n",
+                kVersion, connected ? "connected" : "advertising", was_bound);
 
     while (!stopping) {
+#if defined(CHIRP_RV1103_RESIDENT)
+        if (!service.tick()) return false;
+        if (was_bound && !binding.bound()) {
+            code = generate_code();
+            if (!write_pairing_code(dir, code)) return false;
+            was_bound = false;
+            std::puts("FACTORY_RESET complete, device unbound");
+        }
+        const auto ready = poll(ports, 2, 0);
+#else
         const auto ready = poll(ports, 2, 500);
+#endif
         if (ready < 0 && errno == EINTR) continue;
         if (ready < 0 || ((ports[0].revents | ports[1].revents) & (POLLERR | POLLHUP | POLLNVAL))) {
             return false;
         }
         if (ports[0].revents & POLLIN) {
             bool disconnected = false;
-            if (!clear_link_events(link, disconnected) || !read_link(link, connected)) return false;
-            session.clear_owner();
+            if (!clear_link_events(link, disconnected) || !read_active_low(link, connected)) return false;
+            service.session.clear_owner();
             parser = {};
             if (disconnected && tcflush(uart, TCIOFLUSH) < 0) return false;
             std::printf("LINK %s\n", connected ? "connected" : "disconnected");
@@ -201,12 +301,16 @@ bool serve(int uart, int link, DeviceCore& core, DeviceSession& session, Binding
                 std::puts("RX invalid message header");
                 continue;
             }
-            const auto now = monotonic_ms();
-            core.tick(now);
-            const auto response = handle_request(std::move(request), session, binding, code);
+            const auto response = handle_request(std::move(request), service, binding, code);
+            if (response.type == MsgType::Bind && response.status == MsgStatus::Ok) was_bound = true;
             if (response.type == MsgType::SyncTime && response.status == MsgStatus::Ok) {
-                std::printf("UTC synced count=%u\n", core.time().sync_count());
-                if (with_fixture && !seed_fixture(recorder, core, now)) return false;
+                std::printf("UTC synced count=%u\n", service.core.time().sync_count());
+#if defined(CHIRP_RV1103_RESIDENT)
+                const auto utc = service.core.time().now().utc;
+                std::printf("RTC %s utc=%lld\n", write_board_rtc(utc) ? "verified" : "write failed",
+                            static_cast<long long>(utc));
+#endif
+                if (with_fixture && !seed_fixture(recorder, service.core, monotonic_ms())) return false;
             }
             std::printf("MSG seq=%u request=%u type=%u status=%u response_body=%zu\n",
                         static_cast<unsigned>(event.frame.seq), static_cast<unsigned>(response.request_id),
@@ -220,11 +324,19 @@ bool serve(int uart, int link, DeviceCore& core, DeviceSession& session, Binding
 }  // namespace
 
 int main(int argc, char** argv) {
+#if defined(CHIRP_RV1103_RESIDENT)
+    const bool with_fixture = argc == 4 && std::string_view(argv[3]) == "--fixture";
+    if (argc != 3 && !with_fixture) {
+        std::fputs("Usage: chirpcanvas_rv1103_resident PRIVATE_STATE_DIR MODEL [--fixture]\n", stderr);
+        return 2;
+    }
+#else
     const bool with_fixture = argc == 3 && std::string_view(argv[2]) == "--fixture";
     if (argc != 2 && !with_fixture) {
         std::fputs("Usage: chirpcanvas_rv1103_ble_diag PRIVATE_STATE_DIR [--fixture]\n", stderr);
         return 2;
     }
+#endif
     umask(0077);
     std::setvbuf(stdout, nullptr, _IOLBF, 0);
     std::signal(SIGINT, stop);
@@ -235,35 +347,77 @@ int main(int argc, char** argv) {
         std::perror(kUart);
         return 1;
     }
-    Fd link(open_link());
+    Fd link(open_gpio_events("/dev/gpiochip1", kLinkLine, "chirp-ble-link"));
     if (link.value < 0) {
         std::perror("E104 LINK GPIO1_A2");
         return 1;
     }
 
     const std::string dir(argv[1]);
+#if defined(CHIRP_RV1103_RESIDENT)
+    auto inference = create_rknn_worker();
+    InferenceArtifacts artifacts;
+    artifacts.model_path = argv[2];
+    const auto status = inference->init(artifacts);
+    if (status != InferenceError::Ok) {
+        std::fprintf(stderr, "RKNN: %s\n", inference_error_text(status));
+        return 1;
+    }
+    Fd reset_button(open_gpio_events("/dev/gpiochip3", 1, "chirp-reset-button"));
+    if (reset_button.value < 0) {
+        std::perror("SW2 GPIO3_A1");
+        return 1;
+    }
+    constexpr HitLogFormat format{3000, 3000, 1, 1, kResidentRulesVersion};
+    constexpr char kHitDatabase[] = "/hits.db";
+#else
+    constexpr HitLogFormat format{};
+    constexpr char kHitDatabase[] = "/fixture-hits.db";
+#endif
     SqliteConfigStore config;
     SqliteHitLogStore hits({0, 1024 * 1024});
-    if (!config.open((dir + "/config.db").c_str()) || !hits.open((dir + "/fixture-hits.db").c_str())) {
+    if (!config.open((dir + "/config.db").c_str()) || !hits.open((dir + kHitDatabase).c_str())) {
         std::fputs("Could not open diagnostic databases\n", stderr);
         return 1;
     }
-    auto code = generate_code();
-    if (!(std::ofstream(dir + "/pairing-code") << code << '\n')) {
-        std::fputs("Could not write private debug pairing code\n", stderr);
-        return 1;
-    }
-
     HitLogRecorder recorder(hits);
     MemoryEventStorage summaries;
-    DeviceCore core(config, summaries, {}, {}, &recorder);
+    DeviceCore core(config, summaries, {}, {}, &recorder, format);
     BindingService binding(config);
     FactoryResetService reset(config, core, binding);
-    DeviceSession session(binding, core, reset, "ChirpCanvas", "ble-d1");
-    const auto now = monotonic_ms();
-    core.boot(now, {});
-    if (!reset.run_pending_reset(now) ||
-        !serve(uart.value, link.value, core, session, binding, recorder, code, with_fixture)) {
+    DeviceSession session(binding, core, reset, "ChirpCanvas", kVersion);
+#if defined(CHIRP_RV1103_RESIDENT)
+    BoardCapture capture;
+    std::array<AssetInfo, kSpeciesCount> assets{};
+    for (const auto& species : kSpeciesCatalog) assets[species.id] = species.asset;
+    static_assert(kModelOutputs == kSpeciesCount);
+    auto runtime = std::make_unique<DeviceRuntime>(core, reset, session, *inference,
+        [](const auto& result, auto& ids) {
+            std::size_t count = 0;
+            for (std::size_t index = 0; index < result.logits.size(); ++index) {
+                if (result.logits[index] >= kOutputZeroPoint) ids[count++] = static_cast<SpeciesId>(index);
+            }
+            return count;
+        });
+    const auto rtc = read_board_rtc();
+    std::printf("BOOT RTC valid=%d utc=%lld threshold_q=%d hop_ms=%u\n",
+                rtc.validity == TimeValidity::Valid, static_cast<long long>(rtc.utc),
+                kOutputZeroPoint, static_cast<unsigned>(format.hop_ms));
+    if (!runtime->start(monotonic_ms(), assets, rtc) || !capture.open("/dev/snd/pcmC0D0c")) {
+        std::perror("Could not start resident capture");
+        return 1;
+    }
+    BoardService service{core, session, *runtime, capture, reset_button.value};
+#else
+    core.boot(monotonic_ms(), {});
+    if (!reset.run_pending_reset(monotonic_ms())) return 1;
+    BoardService service{core, session};
+#endif
+    const bool served = serve(uart.value, link.value, service, binding, recorder, dir, with_fixture);
+#if defined(CHIRP_RV1103_RESIDENT)
+    if (!runtime->stop()) return 1;
+#endif
+    if (!served) {
         std::fputs("BLE diagnostic stopped with an error\n", stderr);
         return 1;
     }
