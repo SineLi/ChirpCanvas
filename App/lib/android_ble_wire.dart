@@ -1,5 +1,15 @@
 import 'dart:typed_data';
 
+final _pairingQr = RegExp(
+  r'^chirpcanvas://pair/v1\?address=((?:[0-9a-fA-F]{2}:){5}[0-9a-fA-F]{2})&code=([0-9]{6})$',
+);
+
+({String address, String code})? parseAndroidBlePairingQr(String value) {
+  final match = _pairingQr.firstMatch(value);
+  if (match == null || match.end != value.length) return null;
+  return (address: match.group(1)!.toUpperCase(), code: match.group(2)!);
+}
+
 Uint8List encodeBleUtc(DateTime time) {
   final seconds = time.millisecondsSinceEpoch ~/ 1000;
   const word = 0x100000000;

@@ -106,6 +106,26 @@ class _BrowserCodeTransport extends _Transport {
   }
 }
 
+class _ScannedCodeTransport extends _Transport {
+  PairingCandidate? received;
+
+  @override
+  bool get needsConfirmationCode => true;
+
+  @override
+  PairingCandidate? fromCode(String value) => const PairingCandidate(
+    '11:22:33:44:55:66',
+    'ChirpCanvas',
+    confirmationCode: '012345',
+  );
+
+  @override
+  Future<void> pair(PairingCandidate candidate) {
+    received = candidate;
+    return super.pair(candidate);
+  }
+}
+
 void main() {
   late _Camera camera;
   late MobileScannerPlatform original;
@@ -204,6 +224,34 @@ void main() {
     transport.binding.complete();
     await tester.pump();
     expect(successes, 1);
+    await tester.pumpWidget(const SizedBox.shrink());
+    await tester.pump();
+  });
+
+  testWidgets('a scanned confirmation code goes to binding without re-entry', (
+    tester,
+  ) async {
+    tester.binding.handleAppLifecycleStateChanged(AppLifecycleState.resumed);
+    final transport = _ScannedCodeTransport();
+    await tester.pumpWidget(
+      MaterialApp(
+        home: DevicePairingPage(transport: transport, onPaired: () {}),
+      ),
+    );
+    await tester.pumpAndSettle();
+    await tester.tap(find.text('扫码'));
+    await tester.pump();
+    await tester.pump(const Duration(milliseconds: 300));
+    camera.events.add(
+      const BarcodeCapture(
+        barcodes: [Barcode(format: BarcodeFormat.qrCode, rawValue: 'valid')],
+      ),
+    );
+    await tester.pump();
+    expect(transport.received?.id, '11:22:33:44:55:66');
+    expect(transport.received?.confirmationCode, '012345');
+    expect(find.byType(TextField), findsNothing);
+    transport.binding.complete();
     await tester.pumpWidget(const SizedBox.shrink());
     await tester.pump();
   });

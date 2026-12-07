@@ -4,6 +4,27 @@ import 'package:chirpcanvas/android_ble_wire.dart';
 import 'package:flutter_test/flutter_test.dart';
 
 void main() {
+  test('reads a first-board QR address and preserves leading zeroes', () {
+    const address = 'e4:41:6b:4b:fe:02';
+    const qr = 'chirpcanvas://pair/v1?address=$address&code=012345';
+    expect(parseAndroidBlePairingQr(qr), (
+      address: address.toUpperCase(),
+      code: '012345',
+    ));
+    for (final invalid in [
+      '0725',
+      qr.replaceFirst('v1', 'v2'),
+      qr.replaceFirst(address, 'e4:41:6b:4b:fe:zz'),
+      qr.replaceFirst('012345', '12345'),
+      qr.replaceFirst('012345', '1234567'),
+      '$qr&code=000000',
+      '$qr#other',
+      '$qr\n',
+    ]) {
+      expect(parseAndroidBlePairingQr(invalid), isNull, reason: invalid);
+    }
+  });
+
   test('encodes UTC as two little-endian words on native and Web', () {
     final rollover = DateTime.fromMillisecondsSinceEpoch(4294967297000);
     expect(encodeBleUtc(rollover), [1, 0, 0, 0, 1, 0, 0, 0]);

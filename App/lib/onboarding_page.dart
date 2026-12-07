@@ -607,7 +607,8 @@ class _DevicePairingPageState extends State<DevicePairingPage> {
     });
     widget.onBusyChanged?.call(true);
     try {
-      if (widget.transport.needsConfirmationCode) {
+      if (widget.transport.needsConfirmationCode &&
+          candidate.confirmationCode == null) {
         final code = await _requestConfirmationCode();
         if (!mounted) return;
         if (code == null) {
@@ -737,7 +738,7 @@ class _DevicePairingPageState extends State<DevicePairingPage> {
 
   List<Widget> _buildPairingControls(ThemeData theme, {required bool useQr}) =>
       [
-        if (canScanFrameQr && !widget.transport.needsConfirmationCode)
+        if (canScanFrameQr && !widget.transport.usesDeviceChooser)
           SegmentedButton<_PairingMethod>(
             segments: const [
               ButtonSegment(

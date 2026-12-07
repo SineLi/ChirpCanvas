@@ -441,7 +441,17 @@ class _BlePairing extends FramePairingTransport {
   bool get usesDeviceChooser => frame.transport.usesDeviceChooser;
 
   @override
-  PairingCandidate? fromCode(String value) => null;
+  PairingCandidate? fromCode(String value) {
+    if (usesDeviceChooser) return null;
+    final pairing = parseAndroidBlePairingQr(value);
+    return pairing == null
+        ? null
+        : PairingCandidate(
+            pairing.address,
+            'ChirpCanvas',
+            confirmationCode: pairing.code,
+          );
+  }
 
   @override
   Future<List<PairingCandidate>> scan() => frame._ble.scan();
