@@ -121,7 +121,8 @@ void main() {
     await tester.pumpAndSettle();
     await tester.tap(find.widgetWithText(Tab, '我的鸟种'));
     await tester.pumpAndSettle();
-    expect(find.textContaining('/ 256 种'), findsOneWidget);
+    expect(find.textContaining('已发现 '), findsOneWidget);
+    expect(find.textContaining('/ 256'), findsNothing);
     await tester.tap(find.byTooltip('搜索我的鸟种'));
     await tester.pumpAndSettle();
     await tester.enterText(find.byType(SearchBar), 'PYCNONOTUS');
@@ -137,7 +138,8 @@ void main() {
     expect(preferences.getBool('dark_mode'), isTrue);
     await tester.tap(find.widgetWithText(NavigationDestination, '识别记录'));
     await tester.pumpAndSettle();
-    expect(find.textContaining('/ 256 种'), findsOneWidget);
+    expect(find.textContaining('已发现 '), findsOneWidget);
+    expect(find.textContaining('/ 256'), findsNothing);
     final search = tester.widget<SearchBar>(find.byType(SearchBar));
     expect(search.controller?.text, 'PYCNONOTUS');
     expect(search.focusNode?.hasFocus, isFalse);

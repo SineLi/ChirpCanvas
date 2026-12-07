@@ -351,7 +351,7 @@ class _HistoryPageState extends State<HistoryPage>
               Padding(
                 padding: const EdgeInsets.fromLTRB(4, 0, 4, 4),
                 child: Text(
-                  '已发现 ${log.firstBySpecies.length} / ${deploymentSpecies.length} 种',
+                  '已发现 ${log.firstBySpecies.length} 种',
                   style: Theme.of(context).textTheme.titleSmall,
                 ),
               ),
