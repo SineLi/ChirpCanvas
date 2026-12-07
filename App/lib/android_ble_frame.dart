@@ -1,0 +1,460 @@
+import 'dart:async';
+import 'dart:convert';
+import 'dart:typed_data';
+
+import 'package:flutter/material.dart';
+
+import 'android_ble_link.dart';
+import 'detection.dart';
+import 'frame_controller.dart';
+import 'frame_location.dart';
+import 'frame_pairing.dart';
+import 'hit_log_projection.dart';
+import 'hit_log_protocol.dart';
+import 'hit_log_store.dart';
+import 'hit_log_sync.dart';
+
+/// Android debug controller for the first-board UART protocol.
+class AndroidBleFrame extends FrameController {
+  AndroidBleFrame({
+    required HitLogStore? historyStore,
+    required this.readPhoneLocation,
+    FrameLocation? savedLocation,
+    Duration? savedOffset,
+  }) : _historyStore = historyStore,
+       _position = FramePosition(savedLocation, savedOffset) {
+    unawaited(_restoreBinding());
+  }
+
+  static const _bind = 1;
+  static const _getDeviceInfo = 2;
+  static const _getStatus = 3;
+  static const _syncTime = 4;
+  static const _getLocation = 5;
+  static const _setLocation = 6;
+  static const _clearLocation = 7;
+  static const _setTimezone = 8;
+  static const _getPlan = 9;
+  static const _setPlan = 10;
+  static const _planLimit = 16;
+
+  final HitLogStore? _historyStore;
+  late final _ble = AndroidBleLink(_onDisconnected);
+  late final _pairing = _AndroidBlePairing(this);
+  FramePosition _position;
+  RecognitionPlan _plan = RecognitionPlan();
+  DeviceRecognition _recognition = DeviceRecognition.unavailable;
+  FrameConnection _connection = FrameConnection.unpaired;
+  String? _boundAddress;
+  String _name = 'ChirpCanvas';
+  String _firmwareVersion = '';
+  HitLogSynchronizer? _history;
+  Future<void>? _historyRequest;
+  DateTime? _lastSynced;
+  bool _syncInterrupted = false;
+  bool _opening = false;
+  bool _disposed = false;
+  int _revision = 0;
+
+  @override
+  FramePairingTransport get pairingTransport => _pairing;
+  @override
+  FrameConnection get connection => _connection;
+  @override
+  String get name => _name;
+  @override
+  String get firmwareVersion => _firmwareVersion;
+  @override
+  FrameLocation? get location => _position.location;
+  @override
+  Duration? get fixedUtcOffset => _position.utcOffset;
+  @override
+  final ReadPhoneLocation? readPhoneLocation;
+  @override
+  DetectionLog log = DetectionLog.empty;
+  @override
+  bool get isSyncing => _historyRequest != null;
+  @override
+  bool get canSyncHistory => isConnected && _history != null;
+  @override
+  List<RecognitionWindow> get recognitionWindows => _plan.windows;
+  @override
+  RecognitionScheduleMode get recognitionScheduleMode => _plan.mode;
+  @override
+  bool get recognitionStopped => !_plan.enabled;
+  @override
+  String get recognitionLabel =>
+      (isConnected ? _recognition : DeviceRecognition.unavailable).label;
+  @override
+  int get recognitionWindowLimit => _planLimit;
+  @override
+  Iterable<({int start, int end})> get recognitionCoverage => _plan.coverage;
+
+  @override
+  String syncLabel(DateTime now) {
+    if (isSyncing) return '同步中';
+    if (_syncInterrupted) return '同步未完成';
+    if (_historyStore == null) return '本地记录不可用';
+    if (isConnected && _history == null) return '相框未提供逐窗日志';
+    final last = _lastSynced;
+    if (last == null) return '待同步';
+    final minutes = now.difference(last).inMinutes;
+    return minutes <= 0 ? '刚刚' : '$minutes分钟前';
+  }
+
+  Future<void> _restoreBinding() async {
+    try {
+      final address = await _ble.boundAddress();
+      if (_disposed || address == null || _opening || _boundAddress != null) {
+        return;
+      }
+      _boundAddress = address;
+      _connection = FrameConnection.disconnected;
+      _changed();
+      await _restoreLog(address);
+      if (!_disposed && !_opening && !isConnected && _boundAddress == address) {
+        await reconnect();
+      }
+    } catch (error) {
+      debugPrint(
+        'ChirpBLE: unable to resume saved pairing (${error.runtimeType})',
+      );
+    }
+  }
+
+  @override
+  Future<void> reconnect() async {
+    final address = _boundAddress;
+    if (address == null) throw FramePairingFailure.authorizationFailed;
+    if (isConnected) return;
+    await _connect(address);
+  }
+
+  Future<void> _connect(String address, {String? confirmationCode}) async {
+    if (_opening) throw FramePairingFailure.connectionFailed;
+    _opening = true;
+    var authorized = false;
+    try {
+      final owner = await _ble.owner();
+      await _ble.connect(address);
+      await _ble.request(
+        _bind,
+        Uint8List.fromList([
+          ...owner,
+          if (confirmationCode != null) ...ascii.encode(confirmationCode),
+        ]),
+      );
+      authorized = true;
+      if (confirmationCode != null) {
+        await _ble.rememberAddress(address);
+        if (_boundAddress != address) {
+          log = DetectionLog.empty;
+          _lastSynced = null;
+          _syncInterrupted = false;
+        }
+        _boundAddress = address;
+      }
+      await _ble.request(
+        _syncTime,
+        (ByteData(8)..setInt64(
+              0,
+              DateTime.now().toUtc().millisecondsSinceEpoch ~/ 1000,
+              Endian.little,
+            ))
+            .buffer
+            .asUint8List(),
+      );
+      final info = await _ble.request(_getDeviceInfo);
+      if (info.length != 32) throw const FormatException('设备信息长度无效');
+      final fields = ByteData.sublistView(info);
+      final supportsHistory =
+          frameLogSupport(
+            fields.getUint16(24, Endian.little),
+            fields.getUint32(28, Endian.little),
+          ) ==
+          FrameLogSupport.hitWindows;
+      final position = await _readPosition(_position.location);
+      final plan = await _readPlan();
+      final status = await _ble.request(_getStatus);
+      if (status.length != 12 || status[1] != 1 || status[3] != 1) {
+        throw const FormatException('相框未确认已校时或绑定');
+      }
+      if (_disposed || !_ble.isConnected) {
+        throw FramePairingFailure.connectionFailed;
+      }
+      _name = _readText(info, 0, 16);
+      _firmwareVersion = _readText(info, 16, 24);
+      _position = position;
+      _plan = plan;
+      _recognition = _decodeRecognition(status[0]);
+      final store = _historyStore;
+      _history = supportsHistory && store != null
+          ? HitLogSynchronizer(
+              deviceId: address,
+              client: HitLogProtocolClient(_ble.exchange),
+              store: store,
+            )
+          : null;
+      _revision++;
+      _connection = FrameConnection.connected;
+      _changed();
+      unawaited(_restoreLog(address));
+    } catch (error) {
+      await _dropLink();
+      final failure = switch (error) {
+        AndroidDeviceFailure(status: 2) =>
+          confirmationCode == null || authorized
+              ? FramePairingFailure.authorizationFailed
+              : FramePairingFailure.invalidConfirmationCode,
+        AndroidDeviceFailure(status: 3) => FramePairingFailure.boundElsewhere,
+        FramePairingFailure failure => failure,
+        _ => FramePairingFailure.connectionFailed,
+      };
+      _connection = _boundAddress == null
+          ? FrameConnection.unpaired
+          : failure == FramePairingFailure.authorizationFailed ||
+                failure == FramePairingFailure.boundElsewhere
+          ? FrameConnection.pairingError
+          : FrameConnection.disconnected;
+      _changed();
+      throw failure;
+    } finally {
+      _opening = false;
+    }
+  }
+
+  Future<void> _dropLink() async {
+    try {
+      await _ble.disconnect();
+    } catch (error) {
+      debugPrint('ChirpBLE: disconnect failed (${error.runtimeType})');
+    }
+  }
+
+  void _onDisconnected() {
+    _revision++;
+    _history = null;
+    if (isConnected) {
+      _connection = FrameConnection.disconnected;
+      _changed();
+    }
+  }
+
+  void _changed() {
+    if (!_disposed) notifyListeners();
+  }
+
+  static String _readText(Uint8List data, int start, int end) => utf8.decode(
+    data.sublist(start, end).takeWhile((byte) => byte != 0).toList(),
+  );
+
+  static DeviceRecognition _decodeRecognition(int status) => switch (status) {
+    0 => DeviceRecognition.stopped,
+    1 => DeviceRecognition.paused,
+    2 => DeviceRecognition.running,
+    _ => DeviceRecognition.unavailable,
+  };
+
+  Future<FramePosition> _readPosition(FrameLocation? requestedLocation) async {
+    final response = await _ble.request(_getLocation);
+    if (response.length != 14 || response[0] > 1 || response[9] > 1) {
+      throw const FormatException('设备位置长度或标志无效');
+    }
+    final data = ByteData.sublistView(response);
+    final offset = response[9] == 0
+        ? null
+        : Duration(seconds: data.getInt32(10, Endian.little));
+    if (response[0] == 0) return FramePosition(null, offset);
+    final latitude = data.getInt32(1, Endian.little) / 1e7;
+    final longitude = data.getInt32(5, Endian.little) / 1e7;
+    if (requestedLocation != null &&
+        (requestedLocation.latitude - latitude).abs() <= 2e-7 &&
+        (requestedLocation.longitude - longitude).abs() <= 2e-7) {
+      return FramePosition(requestedLocation, offset);
+    }
+    final label = FrameLocation.phone(
+      latitude,
+      longitude,
+      offset ?? Duration.zero,
+    );
+    return FramePosition(label, offset);
+  }
+
+  @override
+  Future<void> setLocation(FrameLocation? value) async {
+    if (!isConnected) throw FramePairingFailure.connectionFailed;
+    try {
+      if (value == null) {
+        await _ble.request(_clearLocation);
+      } else {
+        await _ble.request(
+          _setTimezone,
+          (ByteData(4)..setInt32(0, value.utcOffset.inSeconds, Endian.little))
+              .buffer
+              .asUint8List(),
+        );
+        await _ble.request(
+          _setLocation,
+          (ByteData(8)
+                ..setInt32(0, (value.latitude * 1e7).round(), Endian.little)
+                ..setInt32(4, (value.longitude * 1e7).round(), Endian.little))
+              .buffer
+              .asUint8List(),
+        );
+      }
+    } on AndroidDeviceFailure catch (error) {
+      _position = await _readPosition(location);
+      _changed();
+      throw error.status == 4
+          ? FrameWriteFailure.invalidLocation
+          : FrameWriteFailure.persistenceFailed;
+    }
+    _position = await _readPosition(value);
+    _changed();
+  }
+
+  Future<RecognitionPlan> _readPlan() async {
+    final response = await _ble.request(_getPlan);
+    if (response.length < 3 ||
+        response[0] > 1 ||
+        response[1] >= RecognitionScheduleMode.values.length ||
+        response[2] > _planLimit ||
+        response.length != 3 + response[2] * 4) {
+      throw const FormatException('设备计划长度或标志无效');
+    }
+    final data = ByteData.sublistView(response);
+    TimeOfDay timeAt(int offset) {
+      final minute = data.getUint16(offset, Endian.little);
+      if (minute >= Duration.minutesPerDay) {
+        throw const FormatException('设备计划时段无效');
+      }
+      return TimeOfDay(hour: minute ~/ 60, minute: minute % 60);
+    }
+
+    return RecognitionPlan(
+      enabled: response[0] == 1,
+      mode: RecognitionScheduleMode.values[response[1]],
+      windows: [
+        for (var offset = 3; offset < response.length; offset += 4)
+          RecognitionWindow(timeAt(offset), timeAt(offset + 2)),
+      ],
+    );
+  }
+
+  @override
+  Future<void> setRecognitionSchedule(Iterable<RecognitionWindow> windows) =>
+      _writePlan(_plan.copyWith(windows: windows));
+
+  @override
+  Future<void> setRecognitionScheduleMode(RecognitionScheduleMode mode) =>
+      _writePlan(_plan.copyWith(mode: mode));
+
+  @override
+  Future<void> setRecognitionStopped(bool stopped) =>
+      _writePlan(_plan.copyWith(enabled: !stopped));
+
+  Future<void> _writePlan(RecognitionPlan plan) async {
+    if (!isConnected) throw FramePairingFailure.connectionFailed;
+    if (plan.windows.length > _planLimit) throw FrameWriteFailure.planTooLong;
+    final data = ByteData(3 + plan.windows.length * 4)
+      ..setUint8(0, plan.enabled ? 1 : 0)
+      ..setUint8(1, plan.mode.index)
+      ..setUint8(2, plan.windows.length);
+    for (final (index, window) in plan.windows.indexed) {
+      data.setUint16(3 + index * 4, window.startMinute, Endian.little);
+      data.setUint16(5 + index * 4, window.endMinute, Endian.little);
+    }
+    try {
+      await _ble.request(_setPlan, data.buffer.asUint8List());
+    } on AndroidDeviceFailure catch (error) {
+      _plan = await _readPlan();
+      _changed();
+      throw error.status == 4
+          ? FrameWriteFailure.invalidPlan
+          : FrameWriteFailure.persistenceFailed;
+    }
+    _plan = await _readPlan();
+    final status = await _ble.request(_getStatus);
+    if (status.length != 12) throw const FormatException('设备状态长度无效');
+    _recognition = _decodeRecognition(status[0]);
+    _changed();
+  }
+
+  Future<void> _restoreLog(String address) async {
+    final store = _historyStore;
+    if (store == null) return;
+    try {
+      final saved = await store.readLog(address);
+      if (_boundAddress != address || _disposed) return;
+      log = projectHitLog(saved);
+      _changed();
+    } catch (error) {
+      debugPrint('ChirpBLE: cache read failed (${error.runtimeType})');
+    }
+  }
+
+  @override
+  Future<void> syncHistory() async {
+    final sync = _history;
+    if (!isConnected || sync == null) return;
+    if (_historyRequest case final active?) return active;
+    _syncInterrupted = false;
+    final request = _historyRequest = _syncHistory(sync, _revision);
+    _changed();
+    return request;
+  }
+
+  Future<void> _syncHistory(HitLogSynchronizer sync, int revision) async {
+    bool current() => isConnected && revision == _revision && !_disposed;
+    BigInt? visibleGeneration;
+    try {
+      await sync.sync(
+        sessionIsCurrent: current,
+        onPageCommitted: (generation) async {
+          if (visibleGeneration == generation) return;
+          visibleGeneration = generation;
+          await _restoreLog(sync.deviceId);
+        },
+      );
+      if (current()) _lastSynced = DateTime.now();
+    } catch (error) {
+      _syncInterrupted = true;
+      debugPrint('ChirpBLE: history sync interrupted (${error.runtimeType})');
+    } finally {
+      await _restoreLog(sync.deviceId);
+      _historyRequest = null;
+      _changed();
+    }
+  }
+
+  @override
+  void dispose() {
+    _disposed = true;
+    _ble.dispose();
+    super.dispose();
+  }
+}
+
+class _AndroidBlePairing extends FramePairingTransport {
+  const _AndroidBlePairing(this.frame);
+
+  final AndroidBleFrame frame;
+
+  @override
+  bool get needsConfirmationCode => true;
+
+  @override
+  PairingCandidate? fromCode(String value) => null;
+
+  @override
+  Future<List<PairingCandidate>> scan() => frame._ble.scan();
+
+  @override
+  Future<void> pair(PairingCandidate candidate) {
+    final code = candidate.confirmationCode;
+    if (code == null || !RegExp(r'^[0-9]{6}$').hasMatch(code)) {
+      throw FramePairingFailure.invalidConfirmationCode;
+    }
+    return frame._connect(candidate.id, confirmationCode: code);
+  }
+}

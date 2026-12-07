@@ -5,6 +5,7 @@ import 'package:flutter/material.dart';
 import 'package:flutter_localizations/flutter_localizations.dart';
 import 'package:shared_preferences/shared_preferences.dart';
 
+import 'android_ble_frame.dart';
 import 'demo_data.dart';
 import 'frame_controller.dart';
 import 'frame_location.dart';
@@ -72,18 +73,29 @@ Future<void> main() async {
         save: writeAndroidSavedLocation,
       );
     }
-    createFrame = _makeSimulatedFrameWithHitLog(
-      store,
-      initialUtcOffset: decodeSavedOffset(
-        locationPreference?.savedId ?? preferences?.getString(_locationKey),
-      ),
-      readPhoneLocation: switch ((kIsWeb, isAndroid, isOhos)) {
-        (true, _, _) => readWebPhoneLocation,
-        (_, true, _) => readAndroidPhoneLocation,
-        (_, _, true) => readOhosPhoneLocation,
-        _ => null,
-      },
+    const useAndroidBle =
+        kDebugMode && bool.fromEnvironment('CHIRP_ANDROID_BLE_PROBE');
+    final savedOffset = decodeSavedOffset(
+      locationPreference?.savedId ?? preferences?.getString(_locationKey),
     );
+    createFrame = isAndroid && useAndroidBle
+        ? ({required initiallyPaired, required savedLocation}) =>
+              AndroidBleFrame(
+                historyStore: store,
+                readPhoneLocation: readAndroidPhoneLocation,
+                savedLocation: savedLocation,
+                savedOffset: savedOffset,
+              )
+        : _makeSimulatedFrameWithHitLog(
+            store,
+            initialUtcOffset: savedOffset,
+            readPhoneLocation: switch ((kIsWeb, isAndroid, isOhos)) {
+              (true, _, _) => readWebPhoneLocation,
+              (_, true, _) => readAndroidPhoneLocation,
+              (_, _, true) => readOhosPhoneLocation,
+              _ => null,
+            },
+          );
   }
   runApp(
     ChirpCanvasApp(

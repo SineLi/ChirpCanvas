@@ -1,3 +1,5 @@
+import java.util.Base64
+
 plugins {
     id("com.android.application")
     id("kotlin-android")
@@ -31,6 +33,17 @@ android {
     }
 
     buildTypes {
+        debug {
+            // Use Flutter's actual Dart define so the real transport and isolated
+            // application ID always select the same debug build.
+            val bleDefine = Base64.getEncoder().encodeToString(
+                "CHIRP_ANDROID_BLE_PROBE=true".toByteArray(Charsets.UTF_8)
+            )
+            val defines = providers.gradleProperty("dart-defines").orNull.orEmpty().split(',')
+            if (bleDefine in defines) {
+                applicationIdSuffix = ".ble"
+            }
+        }
         release {
             // TODO: Add your own signing config for the release build.
             // Signing with the debug keys for now, so `flutter run --release` works.

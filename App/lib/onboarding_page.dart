@@ -607,6 +607,21 @@ class _DevicePairingPageState extends State<DevicePairingPage> {
     });
     widget.onBusyChanged?.call(true);
     try {
+      if (widget.transport.needsConfirmationCode) {
+        final code = await _requestConfirmationCode();
+        if (!mounted) return;
+        if (code == null) {
+          setState(() => _connecting = false);
+          widget.onBusyChanged?.call(false);
+          return;
+        }
+        candidate = PairingCandidate(
+          candidate.id,
+          candidate.name,
+          subtitle: candidate.subtitle,
+          confirmationCode: code,
+        );
+      }
       await widget.transport.pair(candidate);
     } catch (failure) {
       if (!mounted) return;
@@ -620,6 +635,45 @@ class _DevicePairingPageState extends State<DevicePairingPage> {
       return;
     }
     if (mounted) widget.onPaired?.call();
+  }
+
+  Future<String?> _requestConfirmationCode() {
+    var code = '';
+    return showDialog<String>(
+      context: context,
+      builder: (_) => StatefulBuilder(
+        builder: (dialogContext, setDialogState) => AlertDialog(
+          title: const Text('输入相框配对码'),
+          content: TextField(
+            autofocus: true,
+            obscureText: true,
+            keyboardType: TextInputType.number,
+            textInputAction: TextInputAction.done,
+            inputFormatters: [
+              FilteringTextInputFormatter.digitsOnly,
+              LengthLimitingTextInputFormatter(6),
+            ],
+            decoration: const InputDecoration(labelText: '六位配对码'),
+            onChanged: (value) => setDialogState(() => code = value),
+            onSubmitted: (value) {
+              if (value.length == 6) Navigator.pop(dialogContext, value);
+            },
+          ),
+          actions: [
+            TextButton(
+              onPressed: () => Navigator.pop(dialogContext),
+              child: const Text('取消'),
+            ),
+            FilledButton(
+              onPressed: code.length == 6
+                  ? () => Navigator.pop(dialogContext, code)
+                  : null,
+              child: const Text('配对'),
+            ),
+          ],
+        ),
+      ),
+    );
   }
 
   void _onCodeDetected(BarcodeCapture capture) {
@@ -717,7 +771,7 @@ class _DevicePairingPageState extends State<DevicePairingPage> {
 
   List<Widget> _buildPairingControls(ThemeData theme, {required bool useQr}) =>
       [
-        if (canScanFrameQr)
+        if (canScanFrameQr && !widget.transport.needsConfirmationCode)
           SegmentedButton<_PairingMethod>(
             segments: const [
               ButtonSegment(

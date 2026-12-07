@@ -12,8 +12,10 @@ enum FramePairingFailure implements Exception {
   bluetoothOff('请开启蓝牙后重新搜索。'),
   permissionDenied('请允许蓝牙权限后重试。'),
   noDevices('没有找到相框。请确认相框已通电、在附近并显示配对二维码。'),
+  noRadioDevices('没有找到相框。请确认相框已通电并在附近。'),
   boundElsewhere('此相框已与其他客户端配对。'),
   authorizationFailed('相框授权校验失败，请重新配对。'),
+  invalidConfirmationCode('相框未接受配对码，请核对六位数字后重试。'),
   connectionFailed('未能完成配对。请靠近相框后重试。'),
   unsupported(
     '当前浏览器无法使用 Web Bluetooth。请在 Android 或 Windows 的 Chrome 中通过 HTTPS 打开。',
@@ -24,16 +26,24 @@ enum FramePairingFailure implements Exception {
 }
 
 class PairingCandidate {
-  const PairingCandidate(this.id, this.name, {this.subtitle});
+  const PairingCandidate(
+    this.id,
+    this.name, {
+    this.subtitle,
+    this.confirmationCode,
+  });
 
   final String id;
   final String name;
   final String? subtitle;
+  final String? confirmationCode;
 }
 
 /// 首次引导与设置共用的配对接口。搜索和扫码应把同一相框交给同一个绑定操作。
 abstract class FramePairingTransport {
   const FramePairingTransport();
+
+  bool get needsConfirmationCode => false;
 
   /// 仅在独立预览中从点击直接打开浏览器选择器，展示名称后即结束。
   Future<String?> Function()? get previewBrowserChooser => null;
