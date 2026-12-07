@@ -4,7 +4,8 @@ import 'dart:typed_data';
 
 import 'package:flutter/material.dart';
 
-import 'android_ble_link.dart';
+import 'android_ble_wire.dart';
+import 'ble_link.dart';
 import 'detection.dart';
 import 'frame_controller.dart';
 import 'frame_location.dart';
@@ -14,9 +15,10 @@ import 'hit_log_protocol.dart';
 import 'hit_log_store.dart';
 import 'hit_log_sync.dart';
 
-/// Android debug controller for the first-board UART protocol.
-class AndroidBleFrame extends FrameController {
-  AndroidBleFrame({
+/// BLE debug controller for the first-board UART protocol.
+class BleFrame extends FrameController {
+  BleFrame({
+    required this.transport,
     required HitLogStore? historyStore,
     required this.readPhoneLocation,
     FrameLocation? savedLocation,
@@ -39,8 +41,9 @@ class AndroidBleFrame extends FrameController {
   static const _planLimit = 16;
 
   final HitLogStore? _historyStore;
-  late final _ble = AndroidBleLink(_onDisconnected);
-  late final _pairing = _AndroidBlePairing(this);
+  final BleGattTransport transport;
+  late final _ble = BleLink(transport, _onDisconnected);
+  late final _pairing = _BlePairing(this);
   FramePosition _position;
   RecognitionPlan _plan = RecognitionPlan();
   DeviceRecognition _recognition = DeviceRecognition.unavailable;
@@ -154,16 +157,7 @@ class AndroidBleFrame extends FrameController {
         }
         _boundAddress = address;
       }
-      await _ble.request(
-        _syncTime,
-        (ByteData(8)..setInt64(
-              0,
-              DateTime.now().toUtc().millisecondsSinceEpoch ~/ 1000,
-              Endian.little,
-            ))
-            .buffer
-            .asUint8List(),
-      );
+      await _ble.request(_syncTime, encodeBleUtc(DateTime.now()));
       final info = await _ble.request(_getDeviceInfo);
       if (info.length != 32) throw const FormatException('设备信息长度无效');
       final fields = ByteData.sublistView(info);
@@ -202,11 +196,11 @@ class AndroidBleFrame extends FrameController {
     } catch (error) {
       await _dropLink();
       final failure = switch (error) {
-        AndroidDeviceFailure(status: 2) =>
+        BleDeviceFailure(status: 2) =>
           confirmationCode == null || authorized
               ? FramePairingFailure.authorizationFailed
               : FramePairingFailure.invalidConfirmationCode,
-        AndroidDeviceFailure(status: 3) => FramePairingFailure.boundElsewhere,
+        BleDeviceFailure(status: 3) => FramePairingFailure.boundElsewhere,
         FramePairingFailure failure => failure,
         _ => FramePairingFailure.connectionFailed,
       };
@@ -302,7 +296,7 @@ class AndroidBleFrame extends FrameController {
               .asUint8List(),
         );
       }
-    } on AndroidDeviceFailure catch (error) {
+    } on BleDeviceFailure catch (error) {
       _position = await _readPosition(location);
       _changed();
       throw error.status == 4
@@ -366,7 +360,7 @@ class AndroidBleFrame extends FrameController {
     }
     try {
       await _ble.request(_setPlan, data.buffer.asUint8List());
-    } on AndroidDeviceFailure catch (error) {
+    } on BleDeviceFailure catch (error) {
       _plan = await _readPlan();
       _changed();
       throw error.status == 4
@@ -435,13 +429,16 @@ class AndroidBleFrame extends FrameController {
   }
 }
 
-class _AndroidBlePairing extends FramePairingTransport {
-  const _AndroidBlePairing(this.frame);
+class _BlePairing extends FramePairingTransport {
+  const _BlePairing(this.frame);
 
-  final AndroidBleFrame frame;
+  final BleFrame frame;
 
   @override
   bool get needsConfirmationCode => true;
+
+  @override
+  bool get usesDeviceChooser => frame.transport.usesDeviceChooser;
 
   @override
   PairingCandidate? fromCode(String value) => null;

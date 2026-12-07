@@ -1,14 +1,34 @@
+import 'dart:async';
+import 'dart:convert';
 import 'dart:js_interop';
+import 'dart:math';
+import 'dart:typed_data';
+
+import 'package:flutter/foundation.dart';
+import 'package:shared_preferences/shared_preferences.dart';
+
+import 'ble_link.dart';
+import 'frame_pairing.dart';
+
+const _serviceUuid = '0000fff0-0000-1000-8000-00805f9b34fb';
+const _notifyUuid = '0000fff1-0000-1000-8000-00805f9b34fb';
+const _writeUuid = '0000fff2-0000-1000-8000-00805f9b34fb';
 
 @JS('navigator.bluetooth')
 external _Bluetooth? get _bluetooth;
 
 extension type _Bluetooth(JSObject _) implements JSObject {
   external JSPromise<_Device> requestDevice(_Options options);
+  external JSPromise<JSArray<_Device>> getDevices();
+  @JS('getDevices')
+  external JSFunction? get getDevicesFunction;
 }
 
 extension type _Options._(JSObject _) implements JSObject {
-  external factory _Options({required JSArray<_DeviceFilter> filters});
+  external factory _Options({
+    required JSArray<_DeviceFilter> filters,
+    JSArray<JSString>? optionalServices,
+  });
 }
 
 extension type _DeviceFilter._(JSObject _) implements JSObject {
@@ -16,7 +36,29 @@ extension type _DeviceFilter._(JSObject _) implements JSObject {
 }
 
 extension type _Device(JSObject _) implements JSObject {
+  external String get id;
   external String? get name;
+  external _GattServer? get gatt;
+  external void addEventListener(String type, JSFunction listener);
+  external void removeEventListener(String type, JSFunction listener);
+}
+
+extension type _GattServer(JSObject _) implements JSObject {
+  external JSPromise<_GattServer> connect();
+  external void disconnect();
+  external JSPromise<_GattService> getPrimaryService(String uuid);
+}
+
+extension type _GattService(JSObject _) implements JSObject {
+  external JSPromise<_GattCharacteristic> getCharacteristic(String uuid);
+}
+
+extension type _GattCharacteristic(JSObject _) implements JSObject {
+  external JSDataView? get value;
+  external JSPromise<_GattCharacteristic> startNotifications();
+  external JSPromise<JSAny?> writeValueWithResponse(JSUint8Array bytes);
+  external void addEventListener(String type, JSFunction listener);
+  external void removeEventListener(String type, JSFunction listener);
 }
 
 extension type _NamedError(JSObject _) implements JSObject {
@@ -58,5 +100,216 @@ Future<String?> selectBrowserFrame() async {
       );
     }
     rethrow;
+  }
+}
+
+BleGattTransport createWebBleTransport(SharedPreferences? preferences) =>
+    _WebBleTransport(preferences);
+
+class _WebBleTransport extends BleGattTransport {
+  _WebBleTransport(this._preferences);
+
+  static const _ownerKey = 'web_ble_owner';
+  static const _addressKey = 'web_ble_device';
+  static const _connectionTimeout = Duration(seconds: 12);
+  static const _disconnected = 'gattserverdisconnected';
+  static const _valueChanged = 'characteristicvaluechanged';
+  static const _chunkSize = 20;
+
+  final SharedPreferences? _preferences;
+  final _events = StreamController<BleLinkEvent>.broadcast();
+  final _devices = <String, _Device>{};
+  _Device? _device;
+  _GattServer? _gatt;
+  _GattCharacteristic? _input;
+  _GattCharacteristic? _output;
+  JSFunction? _disconnectListener;
+  JSFunction? _notificationListener;
+  int _link = 0;
+
+  @override
+  bool get usesDeviceChooser => true;
+
+  @override
+  Stream<BleLinkEvent> get events => _events.stream;
+
+  @override
+  Future<List<PairingCandidate>> scan() async {
+    final bluetooth = _bluetooth;
+    if (bluetooth == null) throw FramePairingFailure.unsupported;
+    // Run requestDevice before any await so Chrome receives the click gesture.
+    try {
+      final device = await bluetooth
+          .requestDevice(
+            _Options(
+              filters: [
+                _DeviceFilter(namePrefix: 'E104-BT5005A'),
+                _DeviceFilter(namePrefix: 'ChirpCanvas'),
+              ].toJS,
+              optionalServices: [_serviceUuid.toJS].toJS,
+            ),
+          )
+          .toDart;
+      _devices[device.id] = device;
+      return [PairingCandidate(device.id, device.name ?? 'ChirpCanvas')];
+    } catch (error) {
+      if (_isError(error, 'NotFoundError')) return [];
+      if (_isError(error, 'SecurityError')) {
+        throw FramePairingFailure.unsupported;
+      }
+      if (_isError(error, 'NotAllowedError')) {
+        throw FramePairingFailure.permissionDenied;
+      }
+      throw FramePairingFailure.connectionFailed;
+    }
+  }
+
+  static bool _isError(Object error, String name) =>
+      error.toString().contains(name) || _errorName(error) == name;
+
+  @override
+  Future<Uint8List> owner() async {
+    final prefs = _preferences;
+    if (prefs == null) throw FramePairingFailure.connectionFailed;
+    final encoded = prefs.getString(_ownerKey);
+    if (encoded != null) {
+      final saved = base64Url.decode(encoded);
+      if (saved.length == 16 && saved.any((value) => value != 0)) return saved;
+      throw FramePairingFailure.authorizationFailed;
+    }
+    final random = Random.secure();
+    final created = Uint8List(16);
+    do {
+      for (var i = 0; i < created.length; i++) {
+        created[i] = random.nextInt(256);
+      }
+    } while (created.every((value) => value == 0));
+    if (!await prefs.setString(_ownerKey, base64Url.encode(created))) {
+      throw FramePairingFailure.connectionFailed;
+    }
+    return created;
+  }
+
+  @override
+  Future<String?> boundAddress() async => _preferences?.getString(_addressKey);
+
+  @override
+  Future<void> rememberAddress(String address) async {
+    if (await _preferences?.setString(_addressKey, address) != true) {
+      throw FramePairingFailure.connectionFailed;
+    }
+  }
+
+  Future<_Device> _findDevice(String address) async {
+    if (_devices[address] case final device?) return device;
+    final bluetooth = _bluetooth;
+    if (bluetooth == null) throw FramePairingFailure.unsupported;
+    if (bluetooth.getDevicesFunction != null) {
+      final permitted = await bluetooth.getDevices().toDart.timeout(
+        _connectionTimeout,
+      );
+      for (final device in permitted.toDart) {
+        if (device.id == address) return _devices[address] = device;
+      }
+    }
+    throw FramePairingFailure.noRadioDevices;
+  }
+
+  @override
+  Future<int> connect(String address) async {
+    final link = ++_link;
+    final device = await _findDevice(address);
+    if (link != _link) throw FramePairingFailure.connectionFailed;
+    final gatt = device.gatt;
+    if (gatt == null) throw FramePairingFailure.connectionFailed;
+    _device = device;
+    _gatt = gatt;
+    final onDisconnect = ((JSObject _) {
+      if (link != _link) return;
+      _clearConnection();
+      _events.add((link: link, bytes: null));
+    }).toJS;
+    _disconnectListener = onDisconnect;
+    device.addEventListener(_disconnected, onDisconnect);
+    try {
+      await _subscribe(gatt, link).timeout(_connectionTimeout);
+      _checkLink(link);
+      return link;
+    } catch (_) {
+      if (link == _link) await disconnect();
+      throw FramePairingFailure.connectionFailed;
+    }
+  }
+
+  Future<void> _subscribe(_GattServer gatt, int link) async {
+    await gatt.connect().toDart;
+    _checkLink(link);
+    final service = await gatt.getPrimaryService(_serviceUuid).toDart;
+    final input = await service.getCharacteristic(_notifyUuid).toDart;
+    final output = await service.getCharacteristic(_writeUuid).toDart;
+    _checkLink(link);
+    _input = input;
+    _output = output;
+    final onNotification = ((JSObject _) {
+      if (link != _link) return;
+      try {
+        final data = input.value?.toDart;
+        if (data != null) {
+          final bytes = Uint8List.sublistView(data);
+          debugPrint('ChirpBLE Web FFF1 notify ${bytes.length} bytes');
+          _events.add((link: link, bytes: bytes));
+        }
+      } catch (error) {
+        debugPrint('ChirpBLE Web FFF1 notification error: ${error.runtimeType}');
+      }
+    }).toJS;
+    _notificationListener = onNotification;
+    input.addEventListener(_valueChanged, onNotification);
+    await input.startNotifications().toDart;
+  }
+
+  void _checkLink(int link) {
+    if (link != _link || _gatt == null) {
+      throw FramePairingFailure.connectionFailed;
+    }
+  }
+
+  @override
+  Future<void> write(Uint8List bytes) async {
+    final link = _link;
+    final output = _output;
+    if (output == null) throw FramePairingFailure.connectionFailed;
+    for (var offset = 0; offset < bytes.length; offset += _chunkSize) {
+      _checkLink(link);
+      final chunk = bytes.sublist(
+        offset,
+        min(offset + _chunkSize, bytes.length),
+      );
+      await output.writeValueWithResponse(chunk.toJS).toDart;
+      debugPrint('ChirpBLE Web FFF2 wrote ${chunk.length} bytes');
+    }
+  }
+
+  @override
+  Future<void> disconnect() async {
+    final gatt = _gatt;
+    _clearConnection();
+    gatt?.disconnect();
+  }
+
+  void _clearConnection() {
+    _link++;
+    if (_disconnectListener case final listener?) {
+      _device?.removeEventListener(_disconnected, listener);
+    }
+    if (_notificationListener case final listener?) {
+      _input?.removeEventListener(_valueChanged, listener);
+    }
+    _disconnectListener = null;
+    _notificationListener = null;
+    _device = null;
+    _gatt = null;
+    _input = null;
+    _output = null;
   }
 }

@@ -1,24 +1,36 @@
 import 'dart:async';
 
 import 'package:flutter/foundation.dart';
-import 'package:flutter/services.dart';
 
 import 'android_ble_wire.dart';
 import 'frame_pairing.dart';
 
-class AndroidBleLink {
-  AndroidBleLink(this.onDisconnected) {
-    _subscription = _events.receiveBroadcastStream().listen(
+typedef BleLinkEvent = ({int link, Uint8List? bytes});
+
+abstract class BleGattTransport {
+  bool get usesDeviceChooser => false;
+  Stream<BleLinkEvent> get events;
+  Future<List<PairingCandidate>> scan();
+  Future<Uint8List> owner();
+  Future<String?> boundAddress();
+  Future<void> rememberAddress(String address);
+  Future<int> connect(String address);
+  Future<void> disconnect();
+  Future<void> write(Uint8List bytes);
+}
+
+class BleLink {
+  BleLink(this.transport, this.onDisconnected) {
+    _subscription = transport.events.listen(
       _onEvent,
       onError: (Object _) => _release(),
     );
   }
 
-  static const _methods = MethodChannel('chirpcanvas/android_ble');
-  static const _events = EventChannel('chirpcanvas/android_ble_events');
+  final BleGattTransport transport;
   final VoidCallback onDisconnected;
   final _decoder = BleSerialFrameDecoder();
-  late final StreamSubscription<dynamic> _subscription;
+  late final StreamSubscription<BleLinkEvent> _subscription;
   Future<void> _queue = Future<void>.value();
   ({int sequence, Completer<Uint8List> reply})? _flight;
   int _sequence = 0;
@@ -28,56 +40,35 @@ class AndroidBleLink {
 
   bool get isConnected => _linkId != null;
 
-  Future<List<PairingCandidate>> scan() async {
-    try {
-      final devices = await _methods.invokeListMethod<Map<Object?, Object?>>(
-        'scan',
-      );
-      if (devices == null || devices.isEmpty) {
-        throw FramePairingFailure.noRadioDevices;
-      }
-      return [
-        for (final device in devices)
-          if (device case {
-            'address': final String address,
-            'name': final String name,
-          })
-            PairingCandidate(address, name, subtitle: address),
-      ];
-    } on PlatformException catch (error) {
-      throw _pairingFailure(error);
-    }
-  }
+  Future<List<PairingCandidate>> scan() => transport.scan();
 
   Future<Uint8List> owner() async {
-    final owner = await _methods.invokeMethod<Uint8List>('owner');
-    if (owner == null || owner.length != 16) {
+    final owner = await transport.owner();
+    if (owner.length != 16) {
       throw FramePairingFailure.connectionFailed;
     }
     return owner;
   }
 
-  Future<String?> boundAddress() =>
-      _methods.invokeMethod<String>('boundAddress');
+  Future<String?> boundAddress() => transport.boundAddress();
 
   Future<void> rememberAddress(String address) =>
-      _methods.invokeMethod<void>('rememberAddress', address);
+      transport.rememberAddress(address);
 
   Future<void> connect(String address) async {
-    try {
-      if (isConnected) await disconnect();
-      final link = await _methods.invokeMethod<int>('connect', address);
-      if (_disposed || link == null) throw FramePairingFailure.connectionFailed;
-      _decoder.reset();
-      _linkId = link;
-    } on PlatformException catch (error) {
-      throw _pairingFailure(error);
+    if (isConnected) await disconnect();
+    final link = await transport.connect(address);
+    if (_disposed) {
+      await transport.disconnect();
+      throw FramePairingFailure.connectionFailed;
     }
+    _decoder.reset();
+    _linkId = link;
   }
 
   Future<void> disconnect() async {
     _release();
-    await _methods.invokeMethod<void>('disconnect');
+    await transport.disconnect();
   }
 
   Future<Uint8List> request(int type, [Uint8List? body]) async {
@@ -90,7 +81,7 @@ class AndroidBleLink {
       if (body != null) ...body,
     ]);
     final reply = await exchange(request);
-    if (reply[3] != 0) throw AndroidDeviceFailure(reply[3]);
+    if (reply[3] != 0) throw BleDeviceFailure(reply[3]);
     return Uint8List.sublistView(reply, 4);
   }
 
@@ -113,7 +104,7 @@ class AndroidBleLink {
     try {
       final results = await Future.wait<Uint8List?>([
         ack.future.timeout(const Duration(seconds: 10)),
-        _methods.invokeMethod<void>('write', serialized).then((_) => null),
+        transport.write(serialized).then((_) => null),
       ], eagerError: true);
       if (_linkId != session) throw FramePairingFailure.connectionFailed;
       final response = results.first!;
@@ -128,12 +119,13 @@ class AndroidBleLink {
         'ChirpBLE response request=$id type=${response[2]} status=${response[3]}',
       );
       return response;
-    } catch (_) {
+    } catch (error) {
+      debugPrint('ChirpBLE exchange failed: ${error.runtimeType}');
       if (_linkId == session) {
         // Any partially transmitted request must end with this link.
         try {
           await disconnect();
-        } on PlatformException {
+        } catch (_) {
           // The failed exchange remains the caller's error.
         }
       }
@@ -143,22 +135,19 @@ class AndroidBleLink {
     }
   }
 
-  void _onEvent(Object? event) {
-    if (event case [
-      final int link,
-      final Object? payload,
-    ] when link == _linkId) {
-      if (payload == null) {
-        _release();
-      } else if (payload is Uint8List) {
-        for (final frame in _decoder.add(payload)) {
-          final flight = _flight;
-          if (flight != null &&
-              frame.sequence == flight.sequence &&
-              !flight.reply.isCompleted) {
-            flight.reply.complete(frame.message);
-          }
-        }
+  void _onEvent(BleLinkEvent event) {
+    if (event.link != _linkId) return;
+    final bytes = event.bytes;
+    if (bytes == null) {
+      _release();
+      return;
+    }
+    for (final frame in _decoder.add(bytes)) {
+      final flight = _flight;
+      if (flight != null &&
+          frame.sequence == flight.sequence &&
+          !flight.reply.isCompleted) {
+        flight.reply.complete(frame.message);
       }
     }
   }
@@ -179,18 +168,10 @@ class AndroidBleLink {
     unawaited(_subscription.cancel());
     unawaited(disconnect().catchError((Object _) {}));
   }
-
-  static FramePairingFailure _pairingFailure(PlatformException error) =>
-      switch (error.code) {
-        'permissionDenied' => FramePairingFailure.permissionDenied,
-        'bluetoothOff' => FramePairingFailure.bluetoothOff,
-        'notFound' => FramePairingFailure.noRadioDevices,
-        _ => FramePairingFailure.connectionFailed,
-      };
 }
 
-class AndroidDeviceFailure implements Exception {
-  const AndroidDeviceFailure(this.status);
+class BleDeviceFailure implements Exception {
+  const BleDeviceFailure(this.status);
 
   final int status;
 }

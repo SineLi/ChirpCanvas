@@ -4,6 +4,13 @@ import 'package:chirpcanvas/android_ble_wire.dart';
 import 'package:flutter_test/flutter_test.dart';
 
 void main() {
+  test('encodes UTC as two little-endian words on native and Web', () {
+    final rollover = DateTime.fromMillisecondsSinceEpoch(4294967297000);
+    expect(encodeBleUtc(rollover), [1, 0, 0, 0, 1, 0, 0, 0]);
+    final beforeEpoch = DateTime.fromMillisecondsSinceEpoch(-1000);
+    expect(encodeBleUtc(beforeEpoch), List<int>.filled(8, 255));
+  });
+
   final message = Uint8List.fromList([1, 0, 2, 0]);
   final frame = BleSerialFrame(0x1234, message);
   final fixture = Uint8List.fromList([

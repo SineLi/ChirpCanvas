@@ -1,5 +1,16 @@
 import 'dart:typed_data';
 
+Uint8List encodeBleUtc(DateTime time) {
+  final seconds = time.millisecondsSinceEpoch ~/ 1000;
+  const word = 0x100000000;
+  final low = seconds % word;
+  // Dart's JavaScript runtime does not implement ByteData.setInt64.
+  final body = ByteData(8)
+    ..setUint32(0, low, Endian.little)
+    ..setInt32(4, (seconds - low) ~/ word, Endian.little);
+  return body.buffer.asUint8List();
+}
+
 class BleSerialFrame {
   const BleSerialFrame(this.sequence, this.message);
 
