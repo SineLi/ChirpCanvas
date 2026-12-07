@@ -1,6 +1,7 @@
 #!/bin/sh
 # Install as /etc/init.d/S99zzchirpcanvas on the first-board diagnostic image.
 set -eu
+umask 077
 
 base=/var/lib/chirpcanvas-first-board
 kit=/tmp/chirpdiag
@@ -38,6 +39,18 @@ start() {
 
     stock=/oem/usr/ko/rknpu.ko
     compatible=$kit/rknpu098.ko
+    # S21appinit starts RkLunch asynchronously. Its stock driver may load
+    # after this init script has already mounted the diagnostic volume.
+    attempts=0
+    while [ ! -r /sys/module/rknpu/version ]; do
+        if [ "$attempts" -ge 30 ]; then
+            echo "BSP did not load the stock RKNPU driver" >&2
+            return 1
+        fi
+        sleep 1
+        attempts=$((attempts + 1))
+    done
+    if [ "$attempts" -gt 0 ]; then echo "BSP RKNPU ready after ${attempts}s"; fi
     test "$(uname -r)" = 5.10.160
     test "$(awk '/^CmaTotal:/ { print $2 }' /proc/meminfo)" = 36864
     test "$(sha256sum "$stock" | cut -d' ' -f1)" = cdfd1efdad4894c4921e350a9bb26f60c0be2487fe2037294512eb28f5eb7b52
@@ -59,11 +72,6 @@ start() {
 
     set --
     if [ -f "$base/enable-fixture" ]; then set -- --fixture; fi
-    (
-        umask 077
-        printf 'BOOT_ID %s\n' "$(cat /proc/sys/kernel/random/boot_id)"
-        cat "$base/version"
-    ) >> "$log"
     export LD_LIBRARY_PATH="$kit"
     start-stop-daemon -S -b -m -p "$pid" -x /bin/sh -- -c \
         'exec "$1/service" "$1/state" "$2/model.rknn" ${4:+"$4"} >>"$3" 2>&1' \
@@ -71,7 +79,13 @@ start() {
 }
 
 case "${1:-}" in
-    start) start ;;
+    start)
+        {
+            printf 'BOOT_ID %s\n' "$(cat /proc/sys/kernel/random/boot_id)"
+            cat "$base/version"
+            start
+        } >> "$log" 2>&1
+        ;;
     stop)
         if [ -r "$pid" ] && [ "$(readlink "/proc/$(cat "$pid")/exe" || true)" = "$base/service" ]; then
             start-stop-daemon -K -p "$pid" -x "$base/service"
