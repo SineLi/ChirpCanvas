@@ -1,12 +1,15 @@
 #include "board_capture.hpp"
 
 #include <cerrno>
+#include <chrono>
 #include <climits>
+#include <cstdio>
 #include <cstring>
 #include <fcntl.h>
 #include <poll.h>
 #include <sound/asound.h>
 #include <sys/ioctl.h>
+#include <sys/resource.h>
 #include <time.h>
 #include <unistd.h>
 
@@ -45,7 +48,7 @@ BoardCapture::~BoardCapture() {
     if (fd_ >= 0) close(fd_);
 }
 
-bool BoardCapture::open(const char* device) {
+bool BoardCapture::open(const char* device, bool start) {
     if (fd_ >= 0) return false;
     fd_ = ::open(device, O_RDWR | O_CLOEXEC | O_NONBLOCK);
     if (fd_ < 0) return false;
@@ -68,7 +71,9 @@ bool BoardCapture::open(const char* device) {
             buffer_frames_ = frames;
             break;
         }
-        if (errno != EINVAL && errno != ENOMEM) return false;
+        const auto error = errno;
+        std::fprintf(stderr, "CAPTURE buffer_frames=%u rejected errno=%d\n", frames, error);
+        if (error != EINVAL && error != ENOMEM) return false;
     }
     if (buffer_frames_ == 0) return false;
 
@@ -79,7 +84,7 @@ bool BoardCapture::open(const char* device) {
     software.xfer_align = 1;
     software.boundary = buffer_frames_;
     while (software.boundary <= LONG_MAX / 2 - buffer_frames_) software.boundary *= 2;
-    return ioctl(fd_, SNDRV_PCM_IOCTL_SW_PARAMS, &software) == 0 && restart();
+    return ioctl(fd_, SNDRV_PCM_IOCTL_SW_PARAMS, &software) == 0 && (!start || restart());
 }
 
 bool BoardCapture::restart() {
@@ -126,6 +131,76 @@ BoardCapture::Result BoardCapture::read(Period& period) {
         period.pcm[i] = static_cast<std::int32_t>(pcm[i * kChannels]) * 256;
     }
     return Result::Data;
+}
+
+BoardCapturePump::~BoardCapturePump() {
+    stop_ = true;
+    if (thread_.joinable()) thread_.join();
+}
+
+bool BoardCapturePump::start() {
+    if (!device_.restart()) return false;
+    thread_ = std::thread(&BoardCapturePump::run, this);
+    return true;
+}
+
+BoardCapture::Result BoardCapturePump::next(BoardCapture::Period& period, Status& status) {
+    std::unique_lock<std::mutex> lock(mutex_);
+    changed_.wait_for(lock, std::chrono::milliseconds(10), [&] {
+        return count_ != 0 || failed_ || status_.gap;
+    });
+    status = status_;
+    status_.gap = false;
+    if (failed_) return BoardCapture::Result::Error;
+    if (count_ == 0) return BoardCapture::Result::Waiting;
+    period = queue_[next_read_];
+    next_read_ = (next_read_ + 1) % queue_.size();
+    --count_;
+    return BoardCapture::Result::Data;
+}
+
+void BoardCapturePump::run() {
+    // Under Linux this applies to the calling thread. Inference, BLE and
+    // refresh keep their scheduling policy while capture drains the DMA.
+    if (setpriority(PRIO_PROCESS, 0, -8) != 0) std::perror("CAPTURE thread priority");
+    else std::puts("CAPTURE thread nice=-8");
+    auto last = monotonic_ms();
+    while (!stop_) {
+        BoardCapture::Period period;
+        const auto result = device_.read(period);
+        if (result == BoardCapture::Result::Waiting) continue;
+        if (result == BoardCapture::Result::Data) {
+            last = monotonic_ms();
+            {
+                std::lock_guard<std::mutex> lock(mutex_);
+                if (count_ == queue_.size()) {
+                    status_.queue_drops += static_cast<unsigned>(count_);
+                    status_.gap = true;
+                    count_ = 0;
+                }
+                queue_[(next_read_ + count_) % queue_.size()] = period;
+                ++count_;
+            }
+            changed_.notify_one();
+            continue;
+        }
+        const bool recovered = result == BoardCapture::Result::Overrun && device_.restart();
+        unsigned overruns = 0;
+        {
+            std::lock_guard<std::mutex> lock(mutex_);
+            if (result == BoardCapture::Result::Overrun) ++status_.overruns;
+            overruns = status_.overruns;
+            count_ = 0;
+            status_.gap = true;
+            failed_ = !recovered;
+        }
+        changed_.notify_one();
+        if (!recovered) return;
+        if (overruns <= 8 || overruns % 32 == 0) {
+            std::printf("CAPTURE overrun count=%u gap_ms=%llu buffer_frames=%u\n", overruns,
+                        static_cast<unsigned long long>(monotonic_ms() - last), device_.buffer_frames());
+        }
+    }
 }
 
 }  // namespace chirp

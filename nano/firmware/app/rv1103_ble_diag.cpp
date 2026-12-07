@@ -41,7 +41,7 @@ constexpr unsigned kLinkLine = 2;  // GPIO1_A2, low when E104 connects.
 constexpr std::size_t kCodeLength = 6;
 constexpr std::uint16_t kFixtureRulesVersion = UINT16_MAX;
 #if defined(CHIRP_RV1103_RESIDENT)
-constexpr char kVersion[] = "panel-d2";
+constexpr char kVersion[] = "panel-d4";
 constexpr std::uint16_t kResidentRulesVersion = 1;
 
 struct ResidentOptions {
@@ -187,11 +187,10 @@ struct BoardService {
     DeviceSession& session;
 #if defined(CHIRP_RV1103_RESIDENT)
     DeviceRuntime& runtime;
-    BoardCapture& capture;
+    BoardCapturePump& capture;
     int reset_fd;
     BoardPanel* panel;
     MonotonicMs last_pcm = monotonic_ms();
-    unsigned overruns = 0;
     MonotonicMs next_stats = last_pcm + 30000;
     bool last_pressed = false;
     std::optional<RefreshRequest> refresh_request{};
@@ -231,7 +230,8 @@ struct BoardService {
     bool tick() {
 #if defined(CHIRP_RV1103_RESIDENT)
         BoardCapture::Period period;
-        const auto result = capture.read(period);
+        BoardCapturePump::Status capture_status;
+        const auto result = capture.next(period, capture_status);
         const auto now = monotonic_ms();
         if (panel) {
             if (const auto done = panel->collect()) runtime.refresh_complete(now, *done);
@@ -247,17 +247,10 @@ struct BoardService {
             last_pressed = pressed;
         }
         runtime.feed_reset_button(now, pressed);
+        if (capture_status.gap) runtime.audio_gap();
         if (result == BoardCapture::Result::Data) {
             runtime.push_audio(period.pcm.data(), period.frames, period.end_ms);
             last_pcm = now;
-        } else if (result == BoardCapture::Result::Overrun) {
-            ++overruns;
-            if (overruns <= 8 || overruns % 32 == 0) {
-                std::printf("CAPTURE overrun count=%u gap_ms=%llu buffer_frames=%u\n", overruns,
-                            static_cast<unsigned long long>(now - last_pcm), capture.buffer_frames());
-            }
-            runtime.audio_gap();
-            if (!capture.restart()) return false;
         } else if (result == BoardCapture::Result::Error || now - last_pcm >= 1000) {
             return false;
         }
@@ -265,14 +258,15 @@ struct BoardService {
             const auto stats = runtime.stats();
             const auto io = runtime.log_stats();
             std::printf("CAPTURE submitted=%llu processed=%llu busy=%llu discarded=%llu errors=%llu "
-                        "hits=%llu rejected=%llu overruns=%u write_errors=%llu max_ms=%llu\n",
+                        "hits=%llu rejected=%llu overruns=%u queue_drops=%u write_errors=%llu max_ms=%llu\n",
                         static_cast<unsigned long long>(stats.submitted),
                         static_cast<unsigned long long>(stats.processed),
                         static_cast<unsigned long long>(stats.skipped_busy),
                         static_cast<unsigned long long>(stats.discarded),
                         static_cast<unsigned long long>(stats.inference_errors),
                         static_cast<unsigned long long>(stats.accepted_hits),
-                        static_cast<unsigned long long>(stats.rejected_hits), overruns,
+                        static_cast<unsigned long long>(stats.rejected_hits), capture_status.overruns,
+                        capture_status.queue_drops,
                         static_cast<unsigned long long>(io.write_failures),
                         static_cast<unsigned long long>(stats.max_window_latency_ms));
             next_stats = now + 30000;
@@ -440,6 +434,13 @@ int main(int argc, char** argv) {
 
     const std::string dir(argv[1]);
 #if defined(CHIRP_RV1103_RESIDENT)
+    // Reserve the ALSA DMA buffer before the model takes most of CMA. Start
+    // sampling only when the consumer is ready to drain the capture device.
+    BoardCapture capture;
+    if (!capture.open("/dev/snd/pcmC0D0c", false)) {
+        std::perror("Could not configure resident capture");
+        return 1;
+    }
     auto inference = create_rknn_worker();
     InferenceArtifacts artifacts;
     artifacts.model_path = argv[2];
@@ -474,7 +475,6 @@ int main(int argc, char** argv) {
     FactoryResetService reset(config, core, binding);
     DeviceSession session(binding, core, reset, "ChirpCanvas", kVersion);
 #if defined(CHIRP_RV1103_RESIDENT)
-    BoardCapture capture;
     std::array<AssetInfo, kSpeciesCount> assets{};
     for (const auto& species : kSpeciesCatalog) assets[species.id] = species.asset;
     static_assert(kModelOutputs == kSpeciesCount);
@@ -499,13 +499,14 @@ int main(int argc, char** argv) {
                 rtc.validity == TimeValidity::Valid, static_cast<long long>(rtc.utc),
                 options.threshold_q, options.threshold_logit, static_cast<unsigned>(format.hop_ms),
                 static_cast<unsigned>(format.rules_version));
-    if (!runtime->start(monotonic_ms(), assets, rtc) || !capture.open("/dev/snd/pcmC0D0c")) {
+    auto pump = std::make_unique<BoardCapturePump>(capture);
+    if (!runtime->start(monotonic_ms(), assets, rtc) || !pump->start()) {
         std::perror("Could not start resident capture");
         return 1;
     }
     std::printf("CAPTURE ready period_frames=%zu buffer_frames=%u\n",
                 BoardCapture::kPeriodFrames, capture.buffer_frames());
-    BoardService service{core, session, *runtime, capture, reset_button.value, panel.get()};
+    BoardService service{core, session, *runtime, *pump, reset_button.value, panel.get()};
 #else
     core.boot(monotonic_ms(), {});
     if (!reset.run_pending_reset(monotonic_ms())) return 1;

@@ -2,6 +2,8 @@
 
 #include "chirp/device_runtime.hpp"
 
+#include <atomic>
+
 namespace chirp {
 
 // Development-board ALSA kernel ABI. The final microphone/codec may use a
@@ -22,7 +24,7 @@ public:
     BoardCapture(const BoardCapture&) = delete;
     BoardCapture& operator=(const BoardCapture&) = delete;
 
-    bool open(const char* device);
+    bool open(const char* device, bool start = true);
     bool restart();
     Result read(Period& period);
     unsigned buffer_frames() const { return buffer_frames_; }
@@ -30,6 +32,34 @@ public:
 private:
     int fd_ = -1;
     unsigned buffer_frames_ = 0;
+};
+
+class BoardCapturePump {
+public:
+    struct Status {
+        unsigned overruns = 0;
+        unsigned queue_drops = 0;
+        bool gap = false;
+    };
+
+    explicit BoardCapturePump(BoardCapture& device) : device_(device) {}
+    ~BoardCapturePump();
+    bool start();
+    BoardCapture::Result next(BoardCapture::Period& period, Status& status);
+
+private:
+    static constexpr std::size_t kQueuePeriods = 24;
+    void run();
+    BoardCapture& device_;
+    std::array<BoardCapture::Period, kQueuePeriods> queue_{};
+    std::size_t next_read_ = 0;
+    std::size_t count_ = 0;
+    Status status_{};
+    bool failed_ = false;
+    std::atomic<bool> stop_{false};
+    std::mutex mutex_;
+    std::condition_variable changed_;
+    std::thread thread_;
 };
 
 MonotonicMs monotonic_ms();
