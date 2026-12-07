@@ -14,9 +14,10 @@ bool changes_capture_epoch(MsgType type) {
 }  // namespace
 
 DeviceRuntime::DeviceRuntime(DeviceCore& core, FactoryResetService& reset, DeviceSession& session,
-                             InferenceWorker& inference, ConfirmDetections confirm)
+                             InferenceWorker& inference, ConfirmDetections confirm, bool require_binding)
     : core_(core), reset_(reset), session_(session), inference_(inference),
-      confirm_(std::move(confirm)), hop_samples_(core.hit_log_format().hop_ms * kAudioSamplesPerMs) {}
+      confirm_(std::move(confirm)), hop_samples_(core.hit_log_format().hop_ms * kAudioSamplesPerMs),
+      require_binding_(require_binding) {}
 
 DeviceRuntime::~DeviceRuntime() { stop(); }
 
@@ -67,6 +68,7 @@ bool DeviceRuntime::advance(MonotonicMs now) {
 
 void DeviceRuntime::update_recognition() {
     const bool allowed = worker_.joinable() && !reset_.reset_pending() &&
+                         (!require_binding_ || session_.bound()) &&
                          core_.recognition_plan_state() == RecognitionState::Running;
     if (allowed == capturing_) return;
     capturing_ = allowed;

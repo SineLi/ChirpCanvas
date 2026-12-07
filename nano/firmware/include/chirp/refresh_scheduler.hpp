@@ -6,12 +6,13 @@
 namespace chirp {
 enum class RefreshPurpose { ClockRegion, Scene };
 enum RefreshReason : std::uint8_t {
-    Initial = 1, ClockChanged = 2, SceneChanged = 4, BackgroundChanged = 8, Recovery = 16
+    Initial = 1, ClockChanged = 2, SceneChanged = 4, BackgroundChanged = 8, Recovery = 16, DisplayChanged = 32
 };
 struct ViewRevision {
     std::uint64_t clock = 0;
     std::uint64_t scene = 0;
     std::uint64_t background = 0;
+    std::uint64_t display = 0;
 };
 struct RefreshRequest {
     RefreshPurpose purpose = RefreshPurpose::Scene;

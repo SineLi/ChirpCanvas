@@ -3,7 +3,7 @@
 set -eu
 umask 077
 
-base=/var/lib/chirpcanvas-first-board
+base=${CHIRP_RESIDENT_BASE:-/var/lib/chirpcanvas-first-board}
 kit=/tmp/chirpdiag
 pid=/run/chirpcanvas-first-board.pid
 log=/run/chirpcanvas-first-board.log
@@ -70,12 +70,17 @@ start() {
     test -r "$kit/model.rknn"
     test -r "$kit/librknnmrt.so"
 
-    set --
-    if [ -f "$base/enable-fixture" ]; then set -- --fixture; fi
+    set -- "$base/service" "$base/state" "$kit/model.rknn"
+    if [ -f "$base/enable-fixture" ]; then set -- "$@" --fixture; fi
+    if [ -f "$base/threshold-logit" ]; then
+        set -- "$@" --threshold-logit "$(cat "$base/threshold-logit")"
+    fi
+    if [ -d "$base/panel" ]; then
+        set -- "$@" --panel-assets "$base/panel" --ble-address "$(cat "$base/ble-address")"
+    fi
     export LD_LIBRARY_PATH="$kit"
     start-stop-daemon -S -b -m -p "$pid" -x /bin/sh -- -c \
-        'exec "$1/service" "$1/state" "$2/model.rknn" ${4:+"$4"} >>"$3" 2>&1' \
-        sh "$base" "$kit" "$log" "$@"
+        'log=$1; shift; exec "$@" >>"$log" 2>&1' sh "$log" "$@"
 }
 
 case "${1:-}" in

@@ -13,6 +13,7 @@ std::optional<RefreshRequest> RefreshScheduler::next(MonotonicMs now, ViewRevisi
         if (desired.clock != displayed_.clock && now - last_clock_ms_ >= kClockPeriodMs) request.reasons |= ClockChanged;
         if (desired.scene != displayed_.scene && now - last_scene_ms_ >= kScenePeriodMs) request.reasons |= SceneChanged;
         if (desired.background != displayed_.background) request.reasons |= BackgroundChanged;
+        if (desired.display != displayed_.display) request.reasons |= DisplayChanged;
     }
     if (request.reasons == 0) return std::nullopt;
     request.purpose = request.reasons == ClockChanged ? RefreshPurpose::ClockRegion : RefreshPurpose::Scene;
@@ -33,6 +34,7 @@ bool RefreshScheduler::complete(MonotonicMs now, bool success) noexcept {
     }
     retry_ = false;
     displayed_.clock = in_flight_.view.clock;
+    displayed_.display = in_flight_.view.display;
     last_clock_ms_ = now;
     if (in_flight_.purpose == RefreshPurpose::Scene) {
         displayed_.scene = in_flight_.view.scene;

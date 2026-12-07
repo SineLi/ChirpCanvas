@@ -5,6 +5,7 @@
 
 #if defined(CHIRP_RV1103_RESIDENT)
 #include "board_capture.hpp"
+#include "board_panel.hpp"
 #include "board_rtc.hpp"
 #include "species_catalog.hpp"
 #endif
@@ -13,8 +14,10 @@
 #include <array>
 #include <cerrno>
 #include <chrono>
+#include <cmath>
 #include <csignal>
 #include <cstdio>
+#include <cstdlib>
 #include <fstream>
 #include <random>
 #include <string>
@@ -38,8 +41,51 @@ constexpr unsigned kLinkLine = 2;  // GPIO1_A2, low when E104 connects.
 constexpr std::size_t kCodeLength = 6;
 constexpr std::uint16_t kFixtureRulesVersion = UINT16_MAX;
 #if defined(CHIRP_RV1103_RESIDENT)
-constexpr char kVersion[] = "resident-d1";
+constexpr char kVersion[] = "panel-d1";
 constexpr std::uint16_t kResidentRulesVersion = 1;
+
+struct ResidentOptions {
+    bool fixture = false;
+    std::string panel_assets;
+    std::string ble_address;
+    double threshold_logit = 0;
+    int threshold_q = kOutputZeroPoint;
+};
+
+bool valid_ble_address(std::string_view address) {
+    if (address.size() != 17) return false;
+    constexpr std::string_view hex = "0123456789abcdefABCDEF";
+    for (std::size_t i = 0; i < address.size(); ++i) {
+        if (i % 3 == 2 ? address[i] != ':' : hex.find(address[i]) == hex.npos) return false;
+    }
+    return true;
+}
+
+bool read_options(int argc, char** argv, ResidentOptions& options) {
+    for (int index = 3; index < argc; ++index) {
+        const std::string_view option(argv[index]);
+        if (option == "--fixture") {
+            options.fixture = true;
+            continue;
+        }
+        if (index + 1 >= argc) return false;
+        const auto* value = argv[++index];
+        if (option == "--panel-assets") {
+            options.panel_assets = value;
+        } else if (option == "--ble-address") {
+            options.ble_address = value;
+        } else if (option == "--threshold-logit") {
+            char* end = nullptr;
+            options.threshold_logit = std::strtod(value, &end);
+            const auto q = kOutputZeroPoint + std::ceil(options.threshold_logit / kOutputScale);
+            if (end == value || *end || !std::isfinite(q) || q < INT8_MIN || q > INT8_MAX) return false;
+            options.threshold_q = static_cast<int>(q);
+        } else {
+            return false;
+        }
+    }
+    return options.panel_assets.empty() ? options.ble_address.empty() : valid_ble_address(options.ble_address);
+}
 #else
 constexpr char kVersion[] = "ble-d1";
 #endif
@@ -143,15 +189,39 @@ struct BoardService {
     DeviceRuntime& runtime;
     BoardCapture& capture;
     int reset_fd;
+    BoardPanel* panel;
     MonotonicMs last_pcm = monotonic_ms();
     unsigned overruns = 0;
     MonotonicMs next_stats = last_pcm + 30000;
     bool last_pressed = false;
+    std::optional<RefreshRequest> refresh_request{};
+
+    void refresh(bool bound, std::string_view code) {
+        if (!refresh_request) return;
+        PanelSnapshot view;
+        view.bound = bound;
+        std::copy_n(code.begin(), kCodeLength, view.code.begin());
+        view.period = core.background_period();
+        view.clock = core.clock_text();
+        view.sun = core.today_sun();
+        view.birds = refresh_request->purpose == RefreshPurpose::Scene ? core.pending_scene() : core.displayed_scene();
+        panel->submit(view, (refresh_request->reasons & Recovery) != 0);
+        refresh_request.reset();
+    }
 #endif
 
     Message handle(MonotonicMs now, const Message& request) {
 #if defined(CHIRP_RV1103_RESIDENT)
-        return runtime.handle(now, request);
+        const bool was_bound = session.bound();
+        const auto validity = core.time().validity();
+        auto reply = runtime.handle(now, request);
+        if (panel && reply.status == MsgStatus::Ok &&
+            (was_bound != session.bound() || validity != core.time().validity() ||
+             request.type == MsgType::SetLocation || request.type == MsgType::ClearLocation ||
+             request.type == MsgType::SetTimezone)) {
+            core.request_display_update();
+        }
+        return reply;
 #else
         core.tick(now);
         return session.handle(request);
@@ -163,7 +233,12 @@ struct BoardService {
         BoardCapture::Period period;
         const auto result = capture.read(period);
         const auto now = monotonic_ms();
-        if (runtime.poll(now)) runtime.refresh_complete(now, true);  // No panel attached.
+        if (panel) {
+            if (const auto done = panel->collect()) runtime.refresh_complete(now, *done);
+            refresh_request = runtime.poll(now);
+        } else if (runtime.poll(now)) {
+            runtime.refresh_complete(now, true);
+        }
         bool pressed = false;
         bool ignored = false;
         if (!clear_link_events(reset_fd, ignored) || !read_active_low(reset_fd, pressed)) return false;
@@ -257,8 +332,10 @@ bool serve(int uart, int link, BoardService& service, BindingService& binding,
             code = generate_code();
             if (!write_pairing_code(dir, code)) return false;
             was_bound = false;
+            service.core.request_display_update();
             std::puts("FACTORY_RESET complete, device unbound");
         }
+        service.refresh(binding.bound(), code);
         const auto ready = poll(ports, 2, 0);
 #else
         const auto ready = poll(ports, 2, 500);
@@ -327,11 +404,13 @@ bool serve(int uart, int link, BoardService& service, BindingService& binding,
 
 int main(int argc, char** argv) {
 #if defined(CHIRP_RV1103_RESIDENT)
-    const bool with_fixture = argc == 4 && std::string_view(argv[3]) == "--fixture";
-    if (argc != 3 && !with_fixture) {
-        std::fputs("Usage: chirpcanvas_rv1103_resident PRIVATE_STATE_DIR MODEL [--fixture]\n", stderr);
+    ResidentOptions options;
+    if (argc < 3 || !read_options(argc, argv, options)) {
+        std::fputs("Usage: chirpcanvas_rv1103_resident PRIVATE_STATE_DIR MODEL [--fixture] "
+                   "[--threshold-logit VALUE] [--panel-assets DIR --ble-address ADDRESS]\n", stderr);
         return 2;
     }
+    const bool with_fixture = options.fixture;
 #else
     const bool with_fixture = argc == 3 && std::string_view(argv[2]) == "--fixture";
     if (argc != 2 && !with_fixture) {
@@ -370,7 +449,9 @@ int main(int argc, char** argv) {
         std::perror("SW2 GPIO3_A1");
         return 1;
     }
-    constexpr HitLogFormat format{3000, 3000, 1, 1, kResidentRulesVersion};
+    const auto rules = options.threshold_q == kOutputZeroPoint ? kResidentRulesVersion :
+        static_cast<std::uint16_t>(256 + options.threshold_q - INT8_MIN);
+    const HitLogFormat format{3000, 3000, 1, 1, rules};
     constexpr char kHitDatabase[] = "/hits.db";
 #else
     constexpr HitLogFormat format{};
@@ -393,23 +474,32 @@ int main(int argc, char** argv) {
     std::array<AssetInfo, kSpeciesCount> assets{};
     for (const auto& species : kSpeciesCatalog) assets[species.id] = species.asset;
     static_assert(kModelOutputs == kSpeciesCount);
+    std::unique_ptr<BoardPanel> panel;
+    if (!options.panel_assets.empty()) {
+        panel = std::make_unique<BoardPanel>(options.panel_assets, options.ble_address);
+        if (!panel->ready()) {
+            std::fputs("Could not open panel assets\n", stderr);
+            return 1;
+        }
+    }
     auto runtime = std::make_unique<DeviceRuntime>(core, reset, session, *inference,
-        [](const auto& result, auto& ids) {
+        [threshold = options.threshold_q](const auto& result, auto& ids) {
             std::size_t count = 0;
             for (std::size_t index = 0; index < result.logits.size(); ++index) {
-                if (result.logits[index] >= kOutputZeroPoint) ids[count++] = static_cast<SpeciesId>(index);
+                if (result.logits[index] >= threshold) ids[count++] = static_cast<SpeciesId>(index);
             }
             return count;
-        });
+        }, panel != nullptr);
     const auto rtc = read_board_rtc();
-    std::printf("BOOT RTC valid=%d utc=%lld threshold_q=%d hop_ms=%u\n",
+    std::printf("BOOT RTC valid=%d utc=%lld threshold_q=%d threshold_logit=%.3f hop_ms=%u rules=%u\n",
                 rtc.validity == TimeValidity::Valid, static_cast<long long>(rtc.utc),
-                kOutputZeroPoint, static_cast<unsigned>(format.hop_ms));
+                options.threshold_q, options.threshold_logit, static_cast<unsigned>(format.hop_ms),
+                static_cast<unsigned>(format.rules_version));
     if (!runtime->start(monotonic_ms(), assets, rtc) || !capture.open("/dev/snd/pcmC0D0c")) {
         std::perror("Could not start resident capture");
         return 1;
     }
-    BoardService service{core, session, *runtime, capture, reset_button.value};
+    BoardService service{core, session, *runtime, capture, reset_button.value, panel.get()};
 #else
     core.boot(monotonic_ms(), {});
     if (!reset.run_pending_reset(monotonic_ms())) return 1;

@@ -69,6 +69,8 @@ public:
     DayPeriod background_period() const { return background_; }
     SunTimes today_sun() const { return sun_; }
     Selection displayed_scene() const { return displayed_selection_; }
+    Selection pending_scene() const { return pending_selection_; }
+    void request_display_update() { ++desired_.display; }
     RecognitionState recognition_state() const;
     RecognitionState recognition_plan_state() const;
 

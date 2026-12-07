@@ -152,7 +152,7 @@ std::optional<RefreshRequest> DeviceCore::tick(MonotonicMs now) {
     }
     const auto request = refresh_.next(now, compute_desired(now));
     if (request) {
-        pending_selection_ = tracker_select(now);
+        pending_selection_ = scene_content_;
         in_flight_is_scene_ = request->purpose == RefreshPurpose::Scene;
     }
     return request;
