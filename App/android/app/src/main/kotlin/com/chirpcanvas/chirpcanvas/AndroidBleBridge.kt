@@ -46,6 +46,7 @@ internal class AndroidBleBridge(
     private var pending: MethodChannel.Result? = null
     private var deadline: Runnable? = null
     private var scan: Pair<BluetoothLeScanner, ScanCallback>? = null
+    private var finishDiscovery: (() -> Unit)? = null
     private var gatt: BluetoothGatt? = null
     private var output: BluetoothGattCharacteristic? = null
     private var input: BluetoothGattCharacteristic? = null
@@ -88,6 +89,10 @@ internal class AndroidBleBridge(
                     result.success(null)
                 }
                 "scan", "connect", "write" -> {
+                    // A pairing sheet can restart passive discovery while the
+                    // already-bound link is sending the first configuration.
+                    // Give GATT operations priority over that device list.
+                    if (call.method != "scan") finishDiscovery?.invoke()
                     if (pending != null || permissionContinuation != null) {
                         result.error("busy", null, null)
                         return
@@ -186,12 +191,30 @@ internal class AndroidBleBridge(
             }
 
             override fun onScanFailed(errorCode: Int) {
-                handler.post { if (scan?.second === this) failLink("scanFailed") }
+                handler.post {
+                    if (scan?.second !== this) return@post
+                    if (address == null) {
+                        stopScan()
+                        finish(error = "scanFailed")
+                    } else {
+                        failLink("scanFailed")
+                    }
+                }
+            }
+        }
+        if (address == null) {
+            finishDiscovery = {
+                stopScan()
+                finish(found.values.toList())
             }
         }
         begin(result, if (address == null) 3_500 else 8_000) {
-            stopScan()
-            if (address == null) finish(found.values.toList()) else finish(error = "notFound")
+            if (address == null) {
+                finishDiscovery?.invoke()
+            } else {
+                stopScan()
+                finish(error = "notFound")
+            }
         }
         scan = scanner to callback
         val filter = ScanFilter.Builder().setServiceUuid(ParcelUuid(SERVICE)).build()
@@ -330,6 +353,7 @@ internal class AndroidBleBridge(
     }
 
     private fun stopScan() {
+        finishDiscovery = null
         val (scanner, callback) = scan ?: return
         scan = null
         try {
