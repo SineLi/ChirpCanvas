@@ -203,9 +203,8 @@ struct BoardService {
     }
 };
 
-Message handle_request(Message request, BoardService& service, BindingService& binding,
+Message handle_request(MonotonicMs now, Message request, BoardService& service, BindingService& binding,
                        std::string_view code) {
-    const auto now = monotonic_ms();
     if (request.type != MsgType::Bind) return service.handle(now, request);
 
     const auto size = request.body.size();
@@ -301,7 +300,8 @@ bool serve(int uart, int link, BoardService& service, BindingService& binding,
                 std::puts("RX invalid message header");
                 continue;
             }
-            const auto response = handle_request(std::move(request), service, binding, code);
+            const auto now = monotonic_ms();
+            const auto response = handle_request(now, std::move(request), service, binding, code);
             if (response.type == MsgType::Bind && response.status == MsgStatus::Ok) was_bound = true;
             if (response.type == MsgType::SyncTime && response.status == MsgStatus::Ok) {
                 std::printf("UTC synced count=%u\n", service.core.time().sync_count());
@@ -310,7 +310,9 @@ bool serve(int uart, int link, BoardService& service, BindingService& binding,
                 std::printf("RTC %s utc=%lld\n", write_board_rtc(utc) ? "verified" : "write failed",
                             static_cast<long long>(utc));
 #endif
-                if (with_fixture && !seed_fixture(recorder, service.core, monotonic_ms())) return false;
+                if (with_fixture && !seed_fixture(recorder, service.core, now)) {
+                    std::fputs("FIXTURE append failed\n", stderr);
+                }
             }
             std::printf("MSG seq=%u request=%u type=%u status=%u response_body=%zu\n",
                         static_cast<unsigned>(event.frame.seq), static_cast<unsigned>(response.request_id),
