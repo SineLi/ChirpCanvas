@@ -41,7 +41,7 @@ constexpr unsigned kLinkLine = 2;  // GPIO1_A2, low when E104 connects.
 constexpr std::size_t kCodeLength = 6;
 constexpr std::uint16_t kFixtureRulesVersion = UINT16_MAX;
 #if defined(CHIRP_RV1103_RESIDENT)
-constexpr char kVersion[] = "panel-d6";
+constexpr char kVersion[] = "panel-d7";
 constexpr std::uint16_t kResidentRulesVersion = 1;
 
 struct ResidentOptions {

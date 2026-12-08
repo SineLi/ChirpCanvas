@@ -372,22 +372,13 @@ PanelFrame::PanelFrame(const PanelAssets& assets, const PanelSnapshot& view, con
         return;
     }
     place_birds(assets, view_.birds);
-    int blank_bottom = kPanelWidth;
-    for (const auto& slot : slots_) {
-        if (slot.species >= 0) blank_bottom = std::min(blank_bottom, slot.top);
-    }
     constexpr int date_font = 34, date_height = 40, date_gap = 12;
     constexpr int clock_font = 66, clock_height = 69, relative_gap = 1;
-    constexpr int sun_font = 32, sun_height = 38, sun_gap = 11;
-    const bool show_date = view_.clock.valid;
-    const bool show_sun = show_date && view_.sun.available;
-    const int date_block = show_date ? date_height + date_gap : 0;
-    const int block_height = date_block + 2 * clock_height + relative_gap +
-                             (show_sun ? sun_gap + sun_height : 0);
-    // Match the preview's 0.64 bias and one date-line lift in the sky above the birds.
-    const int top = std::max(1, (blank_bottom - block_height) * 64 / 100 - (show_date ? date_height : 0));
-    const int relative_top = top + date_block;
-    const int clock_top = relative_top + clock_height + relative_gap;
+    constexpr int sun_font = 32, sun_gap = 11;
+    // Fixed rows keep a bird-only update out of the entire text region.
+    constexpr int top = kPanelWidth * 14 / 100;
+    constexpr int relative_top = top + date_height + date_gap;
+    constexpr int clock_top = relative_top + clock_height + relative_gap;
     relative_ = text_line(assets, view_.clock.relative.data(), relative_top, clock_font, 5);
     clock_ = text_line(assets, view_.clock.precise.data(), clock_top, clock_font, 5);
     if (view_.clock.valid) {
@@ -395,7 +386,7 @@ PanelFrame::PanelFrame(const PanelAssets& assets, const PanelSnapshot& view, con
         std::snprintf(date, sizeof(date), "%d年%d月%d日", view_.civil.year, view_.civil.month, view_.civil.day);
         date_ = text_line(assets, date, top, date_font, 8);
     }
-    if (show_sun) {
+    if (view_.clock.valid && view_.sun.available) {
         char line[80]{};
         const auto rise = view_.sun.sunrise_minute;
         const auto set = view_.sun.sunset_minute;
