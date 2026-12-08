@@ -18,6 +18,7 @@ import 'hit_log_sync.dart';
 import 'home_page.dart';
 import 'local_hit_log.dart';
 import 'network_access.dart';
+import 'ohos_ble_transport.dart';
 import 'ohos_capabilities.dart';
 import 'onboarding_page.dart';
 import 'phone_location.dart';
@@ -77,18 +78,24 @@ Future<void> main() async {
     }
     const useAndroidBle =
         kDebugMode && bool.fromEnvironment('CHIRP_ANDROID_BLE_PROBE');
+    const useOhosBle = bool.fromEnvironment('CHIRP_OHOS_BLE_PROBE');
     const useWebBle = kIsWeb && bool.fromEnvironment('CHIRP_WEB_BLE_PROBE');
     final savedOffset = decodeSavedOffset(
       locationPreference?.savedId ?? preferences?.getString(_locationKey),
     );
-    createFrame = (isAndroid && useAndroidBle) || useWebBle
+    createFrame =
+        (isAndroid && useAndroidBle) || (isOhos && useOhosBle) || useWebBle
         ? ({required initiallyPaired, required savedLocation}) => BleFrame(
             transport: useWebBle
                 ? createWebBleTransport(preferences)
+                : isOhos
+                ? OhosBleTransport()
                 : AndroidBleTransport(),
             historyStore: store,
             readPhoneLocation: useWebBle
                 ? readWebPhoneLocation
+                : isOhos
+                ? readOhosPhoneLocation
                 : readAndroidPhoneLocation,
             savedLocation: savedLocation,
             savedOffset: savedOffset,
