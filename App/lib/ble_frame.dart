@@ -116,7 +116,7 @@ class BleFrame extends FrameController {
       _changed();
       await _restoreLog(address);
       if (!_disposed && !_opening && !isConnected && _boundAddress == address) {
-        await reconnect();
+        await _connect(address, allowDeviceChooser: false);
       }
     } catch (error) {
       debugPrint(
@@ -130,16 +130,20 @@ class BleFrame extends FrameController {
     final address = _boundAddress;
     if (address == null) throw FramePairingFailure.authorizationFailed;
     if (isConnected) return;
-    await _connect(address);
+    await _connect(address, allowDeviceChooser: transport.usesDeviceChooser);
   }
 
-  Future<void> _connect(String address, {String? confirmationCode}) async {
+  Future<void> _connect(
+    String address, {
+    String? confirmationCode,
+    bool allowDeviceChooser = false,
+  }) async {
     if (_opening) throw FramePairingFailure.connectionFailed;
     _opening = true;
     var authorized = false;
     try {
       final owner = await _ble.owner();
-      await _ble.connect(address);
+      await _ble.connect(address, allowDeviceChooser: allowDeviceChooser);
       await _ble.request(
         _bind,
         Uint8List.fromList([
@@ -278,33 +282,49 @@ class BleFrame extends FrameController {
   Future<void> setLocation(FrameLocation? value) async {
     if (!isConnected) throw FramePairingFailure.connectionFailed;
     try {
-      if (value == null) {
-        await _ble.request(_clearLocation);
-      } else {
-        await _ble.request(
-          _setTimezone,
-          (ByteData(4)..setInt32(0, value.utcOffset.inSeconds, Endian.little))
-              .buffer
-              .asUint8List(),
-        );
-        await _ble.request(
-          _setLocation,
-          (ByteData(8)
-                ..setInt32(0, (value.latitude * 1e7).round(), Endian.little)
-                ..setInt32(4, (value.longitude * 1e7).round(), Endian.little))
-              .buffer
-              .asUint8List(),
-        );
+      try {
+        if (value == null) {
+          await _ble.request(_clearLocation);
+        } else {
+          await _ble.request(
+            _setTimezone,
+            (ByteData(4)..setInt32(0, value.utcOffset.inSeconds, Endian.little))
+                .buffer
+                .asUint8List(),
+          );
+          await _ble.request(
+            _setLocation,
+            (ByteData(8)
+                  ..setInt32(0, (value.latitude * 1e7).round(), Endian.little)
+                  ..setInt32(4, (value.longitude * 1e7).round(), Endian.little))
+                .buffer
+                .asUint8List(),
+          );
+        }
+      } on BleDeviceFailure catch (error) {
+        try {
+          _position = await _readPosition(location);
+          _changed();
+        } catch (readError) {
+          debugPrint(
+            'ChirpBLE: position rollback read failed (${readError.runtimeType})',
+          );
+        }
+        throw error.status == 4
+            ? FrameWriteFailure.invalidLocation
+            : FrameWriteFailure.persistenceFailed;
       }
-    } on BleDeviceFailure catch (error) {
-      _position = await _readPosition(location);
+      _position = await _readPosition(value);
       _changed();
-      throw error.status == 4
-          ? FrameWriteFailure.invalidLocation
-          : FrameWriteFailure.persistenceFailed;
+    } on FrameWriteFailure {
+      rethrow;
+    } on FramePairingFailure {
+      rethrow;
+    } on BleDeviceFailure catch (error) {
+      throw _deviceErrorAsPairingFailure(error);
+    } catch (_) {
+      throw FramePairingFailure.connectionFailed;
     }
-    _position = await _readPosition(value);
-    _changed();
   }
 
   Future<RecognitionPlan> _readPlan() async {
@@ -359,20 +379,44 @@ class BleFrame extends FrameController {
       data.setUint16(5 + index * 4, window.endMinute, Endian.little);
     }
     try {
-      await _ble.request(_setPlan, data.buffer.asUint8List());
-    } on BleDeviceFailure catch (error) {
+      try {
+        await _ble.request(_setPlan, data.buffer.asUint8List());
+      } on BleDeviceFailure catch (error) {
+        try {
+          _plan = await _readPlan();
+          _changed();
+        } catch (readError) {
+          debugPrint(
+            'ChirpBLE: plan rollback read failed (${readError.runtimeType})',
+          );
+        }
+        throw error.status == 4
+            ? FrameWriteFailure.invalidPlan
+            : FrameWriteFailure.persistenceFailed;
+      }
       _plan = await _readPlan();
+      final status = await _ble.request(_getStatus);
+      if (status.length != 12) throw const FormatException('设备状态长度无效');
+      _recognition = _decodeRecognition(status[0]);
       _changed();
-      throw error.status == 4
-          ? FrameWriteFailure.invalidPlan
-          : FrameWriteFailure.persistenceFailed;
+    } on FrameWriteFailure {
+      rethrow;
+    } on FramePairingFailure {
+      rethrow;
+    } on BleDeviceFailure catch (error) {
+      throw _deviceErrorAsPairingFailure(error);
+    } catch (_) {
+      throw FramePairingFailure.connectionFailed;
     }
-    _plan = await _readPlan();
-    final status = await _ble.request(_getStatus);
-    if (status.length != 12) throw const FormatException('设备状态长度无效');
-    _recognition = _decodeRecognition(status[0]);
-    _changed();
   }
+
+  static FramePairingFailure _deviceErrorAsPairingFailure(
+    BleDeviceFailure error,
+  ) => switch (error.status) {
+    2 => FramePairingFailure.authorizationFailed,
+    3 => FramePairingFailure.boundElsewhere,
+    _ => FramePairingFailure.connectionFailed,
+  };
 
   Future<void> _restoreLog(String address) async {
     final store = _historyStore;

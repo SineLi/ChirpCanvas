@@ -16,6 +16,7 @@ enum FramePairingFailure implements Exception {
   boundElsewhere('此相框已与其他客户端配对。'),
   authorizationFailed('相框授权校验失败，请重新配对。'),
   invalidConfirmationCode('相框未接受配对码，请核对六位数字后重试。'),
+  selectionCanceled('已取消选择设备。'),
   connectionFailed('未能完成配对。请靠近相框后重试。'),
   unsupported(
     '当前浏览器无法使用 Web Bluetooth。请在 Android 或 Windows 的 Chrome 中通过 HTTPS 打开。',

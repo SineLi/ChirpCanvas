@@ -417,7 +417,12 @@ class _FrameOverviewCard extends StatelessWidget {
                     ),
                     Text(
                       paired
-                          ? '固件版本 ${frame.firmwareVersion}'
+                          ? frame.connection == FrameConnection.disconnected &&
+                                    frame.pairingTransport.usesDeviceChooser
+                                ? '点击重新连接并在浏览器选择已配对相框（无需重新配对）'
+                                : frame.firmwareVersion.isEmpty
+                                ? '等待连接以读取相框信息'
+                                : '固件版本 ${frame.firmwareVersion}'
                           : canScanFrameQr
                           ? '搜索附近设备或扫描相框二维码'
                           : '搜索附近设备',

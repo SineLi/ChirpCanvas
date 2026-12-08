@@ -14,7 +14,7 @@ abstract class BleGattTransport {
   Future<Uint8List> owner();
   Future<String?> boundAddress();
   Future<void> rememberAddress(String address);
-  Future<int> connect(String address);
+  Future<int> connect(String address, {bool allowDeviceChooser = false});
   Future<void> disconnect();
   Future<void> write(Uint8List bytes);
 }
@@ -23,18 +23,24 @@ class BleLink {
   BleLink(this.transport, this.onDisconnected) {
     _subscription = transport.events.listen(
       _onEvent,
-      onError: (Object _) => _release(),
+      onError: (Object _) {
+        _connectEpoch++;
+        _closedLinks.clear();
+        _release();
+      },
     );
   }
 
   final BleGattTransport transport;
   final VoidCallback onDisconnected;
   final _decoder = BleSerialFrameDecoder();
+  final _closedLinks = <int>{};
   late final StreamSubscription<BleLinkEvent> _subscription;
   Future<void> _queue = Future<void>.value();
   ({int sequence, Completer<Uint8List> reply})? _flight;
   int _sequence = 0;
   int _requestId = 0;
+  int _connectEpoch = 0;
   int? _linkId;
   bool _disposed = false;
 
@@ -55,18 +61,35 @@ class BleLink {
   Future<void> rememberAddress(String address) =>
       transport.rememberAddress(address);
 
-  Future<void> connect(String address) async {
+  Future<void> connect(
+    String address, {
+    bool allowDeviceChooser = false,
+  }) async {
     if (isConnected) await disconnect();
-    final link = await transport.connect(address);
-    if (_disposed) {
-      await transport.disconnect();
+    final epoch = ++_connectEpoch;
+    if (_disposed) throw FramePairingFailure.connectionFailed;
+    _closedLinks.clear();
+    final link = await transport.connect(
+      address,
+      allowDeviceChooser: allowDeviceChooser,
+    );
+    if (_disposed || epoch != _connectEpoch || _closedLinks.remove(link)) {
+      _closedLinks.clear();
+      if (_disposed || epoch == _connectEpoch) {
+        try {
+          await transport.disconnect();
+        } catch (_) {}
+      }
       throw FramePairingFailure.connectionFailed;
     }
+    _closedLinks.clear();
     _decoder.reset();
     _linkId = link;
   }
 
   Future<void> disconnect() async {
+    _connectEpoch++;
+    _closedLinks.clear();
     _release();
     await transport.disconnect();
   }
@@ -136,12 +159,17 @@ class BleLink {
   }
 
   void _onEvent(BleLinkEvent event) {
-    if (event.link != _linkId) return;
     final bytes = event.bytes;
     if (bytes == null) {
-      _release();
+      if (event.link == _linkId) {
+        _release();
+      } else {
+        // 保留 connect() 尚未赋值 _linkId 前到达的极早断链信号。
+        _closedLinks.add(event.link);
+      }
       return;
     }
+    if (event.link != _linkId) return;
     for (final frame in _decoder.add(bytes)) {
       final flight = _flight;
       if (flight != null &&
@@ -165,6 +193,8 @@ class BleLink {
 
   void dispose() {
     _disposed = true;
+    _connectEpoch++;
+    _closedLinks.clear();
     unawaited(_subscription.cancel());
     unawaited(disconnect().catchError((Object _) {}));
   }
