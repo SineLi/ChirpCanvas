@@ -1,8 +1,13 @@
+import 'dart:typed_data';
+
 import 'package:chirpcanvas/bird_catalog.dart';
+import 'package:chirpcanvas/ble_frame.dart';
+import 'package:chirpcanvas/ble_link.dart';
 import 'package:chirpcanvas/demo_data.dart';
 import 'package:chirpcanvas/detection.dart';
 import 'package:chirpcanvas/frame_controller.dart';
 import 'package:chirpcanvas/frame_dates.dart';
+import 'package:chirpcanvas/frame_pairing.dart';
 import 'package:chirpcanvas/main.dart';
 import 'package:chirpcanvas/privacy_policy.dart';
 import 'package:flutter/material.dart';
@@ -212,4 +217,101 @@ void main() {
       await tester.pump();
     },
   );
+
+  testWidgets(
+    'about debug menu pairs a virtual frame from real BLE mode and can restore real BLE',
+    (tester) async {
+      tester.view.physicalSize = const Size(390, 740);
+      tester.view.devicePixelRatio = 1;
+      addTearDown(tester.view.resetPhysicalSize);
+      addTearDown(tester.view.resetDevicePixelRatio);
+      SharedPreferences.setMockInitialValues({
+        'accepted_privacy_policy_version': privacyPolicyVersion,
+        'first_launch_device_paired': false,
+      });
+      final preferences = await SharedPreferences.getInstance();
+      var realCreated = 0;
+      await tester.pumpWidget(
+        ChirpCanvasApp(
+          preferences: preferences,
+          createFrame: ({required initiallyPaired, required savedLocation}) {
+            realCreated++;
+            return BleFrame(
+              transport: _IdleBleTransport(),
+              historyStore: null,
+              readPhoneLocation: null,
+              savedLocation: savedLocation,
+            );
+          },
+        ),
+      );
+      await tester.pumpAndSettle();
+      expect(realCreated, 1);
+      expect(find.widgetWithText(TextButton, '配对相框'), findsOneWidget);
+
+      Future<void> openAboutMenu() async {
+        await tester.tap(find.widgetWithText(NavigationDestination, '相框设置'));
+        await tester.pumpAndSettle();
+        final aboutTile = find.text('关于 ChirpCanvas');
+        await tester.ensureVisible(aboutTile);
+        await tester.pumpAndSettle();
+        await tester.tap(aboutTile);
+        await tester.pumpAndSettle();
+        await tester.longPress(find.text('离线鸟鸣识别相框的配套应用，可用于查看识别记录和管理相框。'));
+        await tester.pumpAndSettle();
+        expect(find.text('测试功能'), findsOneWidget);
+      }
+
+      await openAboutMenu();
+      expect(find.text('配对虚拟相框'), findsOneWidget);
+      expect(find.text('恢复真实蓝牙模式'), findsNothing);
+      await tester.tap(find.text('配对虚拟相框'));
+      await tester.pumpAndSettle();
+
+      expect(find.text(DemoFrame.demoName), findsOneWidget);
+      await tester.tap(find.text(DemoFrame.demoName));
+      await tester.pumpAndSettle();
+
+      expect(find.text('已连接'), findsWidgets);
+
+      await openAboutMenu();
+      expect(find.text('恢复真实蓝牙模式'), findsOneWidget);
+      await tester.tap(find.text('恢复真实蓝牙模式'));
+      await tester.pumpAndSettle();
+
+      expect(realCreated, 2);
+      expect(find.widgetWithText(TextButton, '配对相框'), findsOneWidget);
+      await tester.pumpWidget(const SizedBox.shrink());
+      await tester.pump();
+    },
+  );
+}
+
+class _IdleBleTransport extends BleGattTransport {
+  @override
+  Stream<BleLinkEvent> get events => const Stream.empty();
+
+  @override
+  Future<List<PairingCandidate>> scan() async => const [];
+
+  @override
+  Future<Uint8List> owner() async => Uint8List.fromList(List.filled(16, 1));
+
+  @override
+  Future<String?> boundAddress() async => null;
+
+  @override
+  Future<void> rememberAddress(String address) async {}
+
+  @override
+  Future<int> connect(
+    String address, {
+    bool allowDeviceChooser = false,
+  }) async => throw FramePairingFailure.noRadioDevices;
+
+  @override
+  Future<void> disconnect() async {}
+
+  @override
+  Future<void> write(Uint8List bytes) async {}
 }

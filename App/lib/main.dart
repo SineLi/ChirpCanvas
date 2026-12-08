@@ -52,6 +52,7 @@ Future<void> main() async {
     debugPrint('读取应用偏好失败: $error');
   }
   CreateFrameController? createFrame;
+  CreateDemoFrameController? createDemoFrame;
   LocalFrameLocationPreference? locationPreference;
   if (usesLocalHitLog) {
     HitLogStore? store;
@@ -76,12 +77,29 @@ Future<void> main() async {
         save: writeAndroidSavedLocation,
       );
     }
+    const useDemoFrame = bool.fromEnvironment('CHIRP_USE_DEMO_FRAME');
     const useAndroidBle =
-        kDebugMode && bool.fromEnvironment('CHIRP_ANDROID_BLE_PROBE');
-    const useOhosBle = bool.fromEnvironment('CHIRP_OHOS_BLE_PROBE');
-    const useWebBle = kIsWeb && bool.fromEnvironment('CHIRP_WEB_BLE_PROBE');
+        !useDemoFrame &&
+        bool.fromEnvironment('CHIRP_ANDROID_BLE_PROBE', defaultValue: true);
+    const useOhosBle =
+        !useDemoFrame &&
+        bool.fromEnvironment('CHIRP_OHOS_BLE_PROBE', defaultValue: true);
+    const useWebBle =
+        !useDemoFrame &&
+        kIsWeb &&
+        bool.fromEnvironment('CHIRP_WEB_BLE_PROBE', defaultValue: true);
     final savedOffset = decodeSavedOffset(
       locationPreference?.savedId ?? preferences?.getString(_locationKey),
+    );
+    createDemoFrame = _makeSimulatedFrameWithHitLog(
+      store,
+      initialUtcOffset: savedOffset,
+      readPhoneLocation: switch ((kIsWeb, isAndroid, isOhos)) {
+        (true, _, _) => readWebPhoneLocation,
+        (_, true, _) => readAndroidPhoneLocation,
+        (_, _, true) => readOhosPhoneLocation,
+        _ => null,
+      },
     );
     createFrame =
         (isAndroid && useAndroidBle) || (isOhos && useOhosBle) || useWebBle
@@ -100,21 +118,13 @@ Future<void> main() async {
             savedLocation: savedLocation,
             savedOffset: savedOffset,
           )
-        : _makeSimulatedFrameWithHitLog(
-            store,
-            initialUtcOffset: savedOffset,
-            readPhoneLocation: switch ((kIsWeb, isAndroid, isOhos)) {
-              (true, _, _) => readWebPhoneLocation,
-              (_, true, _) => readAndroidPhoneLocation,
-              (_, _, true) => readOhosPhoneLocation,
-              _ => null,
-            },
-          );
+        : createDemoFrame;
   }
   runApp(
     ChirpCanvasApp(
       preferences: preferences,
       createFrame: createFrame,
+      createDemoFrame: createDemoFrame,
       locationPreference: locationPreference,
     ),
   );
@@ -132,6 +142,12 @@ typedef CreateFrameController =
       required FrameLocation? savedLocation,
     });
 
+typedef CreateDemoFrameController =
+    DemoFrame Function({
+      required bool initiallyPaired,
+      required FrameLocation? savedLocation,
+    });
+
 typedef LocalFrameLocationPreference = ({
   String? savedId,
   Future<void> Function(String?) save,
@@ -142,6 +158,7 @@ class ChirpCanvasApp extends StatefulWidget {
     super.key,
     this.preferences,
     this.createFrame,
+    this.createDemoFrame,
     this.locationPreference,
   });
 
@@ -150,6 +167,9 @@ class ChirpCanvasApp extends StatefulWidget {
 
   /// 注入的控制器由 App 创建和释放，首次引导结束时继续使用原会话。
   final CreateFrameController? createFrame;
+
+  /// 调试菜单切换到虚拟相框时使用的控制器工厂。
+  final CreateDemoFrameController? createDemoFrame;
 
   @override
   State<ChirpCanvasApp> createState() => _ChirpCanvasAppState();
@@ -171,19 +191,65 @@ class _ChirpCanvasAppState extends State<ChirpCanvasApp> {
     widget.locationPreference?.savedId ??
         widget.preferences?.getString(_locationKey),
   );
-  late final FrameController _frame = (widget.createFrame ?? _createDemoFrame)(
-    initiallyPaired: _locationPending || _startupPaired == true,
-    savedLocation: _savedLocation,
-  );
+  late FrameController _frame =
+      (widget.createFrame ?? widget.createDemoFrame ?? _createDemoFrame)(
+        initiallyPaired: _locationPending || _startupPaired == true,
+        savedLocation: _savedLocation,
+      );
+  final _retiredFrames = <FrameController>[];
+  bool _inVirtualDebugMode = false;
   bool _finishingPairing = false;
   bool _finishingLocation = false;
   bool _savingOnboardingLocation = false;
   bool _savingNetworkSetting = false;
   bool _networkSaveFailed = false;
 
+  void _retireFrame(FrameController oldFrame) {
+    _retiredFrames.add(oldFrame);
+    WidgetsBinding.instance.addPostFrameCallback((_) {
+      if (_retiredFrames.remove(oldFrame)) {
+        oldFrame.dispose();
+      }
+    });
+  }
+
+  DemoFrame _ensureVirtualFrame() {
+    final current = _frame;
+    if (current is DemoFrame) return current;
+    final next = (widget.createDemoFrame ?? _createDemoFrame)(
+      initiallyPaired: false,
+      savedLocation: _savedLocation,
+    );
+    setState(() {
+      _frame = next;
+      _inVirtualDebugMode = true;
+    });
+    _retireFrame(current);
+    return next;
+  }
+
+  void _restoreRealFrame() {
+    final createReal = widget.createFrame;
+    if (!_inVirtualDebugMode || createReal == null) return;
+    final current = _frame;
+    final next = createReal(
+      initiallyPaired: _locationPending || _startupPaired == true,
+      savedLocation: _savedLocation,
+    );
+    setState(() {
+      _frame = next;
+      _inVirtualDebugMode = false;
+    });
+    _retireFrame(current);
+  }
+
   @override
   void dispose() {
     _frame.dispose();
+    for (final retired in _retiredFrames) {
+      retired.dispose();
+    }
+    _retiredFrames.clear();
     super.dispose();
   }
 
@@ -344,6 +410,10 @@ class _ChirpCanvasAppState extends State<ChirpCanvasApp> {
               onLocationChanged: _rememberLocation,
               onFramePaired: _rememberDevicePairing,
               onDarkModeChanged: _setDarkMode,
+              onEnsureVirtualFrame: _ensureVirtualFrame,
+              onRestoreRealFrame: _inVirtualDebugMode
+                  ? _restoreRealFrame
+                  : null,
             )
           : ListenableBuilder(
               listenable: _frame,
@@ -390,7 +460,7 @@ DemoFrame _createDemoFrame({
 }
 
 /// 三端共用模拟相框与 V2 同步器。平台只提供本地缓存及可用的位置来源。
-CreateFrameController _makeSimulatedFrameWithHitLog(
+CreateDemoFrameController _makeSimulatedFrameWithHitLog(
   HitLogStore? store, {
   Duration? initialUtcOffset,
   ReadPhoneLocation? readPhoneLocation,
@@ -431,7 +501,15 @@ CreateFrameController _makeSimulatedFrameWithHitLog(
   return frame;
 };
 
-enum _DemoAction { paired, unpaired, disconnected, pairingError, onboarding }
+enum _DemoAction {
+  pairVirtual,
+  paired,
+  unpaired,
+  disconnected,
+  pairingError,
+  onboarding,
+  restoreRealBle,
+}
 
 class _Shell extends StatefulWidget {
   const _Shell({
@@ -441,6 +519,8 @@ class _Shell extends StatefulWidget {
     required this.onLocationChanged,
     required this.onFramePaired,
     required this.onDarkModeChanged,
+    required this.onEnsureVirtualFrame,
+    this.onRestoreRealFrame,
   });
 
   final bool initiallyPaired;
@@ -449,6 +529,8 @@ class _Shell extends StatefulWidget {
   final ValueChanged<FrameLocation?> onLocationChanged;
   final VoidCallback onFramePaired;
   final ValueChanged<bool> onDarkModeChanged;
+  final DemoFrame Function() onEnsureVirtualFrame;
+  final VoidCallback? onRestoreRealFrame;
 
   @override
   State<_Shell> createState() => _ShellState();
@@ -463,28 +545,49 @@ class _ShellState extends State<_Shell> {
     setState(() => _index = index);
   }
 
-  void _selectDemoAction(DemoFrame frame, _DemoAction action) {
+  void _selectDemoAction(_DemoAction action) {
     final savedLocation = widget.savedLocation;
     switch (action) {
+      case _DemoAction.pairVirtual:
+        final frame = widget.onEnsureVirtualFrame();
+        frame.preview(paired: false, savedLocation: savedLocation);
+        unawaited(_openVirtualPairing(frame));
       case _DemoAction.paired:
       case _DemoAction.unpaired:
+        final frame = widget.onEnsureVirtualFrame();
         final paired = action == _DemoAction.paired;
         frame.preview(paired: paired, savedLocation: savedLocation);
         _navigate(paired ? 0 : 2);
       case _DemoAction.disconnected:
       case _DemoAction.pairingError:
+        final frame = widget.onEnsureVirtualFrame();
         frame.preview(paired: true, savedLocation: savedLocation);
         frame.disconnect(pairingRejected: action == _DemoAction.pairingError);
         _navigate(2);
       case _DemoAction.onboarding:
         _previewOnboarding();
+      case _DemoAction.restoreRealBle:
+        widget.onRestoreRealFrame?.call();
+        _navigate(2);
     }
   }
 
-  Future<void> _showDemoDialog(
-    BuildContext aboutContext,
-    DemoFrame frame,
-  ) async {
+  Future<void> _openVirtualPairing(DemoFrame frame) async {
+    final paired = await Navigator.of(context).push<bool>(
+      MaterialPageRoute(
+        builder: (routeContext) => DevicePairingPage(
+          transport: frame.pairingTransport,
+          showBack: true,
+          onPaired: () => Navigator.of(routeContext).pop(true),
+        ),
+      ),
+    );
+    if (paired == true && mounted) {
+      _navigate(0);
+    }
+  }
+
+  Future<void> _showDemoDialog(BuildContext aboutContext) async {
     final action = await showDialog<_DemoAction>(
       context: aboutContext,
       builder: (dialogContext) => AlertDialog(
@@ -494,12 +597,15 @@ class _ShellState extends State<_Shell> {
         content: Column(
           mainAxisSize: MainAxisSize.min,
           children: [
-            for (final item in const [
+            for (final item in [
+              (_DemoAction.pairVirtual, '配对虚拟相框'),
               (_DemoAction.paired, '预览已配对状态'),
               (_DemoAction.unpaired, '预览未配对状态'),
               (_DemoAction.disconnected, '预览未连接状态'),
               (_DemoAction.pairingError, '预览连接异常'),
               (_DemoAction.onboarding, '预览 OOBE'),
+              if (widget.onRestoreRealFrame != null)
+                (_DemoAction.restoreRealBle, '恢复真实蓝牙模式'),
             ])
               ListTile(
                 title: Text(item.$2),
@@ -519,7 +625,7 @@ class _ShellState extends State<_Shell> {
     if (aboutContext.mounted && ModalRoute.isCurrentOf(aboutContext) == true) {
       Navigator.of(aboutContext).pop();
     }
-    _selectDemoAction(frame, action);
+    _selectDemoAction(action);
   }
 
   Future<void> _previewOnboarding() async {
@@ -604,10 +710,8 @@ class _ShellState extends State<_Shell> {
                   HistoryPage(frame: frame),
                   FramePage(
                     frame: frame,
-                    onOpenDemoMenu: frame is DemoFrame
-                        ? (aboutContext) =>
-                              unawaited(_showDemoDialog(aboutContext, frame))
-                        : null,
+                    onOpenDemoMenu: (aboutContext) =>
+                        unawaited(_showDemoDialog(aboutContext)),
                     onDarkModeChanged: widget.onDarkModeChanged,
                     onPaired: widget.onFramePaired,
                     onLocationChanged: widget.onLocationChanged,
