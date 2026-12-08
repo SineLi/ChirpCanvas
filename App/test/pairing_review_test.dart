@@ -350,6 +350,44 @@ void main() {
     variant: const TargetPlatformVariant({TargetPlatform.ohos}),
   );
 
+  testWidgets(
+    'OHOS pairing also pairs via BLE scan with six-digit code',
+    (tester) async {
+      final transport = _ScannedCodeTransport();
+      var paired = 0;
+      await tester.pumpWidget(
+        MaterialApp(
+          home: DevicePairingPage(
+            transport: transport,
+            onPaired: () => paired++,
+          ),
+        ),
+      );
+      await tester.pumpAndSettle();
+      expect(canScanFrameQr, isTrue);
+      expect(find.text('扫码'), findsOneWidget);
+      expect(find.text(DemoFrame.demoName), findsOneWidget);
+
+      await tester.tap(find.text(DemoFrame.demoName));
+      await tester.pump();
+      await tester.pump(const Duration(milliseconds: 350));
+      final field = find.byType(TextField);
+      expect(field, findsOneWidget);
+      await tester.enterText(field, '012345');
+      await tester.pump();
+      await tester.testTextInput.receiveAction(TextInputAction.done);
+      await tester.pump();
+      expect(transport.attempts, 1);
+      expect(transport.received?.confirmationCode, '012345');
+
+      transport.binding.complete();
+      await tester.pump();
+      expect(paired, 1);
+      expect(camera.starts, 0);
+    },
+    variant: const TargetPlatformVariant({TargetPlatform.ohos}),
+  );
+
   testWidgets('onboarding skip and settings use the same injected controller', (
     tester,
   ) async {

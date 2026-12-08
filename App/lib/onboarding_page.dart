@@ -782,7 +782,7 @@ class _DevicePairingPageState extends State<DevicePairingPage> {
   @override
   Widget build(BuildContext context) {
     final theme = Theme.of(context);
-    final useQr = _method == _PairingMethod.qrCode;
+    final useQr = canScanFrameQr && _method == _PairingMethod.qrCode;
     if (widget.embedded) {
       return Column(
         crossAxisAlignment: CrossAxisAlignment.stretch,
