@@ -113,13 +113,20 @@ const ViewRevision& DeviceCore::compute_desired(MonotonicMs now) {
         const auto civil = to_civil(now_time.utc, offset);
         const auto minute = static_cast<std::uint16_t>(civil.minute_of_day);
         const bool was_valid = last_clock_validity_ == TimeValidity::Valid;
-        if (was_valid && (civil.year != civil_.year || civil.month != civil_.month ||
-                          civil.day != civil_.day)) ++desired_.display;
+        const bool date_changed = was_valid && (civil.year != civil_.year ||
+                                  civil.month != civil_.month || civil.day != civil_.day);
+        if (date_changed) ++desired_.display;
         civil_ = civil;
-        if (minute != last_clock_minute_ || was_valid != valid) {
-            ++desired_.clock;
+        if (minute != last_clock_minute_ || !was_valid || date_changed) {
             last_clock_minute_ = minute;
-            clock_text_ = fuzzy_clock(civil.minute_of_day / 60, civil.minute_of_day % 60, true);
+            // Use existing event-loop timing jitter. Freeze one sample for
+            // the entire civil minute so boundary text cannot oscillate.
+            const bool round_up = ((now ^ (now >> 7)) & 1) != 0;
+            const auto text = fuzzy_clock(civil.minute_of_day / 60, civil.minute_of_day % 60, true, round_up);
+            if (!was_valid || text.relative != clock_text_.relative || text.precise != clock_text_.precise) {
+                ++desired_.clock;
+            }
+            clock_text_ = text;
         }
         const auto location = location_.read();
         if (location.set) {

@@ -41,13 +41,14 @@ constexpr unsigned kLinkLine = 2;  // GPIO1_A2, low when E104 connects.
 constexpr std::size_t kCodeLength = 6;
 constexpr std::uint16_t kFixtureRulesVersion = UINT16_MAX;
 #if defined(CHIRP_RV1103_RESIDENT)
-constexpr char kVersion[] = "panel-d5";
+constexpr char kVersion[] = "panel-d6";
 constexpr std::uint16_t kResidentRulesVersion = 1;
 
 struct ResidentOptions {
     bool fixture = false;
     std::string panel_assets;
     std::string ble_address;
+    std::string nand_log;
     double threshold_logit = 0;
     int threshold_q = kOutputZeroPoint;
 };
@@ -74,6 +75,8 @@ bool read_options(int argc, char** argv, ResidentOptions& options) {
             options.panel_assets = value;
         } else if (option == "--ble-address") {
             options.ble_address = value;
+        } else if (option == "--nand-log") {
+            options.nand_log = value;
         } else if (option == "--threshold-logit") {
             char* end = nullptr;
             options.threshold_logit = std::strtod(value, &end);
@@ -100,6 +103,72 @@ struct Fd {
     Fd(const Fd&) = delete;
     Fd& operator=(const Fd&) = delete;
 };
+
+#if defined(CHIRP_RV1103_RESIDENT)
+// stdout/stderr already point to this private file from init. Disk sync and
+// rotation run outside the capture, BLE and rendering threads.
+class NandDebugLog {
+public:
+    explicit NandDebugLog(std::string path) : path_(std::move(path)) {
+        if (!path_.empty()) worker_ = std::thread([this] { run(); });
+    }
+    ~NandDebugLog() {
+        if (!worker_.joinable()) return;
+        {
+            std::lock_guard<std::mutex> lock(mutex_);
+            done_ = true;
+        }
+        ready_.notify_one();
+        worker_.join();
+    }
+
+private:
+    void run() {
+        std::unique_lock<std::mutex> lock(mutex_);
+        while (!ready_.wait_for(lock, seconds(30), [this] { return done_; })) {
+            lock.unlock();
+            maintain();
+            lock.lock();
+        }
+        lock.unlock();
+        fdatasync(STDOUT_FILENO);
+    }
+
+    void maintain() {
+        if (fdatasync(STDOUT_FILENO) < 0) std::perror("DEBUG NAND sync");
+        struct stat status{};
+        constexpr off_t limit = 512 * 1024;
+        if (fstat(STDOUT_FILENO, &status) != 0 || status.st_size < limit) return;
+        const auto rotated = path_ + ".1";
+        const auto temporary = path_ + ".new";
+        Fd next(open(temporary.c_str(), O_WRONLY | O_CREAT | O_TRUNC | O_APPEND | O_CLOEXEC, 0600));
+        if (next.value < 0) {
+            std::perror("DEBUG NAND create");
+            return;
+        }
+        flockfile(stdout);
+        flockfile(stderr);
+        std::fflush(stdout);
+        std::fflush(stderr);
+        bool ok = std::rename(path_.c_str(), rotated.c_str()) == 0;
+        if (ok && std::rename(temporary.c_str(), path_.c_str()) != 0) {
+            std::rename(rotated.c_str(), path_.c_str());
+            ok = false;
+        }
+        if (ok) ok = dup2(next.value, STDOUT_FILENO) >= 0 && dup2(next.value, STDERR_FILENO) >= 0;
+        funlockfile(stderr);
+        funlockfile(stdout);
+        if (ok) std::puts("DEBUG NAND rotated");
+        else std::fputs("DEBUG NAND rotation failed\n", stderr);
+    }
+
+    const std::string path_;
+    std::mutex mutex_;
+    std::condition_variable ready_;
+    bool done_ = false;
+    std::thread worker_;
+};
+#endif
 
 #if !defined(CHIRP_RV1103_RESIDENT)
 MonotonicMs monotonic_ms() {
@@ -267,7 +336,7 @@ struct BoardService {
             const auto stats = runtime.stats();
             const auto io = runtime.log_stats();
             std::printf("CAPTURE submitted=%llu processed=%llu busy=%llu discarded=%llu errors=%llu "
-                        "hits=%llu rejected=%llu overruns=%u queue_drops=%u write_errors=%llu max_ms=%llu\n",
+                        "hits=%llu rejected=%llu overruns=%u queue_drops=%u write_errors=%llu max_ms=%llu uptime_ms=%llu\n",
                         static_cast<unsigned long long>(stats.submitted),
                         static_cast<unsigned long long>(stats.processed),
                         static_cast<unsigned long long>(stats.skipped_busy),
@@ -277,7 +346,8 @@ struct BoardService {
                         static_cast<unsigned long long>(stats.rejected_hits), capture_status.overruns,
                         capture_status.queue_drops,
                         static_cast<unsigned long long>(io.write_failures),
-                        static_cast<unsigned long long>(stats.max_window_latency_ms));
+                        static_cast<unsigned long long>(stats.max_window_latency_ms),
+                        static_cast<unsigned long long>(now));
             next_stats = now + 30000;
         }
 #endif
@@ -414,7 +484,7 @@ int main(int argc, char** argv) {
     ResidentOptions options;
     if (argc < 3 || !read_options(argc, argv, options)) {
         std::fputs("Usage: chirpcanvas_rv1103_resident PRIVATE_STATE_DIR MODEL [--fixture] "
-                   "[--threshold-logit VALUE] [--panel-assets DIR --ble-address ADDRESS]\n", stderr);
+                   "[--threshold-logit VALUE] [--panel-assets DIR --ble-address ADDRESS] [--nand-log PATH]\n", stderr);
         return 2;
     }
     const bool with_fixture = options.fixture;
@@ -429,6 +499,10 @@ int main(int argc, char** argv) {
     std::setvbuf(stdout, nullptr, _IOLBF, 0);
     std::signal(SIGINT, stop);
     std::signal(SIGTERM, stop);
+#if defined(CHIRP_RV1103_RESIDENT)
+    NandDebugLog nand_log(options.nand_log);
+    if (!options.nand_log.empty()) std::puts("DEBUG NAND enabled sync_seconds=30 rotate_kib=512");
+#endif
 
     Fd uart(open(kUart, O_RDWR | O_NOCTTY | O_NONBLOCK | O_CLOEXEC));
     if (uart.value < 0 || !configure_uart(uart.value)) {
@@ -508,7 +582,7 @@ int main(int argc, char** argv) {
                 rtc.validity == TimeValidity::Valid, static_cast<long long>(rtc.utc),
                 options.threshold_q, options.threshold_logit, static_cast<unsigned>(format.hop_ms),
                 static_cast<unsigned>(format.rules_version));
-    auto pump = std::make_unique<BoardCapturePump>(capture);
+    auto pump = std::make_unique<BoardCapturePump>(capture, !options.nand_log.empty());
     if (!runtime->start(monotonic_ms(), assets, rtc) || !pump->start()) {
         std::perror("Could not start resident capture");
         return 1;

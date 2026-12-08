@@ -42,7 +42,7 @@ public:
         bool gap = false;
     };
 
-    explicit BoardCapturePump(BoardCapture& device) : device_(device) {}
+    explicit BoardCapturePump(BoardCapture& device, bool debug = false) : device_(device), debug_(debug) {}
     ~BoardCapturePump();
     bool start();
     BoardCapture::Result next(BoardCapture::Period& period, Status& status);
@@ -51,6 +51,7 @@ private:
     static constexpr std::size_t kQueuePeriods = 24;
     void run();
     BoardCapture& device_;
+    const bool debug_;
     std::array<BoardCapture::Period, kQueuePeriods> queue_{};
     std::size_t next_read_ = 0;
     std::size_t count_ = 0;

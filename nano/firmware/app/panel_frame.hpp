@@ -101,6 +101,7 @@ private:
     std::array<SpritePlacement, 12> slots_{};
     std::array<std::uint8_t, 33 * 33> qr_{};
     PanelText clock_;
+    PanelText relative_;
     PanelText date_;
     PanelText sun_;
     bool full_ = true;

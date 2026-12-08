@@ -16,7 +16,7 @@
 namespace chirp {
 namespace {
 constexpr unsigned kChannels = 2;
-constexpr unsigned kPreferredPeriods = 32;  // 320 ms on the first board.
+constexpr unsigned kPreferredPeriods = 20;  // 200 ms with 10 ms periods.
 constexpr unsigned kMinimumPeriods = 8;
 
 void set_mask(snd_pcm_hw_params& params, unsigned key, unsigned value) {
@@ -63,7 +63,14 @@ bool BoardCapture::open(const char* device, bool start) {
     set_interval(hardware, SNDRV_PCM_HW_PARAM_CHANNELS, kChannels);
     set_interval(hardware, SNDRV_PCM_HW_PARAM_RATE, kAudioSampleRate);
     set_interval(hardware, SNDRV_PCM_HW_PARAM_PERIOD_SIZE, kPeriodFrames);
-    for (unsigned periods = kPreferredPeriods; periods >= kMinimumPeriods; periods /= 2) {
+    auto limits = hardware;
+    if (ioctl(fd_, SNDRV_PCM_IOCTL_HW_REFINE, &limits) == 0) {
+        const auto& size = limits.intervals[
+            SNDRV_PCM_HW_PARAM_BUFFER_SIZE - SNDRV_PCM_HW_PARAM_FIRST_INTERVAL];
+        std::printf("CAPTURE buffer_limits=%u..%u target_frames=%zu\n",
+                    size.min, size.max, kPeriodFrames * kPreferredPeriods);
+    }
+    for (unsigned periods = kPreferredPeriods; periods >= kMinimumPeriods; --periods) {
         auto candidate = hardware;
         const auto frames = static_cast<unsigned>(kPeriodFrames) * periods;
         set_interval(candidate, SNDRV_PCM_HW_PARAM_BUFFER_SIZE, frames);
@@ -196,7 +203,7 @@ void BoardCapturePump::run() {
         }
         changed_.notify_one();
         if (!recovered) return;
-        if (overruns <= 8 || overruns % 32 == 0) {
+        if (debug_ || overruns <= 8 || overruns % 32 == 0) {
             std::printf("CAPTURE overrun count=%u gap_ms=%llu buffer_frames=%u\n", overruns,
                         static_cast<unsigned long long>(monotonic_ms() - last), device_.buffer_frames());
         }

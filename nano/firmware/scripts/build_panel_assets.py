@@ -14,7 +14,7 @@ import qrcode
 
 LUT_NAMES = ("full_clear", "qual_phase1", "qual_phase2", "qual_phase3",
              "hold_phase1", "hold_phase2", "hold_phase3")
-GLYPHS = "时间未同步一二三四五六七八九十点分刻半日出落年月刚过快了设备用扫码或输入配对，·"
+GLYPHS = "时间未同步一二三四五六七八九十点刻半日出落年月刚过大概快要到设备用扫码或输入配对，·"
 LABELS = " ABCDEFIP0123456789:"
 SKIES = ("night", "dawn", "sunrise", "blue", "sunset", "dusk")
 INK = (

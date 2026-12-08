@@ -50,6 +50,9 @@ int main(int argc, char** argv) {
         panel_sky(true, 1200, view.sun) != PanelSky::Night) return 1;
     const PanelFrame base(assets, view, address, &pair);
     if (!base.valid() || !base.full() || !write_rows(assets, base, (directory + "/base.idx").c_str())) return 1;
+    view.clock = fuzzy_clock(23, 48);
+    const PanelFrame wide(assets, view, address, &base);
+    if (wide.full() || !write_rows(assets, wide, (directory + "/wide.idx").c_str(), &base)) return 1;
     view.clock = fuzzy_clock(18, 15);
     view.birds.birds[view.birds.count++] = {251, SizeClass::Medium};
     const PanelFrame update(assets, view, address, &base);

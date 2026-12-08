@@ -6,7 +6,9 @@ umask 077
 base=${CHIRP_RESIDENT_BASE:-/var/lib/chirpcanvas-first-board}
 kit=/tmp/chirpdiag
 pid=/run/chirpcanvas-first-board.pid
-log=/run/chirpcanvas-first-board.log
+run_log=/run/chirpcanvas-first-board.log
+log=$run_log
+nand_log=
 
 find_diagnostic_volume() {
     for path in /sys/class/ubi/ubi*/mtd_num; do
@@ -75,8 +77,11 @@ start() {
     if [ -f "$base/threshold-logit" ]; then
         set -- "$@" --threshold-logit "$(cat "$base/threshold-logit")"
     fi
+    if [ -n "$nand_log" ]; then set -- "$@" --nand-log "$nand_log"; fi
     display_dir=$base/panel
-    if [ -d "$base/panel-v2" ]; then display_dir=$base/panel-v2; fi
+    for version in panel-v2 panel-v3; do
+        if [ -d "$base/$version" ]; then display_dir=$base/$version; fi
+    done
     if [ -d "$display_dir" ]; then
         set -- "$@" --panel-assets "$display_dir" --ble-address "$(cat "$base/ble-address")"
     fi
@@ -87,6 +92,16 @@ start() {
 
 case "${1:-}" in
     start)
+        if [ -f "$base/enable-nand-debug" ]; then
+            mkdir -p "$base/debug"
+            nand_log="$base/debug/resident.log"
+            # Retain the previous volatile log on a manual start during upgrade.
+            if [ -f "$run_log" ] && [ ! -L "$run_log" ]; then
+                mv "$run_log" "$run_log.pre-nand"
+            fi
+            ln -sfn "$nand_log" "$run_log"
+            log=$nand_log
+        fi
         {
             printf 'BOOT_ID %s\n' "$(cat /proc/sys/kernel/random/boot_id)"
             cat "$base/version"

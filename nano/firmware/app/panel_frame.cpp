@@ -146,17 +146,14 @@ void decode_text(std::string_view text, std::array<std::uint32_t, N>& output) {
     }
 }
 
-PanelText text_line(const PanelAssets& assets, std::string_view text, int top, int max_size, int tracking_percent,
-                    int max_width = 0) {
+PanelText text_line(const PanelAssets& assets, std::string_view text, int top, int font_size, int tracking_percent) {
     PanelText line;
     line.top = top;
     std::array<std::uint32_t, 26> chars{};
     decode_text(text, chars);
     line.count = static_cast<std::size_t>(std::find(chars.begin(), chars.end(), 0U) - chars.begin());
     if (!line.count) return line;
-    // Match the preview's clock fit and optical centering rather than using
-    // fixed-width boxes for both Chinese characters and Fredoka digits.
-    line.height = max_width ? std::min(max_size, max_width / static_cast<int>(line.count)) : max_size;
+    line.height = font_size;
     const int tracking = (line.height * tracking_percent + 50) / 100;
     int x = 0, left = kPanelRows, right = 0;
     for (std::size_t i = 0; i < line.count; ++i) {
@@ -374,20 +371,37 @@ PanelFrame::PanelFrame(const PanelAssets& assets, const PanelSnapshot& view, con
         sun_ = text_line(assets, "用APP扫码，或输入配对码", 548, 24, 5);
         return;
     }
-    clock_ = text_line(assets, view_.clock.utf8.data(), view_.clock.valid ? 145 : 101, 71, 5, 365);
+    place_birds(assets, view_.birds);
+    int blank_bottom = kPanelWidth;
+    for (const auto& slot : slots_) {
+        if (slot.species >= 0) blank_bottom = std::min(blank_bottom, slot.top);
+    }
+    constexpr int date_font = 34, date_height = 40, date_gap = 12;
+    constexpr int clock_font = 66, clock_height = 69, relative_gap = 1;
+    constexpr int sun_font = 32, sun_height = 38, sun_gap = 11;
+    const bool show_date = view_.clock.valid;
+    const bool show_sun = show_date && view_.sun.available;
+    const int date_block = show_date ? date_height + date_gap : 0;
+    const int block_height = date_block + 2 * clock_height + relative_gap +
+                             (show_sun ? sun_gap + sun_height : 0);
+    // Match the preview's 0.64 bias and one date-line lift in the sky above the birds.
+    const int top = std::max(1, (blank_bottom - block_height) * 64 / 100 - (show_date ? date_height : 0));
+    const int relative_top = top + date_block;
+    const int clock_top = relative_top + clock_height + relative_gap;
+    relative_ = text_line(assets, view_.clock.relative.data(), relative_top, clock_font, 5);
+    clock_ = text_line(assets, view_.clock.precise.data(), clock_top, clock_font, 5);
     if (view_.clock.valid) {
         char date[64]{};
         std::snprintf(date, sizeof(date), "%d年%d月%d日", view_.civil.year, view_.civil.month, view_.civil.day);
-        date_ = text_line(assets, date, 101, 31, 8);
+        date_ = text_line(assets, date, top, date_font, 8);
     }
-    if (view_.clock.valid && view_.sun.available) {
+    if (show_sun) {
         char line[80]{};
         const auto rise = view_.sun.sunrise_minute;
         const auto set = view_.sun.sunset_minute;
         std::snprintf(line, sizeof(line), "日出 %02d:%02d · 日落 %02d:%02d", rise / 60, rise % 60, set / 60, set % 60);
-        sun_ = text_line(assets, line, 145 + clock_.height * 124 / 100 + 17, 29, 5);
+        sun_ = text_line(assets, line, clock_top + clock_height + sun_gap, sun_font, 5);
     }
-    place_birds(assets, view_.birds);
     if (!full_) {
         full_ = std::any_of(previous->slots_.begin(), previous->slots_.end(), [&](const auto& old) {
             return old.species >= 0 && std::find(slots_.begin(), slots_.end(), old) == slots_.end();
@@ -434,6 +448,7 @@ bool PanelFrame::row(const PanelAssets& assets, int scan_row, PanelRow& pixels) 
     }
     const auto& ink = assets.ink(view_.sky);
     draw_text(date_, pixels, scan_row, ink[1], ink[2], Outline::Light);
+    draw_text(relative_, pixels, scan_row, ink[0], ink[2], Outline::Clock);
     draw_text(clock_, pixels, scan_row, ink[0], ink[2], Outline::Clock);
     draw_text(sun_, pixels, scan_row, ink[1], ink[2], Outline::Light);
     return true;
