@@ -2,7 +2,6 @@ package com.chirpcanvas.chirpcanvas
 
 import android.Manifest
 import android.annotation.SuppressLint
-import android.content.pm.ApplicationInfo
 import android.content.pm.PackageManager
 import android.location.Location
 import android.location.LocationListener
@@ -30,9 +29,7 @@ class MainActivity : FlutterActivity() {
 
     override fun configureFlutterEngine(flutterEngine: FlutterEngine) {
         super.configureFlutterEngine(flutterEngine)
-        if (applicationInfo.flags and ApplicationInfo.FLAG_DEBUGGABLE != 0) {
-            bleBridge = AndroidBleBridge(this, flutterEngine.dartExecutor.binaryMessenger)
-        }
+        bleBridge = AndroidBleBridge(this, flutterEngine.dartExecutor.binaryMessenger)
         locationChannel = MethodChannel(
             flutterEngine.dartExecutor.binaryMessenger,
             "chirpcanvas/phone_location"
