@@ -7,7 +7,7 @@ struct ClockText {
     bool valid = false;
 };
 // Input is an already-converted local civil time, never a monotonic timer.
-// Rounds to the nearest five minutes, including rollover at midnight.
+// Uses the display preview's five-minute phrases and next-hour rollover.
 ClockText fuzzy_clock(unsigned hour, unsigned minute, bool time_valid = true) noexcept;
 }  // namespace chirp
 

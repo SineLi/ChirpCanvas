@@ -41,7 +41,7 @@ constexpr unsigned kLinkLine = 2;  // GPIO1_A2, low when E104 connects.
 constexpr std::size_t kCodeLength = 6;
 constexpr std::uint16_t kFixtureRulesVersion = UINT16_MAX;
 #if defined(CHIRP_RV1103_RESIDENT)
-constexpr char kVersion[] = "panel-d4";
+constexpr char kVersion[] = "panel-d5";
 constexpr std::uint16_t kResidentRulesVersion = 1;
 
 struct ResidentOptions {
@@ -194,15 +194,24 @@ struct BoardService {
     MonotonicMs next_stats = last_pcm + 30000;
     bool last_pressed = false;
     std::optional<RefreshRequest> refresh_request{};
+    std::optional<PanelSky> requested_sky{};
 
     void refresh(bool bound, std::string_view code) {
+        if (!panel) return;
+        const auto clock = core.clock_text();
+        const auto civil = core.local_civil_time();
+        const auto sun = core.today_sun();
+        const auto sky = panel_sky(clock.valid, civil.minute_of_day, sun);
+        if (requested_sky && *requested_sky != sky && !refresh_request) core.request_display_update();
+        requested_sky = sky;
         if (!refresh_request) return;
         PanelSnapshot view;
         view.bound = bound;
         std::copy_n(code.begin(), kCodeLength, view.code.begin());
-        view.period = core.background_period();
-        view.clock = core.clock_text();
-        view.sun = core.today_sun();
+        view.sky = sky;
+        view.clock = clock;
+        view.civil = civil;
+        view.sun = sun;
         view.birds = refresh_request->purpose == RefreshPurpose::Scene ? core.pending_scene() : core.displayed_scene();
         panel->submit(view, (refresh_request->reasons & Recovery) != 0);
         refresh_request.reset();

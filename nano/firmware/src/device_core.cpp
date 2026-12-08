@@ -102,16 +102,20 @@ ObserveStatus DeviceCore::tracker_observe(const SpeciesId* confirmed, std::size_
 }
 
 Selection DeviceCore::tracker_select(MonotonicMs now) {
-    return tracker_.select(now, assets_, {3, 3, 3}, &displayed_selection_);
+    return tracker_.select(now, assets_, {5, 4, 3}, &displayed_selection_);
 }
 
 const ViewRevision& DeviceCore::compute_desired(MonotonicMs now) {
     const auto now_time = time_.now();
     const bool valid = now_time.validity == TimeValidity::Valid;
     if (valid) {
-        const auto civil = to_civil(now_time.utc, tz_offset());
+        const auto offset = tz_offset();
+        const auto civil = to_civil(now_time.utc, offset);
         const auto minute = static_cast<std::uint16_t>(civil.minute_of_day);
         const bool was_valid = last_clock_validity_ == TimeValidity::Valid;
+        if (was_valid && (civil.year != civil_.year || civil.month != civil_.month ||
+                          civil.day != civil_.day)) ++desired_.display;
+        civil_ = civil;
         if (minute != last_clock_minute_ || was_valid != valid) {
             ++desired_.clock;
             last_clock_minute_ = minute;
@@ -120,7 +124,7 @@ const ViewRevision& DeviceCore::compute_desired(MonotonicMs now) {
         const auto location = location_.read();
         if (location.set) {
             sun_ = sun_times(civil.year, civil.month, civil.day, location.latitude,
-                             location.longitude, tz_offset());
+                             location.longitude, offset);
         } else {
             sun_ = SunTimes{};  // unset or cleared: hide sunrise/sunset (LOC-02)
         }
@@ -132,6 +136,7 @@ const ViewRevision& DeviceCore::compute_desired(MonotonicMs now) {
     } else if (last_clock_validity_ != TimeValidity::Unconfirmed) {
         ++desired_.clock;
         clock_text_ = fuzzy_clock(0, 0, false);
+        civil_ = {};
     }
     last_clock_validity_ = valid ? TimeValidity::Valid : TimeValidity::Unconfirmed;
 

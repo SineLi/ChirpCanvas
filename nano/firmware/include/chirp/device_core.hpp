@@ -66,6 +66,7 @@ public:
 
     // --- views for the display adapter ---
     ClockText clock_text() const { return clock_text_; }
+    CivilTime local_civil_time() const { return civil_; }
     DayPeriod background_period() const { return background_; }
     SunTimes today_sun() const { return sun_; }
     Selection displayed_scene() const { return displayed_selection_; }
@@ -106,6 +107,7 @@ private:
     ActivityTracker tracker_{};
     std::array<AssetInfo, kSpeciesCount> assets_{};
     ClockText clock_text_{};
+    CivilTime civil_{};
     SunTimes sun_{};
     DayPeriod background_ = DayPeriod::Night;
     Selection displayed_selection_{};

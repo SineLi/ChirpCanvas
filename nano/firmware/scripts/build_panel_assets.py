@@ -14,8 +14,18 @@ import qrcode
 
 LUT_NAMES = ("full_clear", "qual_phase1", "qual_phase2", "qual_phase3",
              "hold_phase1", "hold_phase2", "hold_phase3")
-GLYPHS = "时 间 未 同 步 一 二 三 四 五 六 七 八 九 十 点 左 右 零 分 刻 半 日 出 落"
-LABELS = "CHIRPCANVAS ABCDEF0123456789:"
+GLYPHS = "时间未同步一二三四五六七八九十点分刻半日出落年月刚过快了设备用扫码或输入配对，·"
+LABELS = " ABCDEFIP0123456789:"
+SKIES = ("night", "dawn", "sunrise", "blue", "sunset", "dusk")
+INK = (
+    ("efece4", "120b1a"), ("f3f5fa", "16223d"), ("faf4ec", "3b2030"),
+    ("f6f9fc", "1c3252"), ("faf4ec", "3b2030"), ("f3f5fa", "16223d"),
+)
+LIGHT = (
+    ((.58, .64, .83), (.01, .02, .05)), ((.80, .85, .96), (.01, .02, .04)),
+    ((1.03, .95, .81), (.03, .01, 0)), ((1, 1, 1), (0, 0, 0)),
+    ((1.03, .86, .72), (.04, .01, 0)), ((.76, .75, .89), (.01, .01, .04)),
+)
 
 
 def nearest(colors, ids, palette):
@@ -30,17 +40,27 @@ def nearest(colors, ids, palette):
 
 
 def glyph_atlas(preview):
-    cjk = ImageFont.truetype(preview / "fonts/ZCOOLKuaiLe-Regular.ttf", 31)
-    latin = ImageFont.truetype(preview / "fonts/Fredoka.ttf", 31)
+    cjk = ImageFont.truetype(preview / "fonts/ZCOOLKuaiLe-Regular.ttf", 64)
+    numerals = ImageFont.truetype(preview / "fonts/Fredoka.ttf", 64)
+    numerals.set_variation_by_axes([460])
+    digit_width = max(int(round(numerals.getlength(n))) for n in "0123456789")
     out = bytearray()
     for char in sorted(set(GLYPHS + LABELS)):
-        canvas = Image.new("L", (32, 32))
-        face = latin if char.isascii() else cjk
-        left, top, right, bottom = face.getbbox(char)
-        ImageDraw.Draw(canvas).text(((32 - right + left) // 2 - left, (32 - bottom + top) // 2 - top),
-                                    char, font=face, fill=255)
-        out.extend(struct.pack("<I", ord(char)))
-        out.extend(np.packbits(np.asarray(canvas) >= 112).tobytes())
+        canvas = Image.new("L", (64, 64))
+        face = numerals if char in "0123456789:" else cjk
+        left, _, _, _ = face.getbbox(char, anchor="ls")
+        advance = digit_width if char.isdigit() else int(round(face.getlength(char)))
+        # The numerals share one advance. Position actual ink inside each
+        # advance from its width so the whole line can be centered optically.
+        ImageDraw.Draw(canvas).text((-left, 54), char, font=face, fill=255, anchor="ls")
+        mask = np.asarray(canvas) >= 112
+        columns = np.flatnonzero(mask.any(axis=0))
+        width = int(columns[-1] - columns[0] + 1) if columns.size else 0
+        bitmap = np.zeros((64, 64), dtype=bool)
+        if width:
+            bitmap[:, :width] = mask[:, columns[0]:columns[-1] + 1]
+        out.extend(struct.pack("<IBB", ord(char), width, min(64, advance)))
+        out.extend(np.packbits(bitmap).tobytes())
     return bytes(out)
 
 
@@ -77,26 +97,38 @@ def build(args):
         assert expected == files[f"hold_phase{phase}.bin"]
 
     backgrounds = bytearray()
-    for name in ("night", "sunrise", "blue", "dusk"):
+    for name in SKIES:
         image = Image.open(args.preview / f"backgrounds/{name}.png").convert("RGB")
         assert image.size == (480, 720)
         pixels = nearest(np.asarray(image), ids, palette)
         backgrounds.extend(np.rot90(pixels, -1).tobytes())
     files["backgrounds.bin"] = bytes(backgrounds)
 
-    sprites = bytearray()
+    sprites, sprite_index = bytearray(), bytearray()
     for species in range(256):
         bird = Image.open(args.preview / f"dithered-birds/{species:03}.png").convert("RGBA")
-        bird.thumbnail((128, 136), Image.Resampling.NEAREST)
         source = np.asarray(bird)
         opaque = source[:, :, 3] >= 128
         assert opaque.any(), species
-        canvas = np.full((136, 128), 255, dtype=np.uint8)
-        sx, sy = (128 - bird.width) // 2, 136 - bird.height
-        sprite = canvas[sy:sy + bird.height, sx:sx + bird.width]
+        assert 0 < bird.width <= 240 and 0 < bird.height <= 360, species
+        sprite = np.full(opaque.shape, 255, dtype=np.uint8)
         sprite[opaque] = nearest(source[:, :, :3][opaque], ids, palette)
-        sprites.extend(canvas.T.tobytes())
+        sprite_index.extend(struct.pack("<IHH", len(sprites), bird.width, bird.height))
+        sprites.extend(sprite.T.tobytes())
     files["birds.bin"] = bytes(sprites)
+    files["bird_index.bin"] = bytes(sprite_index)
+
+    base_colors = np.zeros((64, 3), dtype=np.int32)
+    base_colors[ids] = palette
+    ambient = bytearray()
+    for name, (multiply, add) in zip(SKIES, LIGHT):
+        light = base_colors * np.array(multiply) + np.array(add) * 255
+        for large in (False, True):
+            brightness = .93 if large and name in ("dawn", "dusk", "night") else 1
+            ambient.extend(nearest(np.clip(light * brightness, 0, 255), ids, palette).tobytes())
+    files["bird_light.bin"] = bytes(ambient)
+    inks = np.array([[tuple(bytes.fromhex(color)) for color in ("ffffff", *pair)] for pair in INK])
+    files["ink.bin"] = nearest(inks, ids, palette).tobytes()
     files["glyphs.bin"] = glyph_atlas(args.preview)
     files["qr.bin"] = qr_template()
     files["palette.csv"] = args.palette.read_bytes().replace(b"\r\n", b"\n")

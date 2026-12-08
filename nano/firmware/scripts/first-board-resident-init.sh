@@ -75,8 +75,10 @@ start() {
     if [ -f "$base/threshold-logit" ]; then
         set -- "$@" --threshold-logit "$(cat "$base/threshold-logit")"
     fi
-    if [ -d "$base/panel" ]; then
-        set -- "$@" --panel-assets "$base/panel" --ble-address "$(cat "$base/ble-address")"
+    display_dir=$base/panel
+    if [ -d "$base/panel-v2" ]; then display_dir=$base/panel-v2; fi
+    if [ -d "$display_dir" ]; then
+        set -- "$@" --panel-assets "$display_dir" --ble-address "$(cat "$base/ble-address")"
     fi
     export LD_LIBRARY_PATH="$kit"
     start-stop-daemon -S -b -m -p "$pid" -x /bin/sh -- -c \

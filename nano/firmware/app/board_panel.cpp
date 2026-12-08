@@ -280,9 +280,9 @@ void BoardPanel::run() {
         bool changed = true;
         bool ok = frame.valid() && (full || compare(assets_, frame, *displayed, changed));
         if (ok && changed) {
-            std::printf("PANEL start %s bound=%d valid_time=%d period=%u birds=%zu\n",
+            std::printf("PANEL start %s bound=%d valid_time=%d sky=%u birds=%zu\n",
                         full ? "full" : "partial", view.bound, view.clock.valid,
-                        static_cast<unsigned>(view.period), view.birds.count);
+                        static_cast<unsigned>(view.sky), view.birds.count);
             PanelBus bus;
             ok = bus.open_device() && bus.refresh(assets_, frame, displayed ? &*displayed : nullptr, full);
             if (!ok) bus.recover();

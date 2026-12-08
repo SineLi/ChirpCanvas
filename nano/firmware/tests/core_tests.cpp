@@ -96,9 +96,10 @@ void activity_capacity() {
 }
 
 void clock_boundaries() {
-    CHECK(std::strcmp(chirp::fuzzy_clock(7, 15).utf8.data(), "七点一刻左右") == 0);
-    CHECK(std::strcmp(chirp::fuzzy_clock(7, 30).utf8.data(), "七点半左右") == 0);
-    CHECK(std::strcmp(chirp::fuzzy_clock(23, 58).utf8.data(), "十二点左右") == 0);
+    CHECK(std::strcmp(chirp::fuzzy_clock(7, 15).utf8.data(), "七点一刻") == 0);
+    CHECK(std::strcmp(chirp::fuzzy_clock(7, 30).utf8.data(), "七点半") == 0);
+    CHECK(std::strcmp(chirp::fuzzy_clock(23, 58).utf8.data(), "快十二点了") == 0);
+    CHECK(std::strcmp(chirp::fuzzy_clock(12, 37).utf8.data(), "刚过十二点半") == 0);
     CHECK(std::strcmp(chirp::fuzzy_clock(0, 0, false).utf8.data(), "时间未同步") == 0);
     CHECK(!chirp::fuzzy_clock(24, 0).valid);
     CHECK(!chirp::fuzzy_clock(0, 60).valid);
@@ -106,7 +107,7 @@ void clock_boundaries() {
         for (unsigned minute = 0; minute < 60; ++minute) {
             const auto text = chirp::fuzzy_clock(hour, minute);
             CHECK(text.valid);
-            CHECK(std::strlen(text.utf8.data()) < text.utf8.size());
+            CHECK(std::strlen(text.utf8.data()) <= 18);
         }
     }
 }

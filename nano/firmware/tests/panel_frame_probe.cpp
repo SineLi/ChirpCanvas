@@ -37,16 +37,29 @@ int main(int argc, char** argv) {
     if (!pair.valid() || !pair.full() || !write_rows(assets, pair, (directory + "/pair.idx").c_str())) return 1;
     view.bound = true;
     view.clock = fuzzy_clock(18, 0);
-    view.period = DayPeriod::Dusk;
+    view.civil = {2026, 12, 8, 1080};
+    view.sky = PanelSky::Day;
     view.sun = {true, false, false, 390, 1140};
+    if (panel_sky(false, 390, view.sun) != PanelSky::Night ||
+        panel_sky(true, 329, view.sun) != PanelSky::Night ||
+        panel_sky(true, 330, view.sun) != PanelSky::Dawn ||
+        panel_sky(true, 390, view.sun) != PanelSky::Sunrise ||
+        panel_sky(true, 450, view.sun) != PanelSky::Day ||
+        panel_sky(true, 1080, view.sun) != PanelSky::Sunset ||
+        panel_sky(true, 1140, view.sun) != PanelSky::Dusk ||
+        panel_sky(true, 1200, view.sun) != PanelSky::Night) return 1;
     const PanelFrame base(assets, view, address, &pair);
     if (!base.valid() || !base.full() || !write_rows(assets, base, (directory + "/base.idx").c_str())) return 1;
     view.clock = fuzzy_clock(18, 15);
-    view.birds.birds[view.birds.count++].species = 251;
+    view.birds.birds[view.birds.count++] = {251, SizeClass::Medium};
     const PanelFrame update(assets, view, address, &base);
     if (!update.valid() || update.full() ||
         !write_rows(assets, update, (directory + "/update.idx").c_str(), &base)) return 1;
     view.birds.count = 0;
     const PanelFrame removal(assets, view, address, &update);
-    return removal.full() ? 0 : 1;
+    if (!removal.full()) return 1;
+    view.clock = fuzzy_clock(18, 0);
+    view.civil.day = 9;
+    const PanelFrame tomorrow(assets, view, address, &base);
+    return !tomorrow.full() && write_rows(assets, tomorrow, (directory + "/date-update.idx").c_str(), &base) ? 0 : 1;
 }

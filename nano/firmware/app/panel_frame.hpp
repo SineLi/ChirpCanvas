@@ -11,13 +11,42 @@ constexpr std::uint8_t kPanelHold = 29;
 using PanelRow = std::array<std::uint8_t, kPanelWidth>;
 using PairingCode = std::array<char, 7>;
 
+enum class PanelSky : std::uint8_t { Night, Dawn, Sunrise, Day, Sunset, Dusk };
+constexpr std::size_t kPanelSkyCount = 6;
+PanelSky panel_sky(bool valid_time, int minute, const SunTimes& sun);
+
 struct PanelSnapshot {
     bool bound = false;
     PairingCode code{};
-    DayPeriod period = DayPeriod::Night;
+    PanelSky sky = PanelSky::Night;
     ClockText clock{};
+    CivilTime civil{};
     SunTimes sun{};
     Selection birds{};
+};
+
+struct PanelGlyph {
+    const std::uint8_t* bitmap = nullptr;
+    int width = 0;
+    int advance = 0;
+};
+
+struct PanelText {
+    struct Glyph {
+        PanelGlyph source{};
+        int left = 0;
+        int width = 0;
+    };
+    std::array<Glyph, 26> glyphs{};
+    std::size_t count = 0;
+    int height = 0;
+    int top = 0;
+};
+
+struct PanelSprite {
+    std::uint32_t offset = 0;
+    std::uint16_t width = 0;
+    std::uint16_t height = 0;
 };
 
 class PanelAssets {
@@ -31,12 +60,17 @@ public:
     int backgrounds = -1;
     int birds = -1;
     std::array<std::uint8_t, 33 * 33> qr_template{};
-    bool glyph(std::uint32_t codepoint, unsigned x, unsigned y) const;
+    std::array<PanelSprite, kSpeciesCount> sprites{};
+    PanelGlyph glyph(std::uint32_t codepoint) const;
+    const std::array<std::uint8_t, 3>& ink(PanelSky sky) const;
+    std::uint8_t light(PanelSky sky, SizeClass size, std::uint8_t recipe) const;
 
 private:
-    // Four-byte codepoint and 32 rows of four bitmap bytes.
-    static constexpr std::size_t kGlyphBytes = 132;
-    std::array<std::uint8_t, 64 * kGlyphBytes> glyphs_{};
+    // Codepoint, ink width, advance, then 64 rows of eight bitmap bytes.
+    static constexpr std::size_t kGlyphBytes = 6 + 64 * 8;
+    std::array<std::uint8_t, 80 * kGlyphBytes> glyphs_{};
+    std::array<std::array<std::uint8_t, 3>, kPanelSkyCount> ink_{};
+    std::array<std::uint8_t, kPanelSkyCount * 2 * 64> light_{};
     unsigned glyph_count_ = 0;
     bool valid_ = false;
 };
@@ -51,11 +85,24 @@ public:
     bool row(const PanelAssets& assets, int scan_row, PanelRow& pixels) const;
 
 private:
+    struct SpritePlacement {
+        int species = -1;
+        SizeClass size{};
+        int left = 0;
+        int top = 0;
+        int width = 0;
+        int height = 0;
+        bool flip = false;
+        bool operator==(const SpritePlacement& other) const;
+    };
+    void place_birds(const PanelAssets& assets, const Selection& birds);
+
     PanelSnapshot view_;
-    std::array<int, 9> slots_{};
+    std::array<SpritePlacement, 12> slots_{};
     std::array<std::uint8_t, 33 * 33> qr_{};
-    std::array<std::uint32_t, 24> clock_{};
-    std::array<std::uint32_t, 24> sun_{};
+    PanelText clock_;
+    PanelText date_;
+    PanelText sun_;
     bool full_ = true;
     bool valid_ = true;
 };
