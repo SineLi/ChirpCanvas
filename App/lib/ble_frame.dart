@@ -412,6 +412,11 @@ class BleFrame extends FrameController {
       );
       if (current()) _lastSynced = DateTime.now();
     } catch (error) {
+      if (error is HitLogProtocolFailure &&
+          error.status == HitLogStatus.unauthorized &&
+          current()) {
+        await _dropLink();
+      }
       _syncInterrupted = true;
       debugPrint('ChirpBLE: history sync interrupted (${error.runtimeType})');
     } finally {

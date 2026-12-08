@@ -75,8 +75,7 @@ Future<void> main() async {
         save: writeAndroidSavedLocation,
       );
     }
-    const useAndroidBle =
-        kDebugMode && bool.fromEnvironment('CHIRP_ANDROID_BLE_PROBE');
+    const useAndroidBle = bool.fromEnvironment('CHIRP_ANDROID_BLE_PROBE');
     const useWebBle = kIsWeb && bool.fromEnvironment('CHIRP_WEB_BLE_PROBE');
     final savedOffset = decodeSavedOffset(
       locationPreference?.savedId ?? preferences?.getString(_locationKey),

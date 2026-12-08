@@ -7,6 +7,11 @@ plugins {
     id("dev.flutter.flutter-gradle-plugin")
 }
 
+val bleDefine = Base64.getEncoder().encodeToString(
+    "CHIRP_ANDROID_BLE_PROBE=true".toByteArray(Charsets.UTF_8)
+)
+val enableRealBle = bleDefine in providers.gradleProperty("dart-defines").orNull.orEmpty().split(',')
+
 android {
     namespace = "com.chirpcanvas.chirpcanvas"
     compileSdk = flutter.compileSdkVersion
@@ -23,7 +28,8 @@ android {
 
     defaultConfig {
         // TODO: Specify your own unique Application ID (https://developer.android.com/studio/build/application-id.html).
-        applicationId = "com.chirpcanvas.chirpcanvas"
+        applicationId = if (enableRealBle) "com.chirpcanvas.chirpcanvas.ble"
+            else "com.chirpcanvas.chirpcanvas"
         // You can update the following values to match your application needs.
         // For more information, see: https://flutter.dev/to/review-gradle-config.
         minSdk = flutter.minSdkVersion
@@ -33,17 +39,6 @@ android {
     }
 
     buildTypes {
-        debug {
-            // Use Flutter's actual Dart define so the real transport and isolated
-            // application ID always select the same debug build.
-            val bleDefine = Base64.getEncoder().encodeToString(
-                "CHIRP_ANDROID_BLE_PROBE=true".toByteArray(Charsets.UTF_8)
-            )
-            val defines = providers.gradleProperty("dart-defines").orNull.orEmpty().split(',')
-            if (bleDefine in defines) {
-                applicationIdSuffix = ".ble"
-            }
-        }
         release {
             // TODO: Add your own signing config for the release build.
             // Signing with the debug keys for now, so `flutter run --release` works.
