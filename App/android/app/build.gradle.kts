@@ -16,6 +16,13 @@ android {
     namespace = "com.chirpcanvas.chirpcanvas"
     compileSdk = flutter.compileSdkVersion
     ndkVersion = flutter.ndkVersion
+    buildFeatures { buildConfig = true }
+
+    if (enableRealBle) {
+        sourceSets.matching { it.name == "release" || it.name == "profile" }.configureEach {
+            manifest.srcFile("src/ble/AndroidManifest.xml")
+        }
+    }
 
     compileOptions {
         sourceCompatibility = JavaVersion.VERSION_17
@@ -30,6 +37,7 @@ android {
         // TODO: Specify your own unique Application ID (https://developer.android.com/studio/build/application-id.html).
         applicationId = if (enableRealBle) "com.chirpcanvas.chirpcanvas.ble"
             else "com.chirpcanvas.chirpcanvas"
+        buildConfigField("boolean", "REAL_BLE_ENABLED", enableRealBle.toString())
         // You can update the following values to match your application needs.
         // For more information, see: https://flutter.dev/to/review-gradle-config.
         minSdk = flutter.minSdkVersion
