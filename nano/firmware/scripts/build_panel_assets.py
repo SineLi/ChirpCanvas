@@ -15,6 +15,11 @@ import qrcode
 LUT_NAMES = ("full_clear", "qual_phase1", "qual_phase2", "qual_phase3",
              "hold_phase1", "hold_phase2", "hold_phase3")
 GLYPHS = "时间未同步一二三四五六七八九十点刻半日出落年月刚过大概快要到设备用扫码或输入配对，·"
+DATE_GLYPHS = (
+    "正冬腊闰初廿"
+    "小寒大寒立春雨水惊蛰春分清明谷雨立夏小满芒种夏至"
+    "小暑大暑立秋处暑白露秋分寒露霜降立冬小雪大雪冬至"
+)
 LABELS = " ABCDEFIP0123456789:"
 SKIES = ("night", "dawn", "sunrise", "blue", "sunset", "dusk")
 INK = (
@@ -45,7 +50,7 @@ def glyph_atlas(preview):
     numerals.set_variation_by_axes([460])
     digit_width = max(int(round(numerals.getlength(n))) for n in "0123456789")
     out = bytearray()
-    for char in sorted(set(GLYPHS + LABELS)):
+    for char in sorted(set(GLYPHS + DATE_GLYPHS + LABELS)):
         canvas = Image.new("L", (64, 64))
         face = numerals if char in "0123456789:" else cjk
         left, _, _, _ = face.getbbox(char, anchor="ls")
@@ -130,6 +135,8 @@ def build(args):
     inks = np.array([[tuple(bytes.fromhex(color)) for color in ("ffffff", *pair)] for pair in INK])
     files["ink.bin"] = nearest(inks, ids, palette).tobytes()
     files["glyphs.bin"] = glyph_atlas(args.preview)
+    for license_name in ("Fredoka-OFL.txt", "ZCOOLKuaiLe-OFL.txt"):
+        files[license_name] = (args.preview / "fonts" / license_name).read_bytes()
     files["qr.bin"] = qr_template()
     files["palette.csv"] = args.palette.read_bytes().replace(b"\r\n", b"\n")
 

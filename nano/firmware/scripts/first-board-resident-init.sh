@@ -79,7 +79,7 @@ start() {
     fi
     if [ -n "$nand_log" ]; then set -- "$@" --nand-log "$nand_log"; fi
     display_dir=$base/panel
-    for version in panel-v2 panel-v3; do
+    for version in panel-v2 panel-v3 panel-v4; do
         if [ -d "$base/$version" ]; then display_dir=$base/$version; fi
     done
     if [ -d "$display_dir" ]; then

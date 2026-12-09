@@ -1,4 +1,5 @@
 #include "panel_frame.hpp"
+#include "panel_calendar.hpp"
 
 #include <algorithm>
 #include <cerrno>
@@ -372,7 +373,7 @@ PanelFrame::PanelFrame(const PanelAssets& assets, const PanelSnapshot& view, con
         return;
     }
     place_birds(assets, view_.birds);
-    constexpr int date_font = 34, date_height = 40, date_gap = 12;
+    constexpr int date_font = 34, date_height = 40, date_gap = 12, date_tracking = 5;
     constexpr int clock_font = 66, clock_height = 69, relative_gap = 1;
     constexpr int sun_font = 32, sun_gap = 11;
     // Fixed rows keep a bird-only update out of the entire text region.
@@ -382,9 +383,11 @@ PanelFrame::PanelFrame(const PanelAssets& assets, const PanelSnapshot& view, con
     relative_ = text_line(assets, view_.clock.relative.data(), relative_top, clock_font, 5);
     clock_ = text_line(assets, view_.clock.precise.data(), clock_top, clock_font, 5);
     if (view_.clock.valid) {
-        char date[64]{};
-        std::snprintf(date, sizeof(date), "%d年%d月%d日", view_.civil.year, view_.civil.month, view_.civil.day);
-        date_ = text_line(assets, date, top, date_font, 8);
+        date_ = text_line(assets, panel_date_text(view_.civil), top, date_font, date_tracking);
+        if (std::any_of(date_.glyphs.begin(), date_.glyphs.begin() + date_.count,
+                        [](const auto& glyph) { return !glyph.source.bitmap; })) {
+            date_ = text_line(assets, panel_date_text(view_.civil, false), top, date_font, date_tracking);
+        }
     }
     if (view_.clock.valid && view_.sun.available) {
         char line[80]{};

@@ -1,4 +1,5 @@
 #include "panel_frame.hpp"
+#include "panel_calendar.hpp"
 
 #include <algorithm>
 #include <fstream>
@@ -27,6 +28,12 @@ bool write_rows(const PanelAssets& assets, const PanelFrame& frame, const char* 
 
 int main(int argc, char** argv) {
     if (argc != 4 || std::string_view(argv[3]).size() != 6) return 2;
+    if (panel_date_text({2000, 1, 1}) != "1月1日·冬月廿五" ||
+        panel_date_text({2026, 12, 7}) != "12月7日·十月廿九 大雪" ||
+        panel_date_text({2026, 12, 22}) != "12月22日·冬月十四 冬至" ||
+        panel_date_text({2034, 1, 5}) != "1月5日·闰冬月十五 小寒" ||
+        panel_date_text({2100, 1, 1}) != "1月1日" ||
+        !panel_date_text({2026, 2, 29}).empty()) return 1;
     const PanelAssets assets(argv[1]);
     if (!assets.valid()) return 2;
     const std::string address("AA:BB:CC:DD:EE:FF");
@@ -68,5 +75,14 @@ int main(int argc, char** argv) {
     view.clock = fuzzy_clock(18, 0);
     view.civil.day = 9;
     const PanelFrame tomorrow(assets, view, address, &base);
-    return !tomorrow.full() && write_rows(assets, tomorrow, (directory + "/date-update.idx").c_str(), &base) ? 0 : 1;
+    if (tomorrow.full() || !write_rows(assets, tomorrow, (directory + "/date-update.idx").c_str(), &base)) return 1;
+    view.civil = {2026, 12, 22, 1080};
+    const PanelFrame solstice(assets, view, address, &base);
+    if (!write_rows(assets, solstice, (directory + "/date-solstice.idx").c_str(), &base)) return 1;
+    view.civil = {2090, 10, 8, 1080};
+    const PanelFrame leap(assets, view, address, &base);
+    if (!write_rows(assets, leap, (directory + "/date-leap.idx").c_str(), &base)) return 1;
+    view.clock = fuzzy_clock(18, 0, false);
+    const PanelFrame untrusted(assets, view, address, &base);
+    return write_rows(assets, untrusted, (directory + "/untrusted.idx").c_str()) ? 0 : 1;
 }

@@ -68,7 +68,7 @@ public:
 private:
     // Codepoint, ink width, advance, then 64 rows of eight bitmap bytes.
     static constexpr std::size_t kGlyphBytes = 6 + 64 * 8;
-    std::array<std::uint8_t, 80 * kGlyphBytes> glyphs_{};
+    std::array<std::uint8_t, 96 * kGlyphBytes> glyphs_{};
     std::array<std::array<std::uint8_t, 3>, kPanelSkyCount> ink_{};
     std::array<std::uint8_t, kPanelSkyCount * 2 * 64> light_{};
     unsigned glyph_count_ = 0;
