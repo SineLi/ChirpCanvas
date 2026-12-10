@@ -1,0 +1,3 @@
+# The board runs these scripts by byte hash, including on Windows checkouts.
+*.sh text eol=lf
+candidate/manifest.txt text eol=lf
