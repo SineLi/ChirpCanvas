@@ -1,7 +1,9 @@
 # RV1103 first-board display assets
 
-`first-board.zip` contains deployable, indexed assets. Unpack it to the
-resident service's `panel/` directory and run `sha256sum -c SHA256SUMS` there.
+`first-board.zip` contains the reviewed `panel-v4` assets. Unpack it to the
+resident service's `panel-v4/` directory and run `sha256sum -c SHA256SUMS` there.
+The atlas includes the Gregorian date, lunar month and day (including leap
+months), and all 24 solar terms for the resident calendar renderer.
 The controller expects a clockwise rotation from 480×720 artwork to the
 720×480 scan order. The six backgrounds and lighting tables follow the
 approved preview's night, dawn, sunrise, day, sunset and dusk. The date,
