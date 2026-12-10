@@ -96,17 +96,24 @@ void activity_capacity() {
 }
 
 void clock_boundaries() {
-    CHECK(std::strcmp(chirp::fuzzy_clock(7, 15).utf8.data(), "七点一刻左右") == 0);
-    CHECK(std::strcmp(chirp::fuzzy_clock(7, 30).utf8.data(), "七点半左右") == 0);
-    CHECK(std::strcmp(chirp::fuzzy_clock(23, 58).utf8.data(), "十二点左右") == 0);
-    CHECK(std::strcmp(chirp::fuzzy_clock(0, 0, false).utf8.data(), "时间未同步") == 0);
+    CHECK(std::strcmp(chirp::fuzzy_clock(7, 15).precise.data(), "七点一刻") == 0);
+    CHECK(std::strcmp(chirp::fuzzy_clock(7, 30).precise.data(), "七点半") == 0);
+    CHECK(std::strcmp(chirp::fuzzy_clock(23, 58).precise.data(), "十二点") == 0);
+    CHECK(std::strcmp(chirp::fuzzy_clock(23, 57).relative.data(), "快要到") == 0);
+    CHECK(std::strcmp(chirp::fuzzy_clock(23, 57, true, true).relative.data(), "大概") == 0);
+    CHECK(std::strcmp(chirp::fuzzy_clock(12, 48).relative.data(), "刚刚过") == 0);
+    CHECK(std::strcmp(chirp::fuzzy_clock(12, 48, true, true).relative.data(), "大概") == 0);
+    CHECK(std::strcmp(chirp::fuzzy_clock(12, 45).precise.data(), "十二点四十五") == 0);
+    CHECK(std::strcmp(chirp::fuzzy_clock(0, 0, false).precise.data(), "时间未同步") == 0);
+    CHECK(chirp::fuzzy_clock(0, 0, false).relative[0] == 0);
     CHECK(!chirp::fuzzy_clock(24, 0).valid);
     CHECK(!chirp::fuzzy_clock(0, 60).valid);
     for (unsigned hour = 0; hour < 24; ++hour) {
         for (unsigned minute = 0; minute < 60; ++minute) {
             const auto text = chirp::fuzzy_clock(hour, minute);
             CHECK(text.valid);
-            CHECK(std::strlen(text.utf8.data()) < text.utf8.size());
+            CHECK(std::strlen(text.precise.data()) <= 18);
+            CHECK(std::strlen(text.relative.data()) >= 6 && std::strlen(text.relative.data()) <= 9);
         }
     }
 }

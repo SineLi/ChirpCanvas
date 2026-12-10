@@ -3,3 +3,4 @@
 # otherwise the provenance hashes stop matching on Windows checkouts.
 /nano/firmware/src/frontend/* -text
 /nano/firmware/scripts/*.py -text
+/nano/firmware/scripts/first-board-resident-init.sh text eol=lf

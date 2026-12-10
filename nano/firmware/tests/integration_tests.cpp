@@ -98,7 +98,7 @@ void device_core_orchestration() {
 
     // No trusted time: plan cannot be evaluated -> paused, clock degraded.
     CHECK(core.recognition_state() == chirp::RecognitionState::Paused);
-    CHECK(std::strcmp(core.clock_text().utf8.data(), "时间未同步") == 0);
+    CHECK(std::strcmp(core.clock_text().precise.data(), "时间未同步") == 0);
     const chirp::SpeciesId one_hit[] = {10};
     CHECK(!core.on_window_confirmed(one_hit, 1, 1000, 1000, false));  // gated, nothing logged
     CHECK(core.log().retained() == 0);

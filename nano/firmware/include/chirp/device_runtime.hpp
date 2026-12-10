@@ -34,7 +34,7 @@ struct RuntimeStats {
 class DeviceRuntime {
 public:
     DeviceRuntime(DeviceCore& core, FactoryResetService& reset, DeviceSession& session,
-                  InferenceWorker& inference, ConfirmDetections confirm);
+                  InferenceWorker& inference, ConfirmDetections confirm, bool require_binding = false);
     ~DeviceRuntime();
 
     bool start(MonotonicMs now, const std::array<AssetInfo, kSpeciesCount>& assets,
@@ -73,6 +73,7 @@ private:
     InferenceWorker& inference_;
     ConfirmDetections confirm_;
     const std::size_t hop_samples_;
+    const bool require_binding_;
     MonotonicMs now_ = 0;
     MonotonicMs capture_since_ = 0;
     MonotonicMs next_reset_attempt_ = 0;
