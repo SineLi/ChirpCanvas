@@ -1,5 +1,6 @@
 #include "board_capture.hpp"
 
+#include <algorithm>
 #include <cerrno>
 #include <chrono>
 #include <climits>
@@ -17,7 +18,18 @@ namespace chirp {
 namespace {
 constexpr unsigned kChannels = 2;
 constexpr unsigned kPreferredPeriods = 20;  // 200 ms with 10 ms periods.
-constexpr unsigned kMinimumPeriods = 8;
+constexpr unsigned kMinimumPeriods = 6;  // Fits the stock 16 KiB DMA preallocation.
+
+constexpr std::int32_t s24_word_to_q23(std::uint32_t word) {
+    // ALSA S24_LE places the signed sample in the low 24 bits of a 32-bit slot.
+    const auto sample = static_cast<std::int32_t>(word & 0x00ffffffU);
+    return sample >= 0x00800000 ? sample - 0x01000000 : sample;
+}
+
+static_assert(s24_word_to_q23(0xab000001U) == 1);
+static_assert(s24_word_to_q23(0x017fffffU) == 8388607);
+static_assert(s24_word_to_q23(0x00800000U) == -8388608);
+static_assert(s24_word_to_q23(0xffffffffU) == -1);
 
 void set_mask(snd_pcm_hw_params& params, unsigned key, unsigned value) {
     auto& mask = params.masks[key - SNDRV_PCM_HW_PARAM_FIRST_MASK];
@@ -58,19 +70,21 @@ bool BoardCapture::open(const char* device, bool start) {
     for (auto& interval : hardware.intervals) interval.max = UINT_MAX;
     hardware.rmask = ~0U;
     set_mask(hardware, SNDRV_PCM_HW_PARAM_ACCESS, SNDRV_PCM_ACCESS_RW_INTERLEAVED);
-    set_mask(hardware, SNDRV_PCM_HW_PARAM_FORMAT, SNDRV_PCM_FORMAT_S16_LE);
+    set_mask(hardware, SNDRV_PCM_HW_PARAM_FORMAT, SNDRV_PCM_FORMAT_S24_LE);
     set_mask(hardware, SNDRV_PCM_HW_PARAM_SUBFORMAT, SNDRV_PCM_SUBFORMAT_STD);
     set_interval(hardware, SNDRV_PCM_HW_PARAM_CHANNELS, kChannels);
     set_interval(hardware, SNDRV_PCM_HW_PARAM_RATE, kAudioSampleRate);
     set_interval(hardware, SNDRV_PCM_HW_PARAM_PERIOD_SIZE, kPeriodFrames);
+    unsigned preferred_periods = kPreferredPeriods;
     auto limits = hardware;
     if (ioctl(fd_, SNDRV_PCM_IOCTL_HW_REFINE, &limits) == 0) {
         const auto& size = limits.intervals[
             SNDRV_PCM_HW_PARAM_BUFFER_SIZE - SNDRV_PCM_HW_PARAM_FIRST_INTERVAL];
         std::printf("CAPTURE buffer_limits=%u..%u target_frames=%zu\n",
                     size.min, size.max, kPeriodFrames * kPreferredPeriods);
+        preferred_periods = std::min(preferred_periods, size.max / static_cast<unsigned>(kPeriodFrames));
     }
-    for (unsigned periods = kPreferredPeriods; periods >= kMinimumPeriods; --periods) {
+    for (unsigned periods = preferred_periods; periods >= kMinimumPeriods; --periods) {
         auto candidate = hardware;
         const auto frames = static_cast<unsigned>(kPeriodFrames) * periods;
         set_interval(candidate, SNDRV_PCM_HW_PARAM_BUFFER_SIZE, frames);
@@ -105,7 +119,7 @@ BoardCapture::Result BoardCapture::read(Period& period) {
     if (ready == 0) return Result::Waiting;
     if (descriptor.revents & (POLLNVAL | POLLHUP)) return Result::Error;
 
-    std::array<std::int16_t, kPeriodFrames * kChannels> pcm{};
+    std::array<std::uint32_t, kPeriodFrames * kChannels> pcm{};
     snd_xferi request{};
     request.buf = pcm.data();
     request.frames = kPeriodFrames;
@@ -135,7 +149,7 @@ BoardCapture::Result BoardCapture::read(Period& period) {
     period.end_ms = now >= queued_ms ? now - queued_ms : 0;
     period.frames = static_cast<std::size_t>(request.result);
     for (std::size_t i = 0; i < period.frames; ++i) {
-        period.pcm[i] = static_cast<std::int32_t>(pcm[i * kChannels]) * 256;
+        period.pcm[i] = s24_word_to_q23(pcm[i * kChannels]);
     }
     return Result::Data;
 }

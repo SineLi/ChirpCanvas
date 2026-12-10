@@ -6,8 +6,7 @@
 
 namespace chirp {
 
-// Development-board ALSA kernel ABI. The final microphone/codec may use a
-// different device, channel and sample format.
+// The RV1103 ALSA capture delivers the first channel as signed Q23 PCM.
 class BoardCapture {
 public:
     static constexpr std::size_t kPeriodFrames = 320;
@@ -36,6 +35,8 @@ private:
 
 class BoardCapturePump {
 public:
+    static constexpr std::size_t kQueuePeriods = 48;  // 480 ms of mono Q23 PCM.
+
     struct Status {
         unsigned overruns = 0;
         unsigned queue_drops = 0;
@@ -48,7 +49,6 @@ public:
     BoardCapture::Result next(BoardCapture::Period& period, Status& status);
 
 private:
-    static constexpr std::size_t kQueuePeriods = 24;
     void run();
     BoardCapture& device_;
     const bool debug_;

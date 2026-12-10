@@ -85,6 +85,16 @@ start() {
     if [ -d "$display_dir" ]; then
         set -- "$@" --panel-assets "$display_dir" --ble-address "$(cat "$base/ble-address")"
     fi
+
+    # 200 ms of stereo S24_LE at 32 kHz needs 51,200 DMA bytes (32-bit slots).
+    # Size only the capture substream, before the service opens ALSA and initializes RKNPU.
+    prealloc=/proc/asound/card0/pcm0c/sub0/prealloc
+    if [ -r "$prealloc" ] && read -r prealloc_kib < "$prealloc"; then
+        if [ "$prealloc_kib" -lt 64 ] && ! printf '%s\n' 64 > "$prealloc"; then
+            echo "Could not raise ALSA capture preallocation; using the available buffer" >&2
+        fi
+    fi
+
     export LD_LIBRARY_PATH="$kit"
     start-stop-daemon -S -b -m -p "$pid" -x /bin/sh -- -c \
         'log=$1; shift; exec "$@" >>"$log" 2>&1' sh "$log" "$@"

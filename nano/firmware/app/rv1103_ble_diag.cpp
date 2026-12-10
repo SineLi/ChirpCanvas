@@ -614,8 +614,8 @@ int main(int argc, char** argv) {
         std::perror("Could not start resident capture");
         return 1;
     }
-    std::printf("CAPTURE ready period_frames=%zu buffer_frames=%u\n",
-                BoardCapture::kPeriodFrames, capture.buffer_frames());
+    std::printf("CAPTURE ready format=S24_LE period_frames=%zu buffer_frames=%u queue_periods=%zu\n",
+                BoardCapture::kPeriodFrames, capture.buffer_frames(), BoardCapturePump::kQueuePeriods);
     BoardService service{core, session, *runtime, *pump, reset_button.value, panel.get()};
 #else
     core.boot(monotonic_ms(), {});
