@@ -18,12 +18,14 @@
 #include <csignal>
 #include <cstdio>
 #include <cstdlib>
+#include <cstring>
 #include <fstream>
 #include <random>
 #include <string>
 #include <string_view>
 #include <utility>
 
+#include <dirent.h>
 #include <fcntl.h>
 #include <linux/gpio.h>
 #include <poll.h>
@@ -187,8 +189,33 @@ bool configure_uart(int fd) {
            tcflush(fd, TCIOFLUSH) == 0;
 }
 
-int open_gpio_events(const char* path, unsigned line, const char* consumer) {
-    Fd bank(open(path, O_RDONLY | O_CLOEXEC));
+int open_gpio_bank(const char* label) {
+    // Linux numbers the character devices in probe order, which can skip disabled banks.
+    DIR* devices = opendir("/dev");
+    if (!devices) return -1;
+    constexpr char prefix[] = "gpiochip";
+    int bank = -1;
+    while (const auto* entry = readdir(devices)) {
+        if (std::strncmp(entry->d_name, prefix, sizeof(prefix) - 1) != 0) continue;
+        const char* index = entry->d_name + sizeof(prefix) - 1;
+        if (!*index || index[std::strspn(index, "0123456789")] != '\0') continue;
+        const int fd = openat(dirfd(devices), entry->d_name, O_RDONLY | O_CLOEXEC);
+        if (fd < 0) continue;
+        gpiochip_info info{};
+        if (ioctl(fd, GPIO_GET_CHIPINFO_IOCTL, &info) == 0 &&
+            std::strncmp(info.label, label, sizeof(info.label)) == 0) {
+            bank = fd;
+            break;
+        }
+        close(fd);
+    }
+    closedir(devices);
+    if (bank < 0) errno = ENODEV;
+    return bank;
+}
+
+int open_gpio_events(const char* label, unsigned line, const char* consumer) {
+    Fd bank(open_gpio_bank(label));
     if (bank.value < 0) return -1;
     gpioevent_request request{};
     request.lineoffset = line;
@@ -509,7 +536,7 @@ int main(int argc, char** argv) {
         std::perror(kUart);
         return 1;
     }
-    Fd link(open_gpio_events("/dev/gpiochip1", kLinkLine, "chirp-ble-link"));
+    Fd link(open_gpio_events("gpio1", kLinkLine, "chirp-ble-link"));
     if (link.value < 0) {
         std::perror("E104 LINK GPIO1_A2");
         return 1;
@@ -532,7 +559,7 @@ int main(int argc, char** argv) {
         std::fprintf(stderr, "RKNN: %s\n", inference_error_text(status));
         return 1;
     }
-    Fd reset_button(open_gpio_events("/dev/gpiochip3", 1, "chirp-reset-button"));
+    Fd reset_button(open_gpio_events("gpio3", 1, "chirp-reset-button"));
     if (reset_button.value < 0) {
         std::perror("SW2 GPIO3_A1");
         return 1;
