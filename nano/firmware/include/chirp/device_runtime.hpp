@@ -42,7 +42,7 @@ public:
     bool stop();
 
     std::optional<RefreshRequest> poll(MonotonicMs now);
-    bool refresh_complete(MonotonicMs now, bool success);
+    bool refresh_complete(MonotonicMs now, bool success, const Selection* shown = nullptr);
     Message handle(MonotonicMs now, const Message& request);
     void set_owner(const OwnerId& owner) { session_.set_owner(owner); }
     void disconnect() { session_.clear_owner(); }

@@ -11,9 +11,7 @@ constexpr std::uint8_t kPanelHold = 29;
 using PanelRow = std::array<std::uint8_t, kPanelWidth>;
 using PairingCode = std::array<char, 7>;
 
-enum class PanelSky : std::uint8_t { Night, Dawn, Sunrise, Day, Sunset, Dusk };
 constexpr std::size_t kPanelSkyCount = 6;
-PanelSky panel_sky(bool valid_time, int minute, const SunTimes& sun);
 
 struct PanelSnapshot {
     bool bound = false;
@@ -22,7 +20,11 @@ struct PanelSnapshot {
     ClockText clock{};
     CivilTime civil{};
     SunTimes sun{};
-    Selection birds{};
+    Selection birds{};  // Latest candidates, including on clock-only requests.
+    bool allow_bird_additions = true;
+    bool rotate_full_bird_grids = false;
+    std::uint8_t bird_outline_px = 0;
+    bool bird_low_contrast = false;
 };
 
 struct PanelGlyph {
@@ -79,9 +81,10 @@ class PanelFrame {
 public:
     // Builds the composite in panel scan order without a full-screen buffer.
     PanelFrame(const PanelAssets& assets, const PanelSnapshot& view, const std::string& address,
-               const PanelFrame* previous);
+               const PanelFrame* previous, bool force_full = false, std::uint32_t shuffle_seed = 1);
     bool full() const { return full_; }
     bool valid() const { return valid_; }
+    const Selection& birds() const { return view_.birds; }
     bool row(const PanelAssets& assets, int scan_row, PanelRow& pixels) const;
 
 private:
@@ -93,9 +96,10 @@ private:
         int width = 0;
         int height = 0;
         bool flip = false;
-        bool operator==(const SpritePlacement& other) const;
     };
-    void place_birds(const PanelAssets& assets, const Selection& birds);
+    void place_birds(const PanelAssets& assets, const PanelSnapshot& view, const PanelFrame* previous,
+                     std::uint32_t shuffle_seed);
+    bool draw_birds(const PanelAssets& assets, int scan_row, PanelRow& pixels) const;
 
     PanelSnapshot view_;
     std::array<SpritePlacement, 12> slots_{};

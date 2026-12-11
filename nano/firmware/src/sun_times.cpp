@@ -1,5 +1,6 @@
 #include "chirp/sun_times.hpp"
 
+#include <algorithm>
 #include <cmath>
 #include <cstdint>
 
@@ -138,6 +139,23 @@ DayPeriod day_period(const SunTimes& times, int minute_of_day, int dawn_dusk_min
 DayPeriod default_day_period(int minute_of_day, int dawn_dusk_minutes) {
     return bucket(minute_of_day % 1440, kDefaultSunriseMinute, kDefaultSunsetMinute,
                   dawn_dusk_minutes);
+}
+
+PanelSky panel_sky(bool valid_time, int minute, const SunTimes& sun) {
+    if (!valid_time || sun.polar_night) return PanelSky::Night;
+    if (sun.polar_day) return PanelSky::Day;
+    const int rise = sun.available ? sun.sunrise_minute : kDefaultSunriseMinute;
+    const int set = sun.available ? sun.sunset_minute : kDefaultSunsetMinute;
+    const int span = (set - rise + 1440) % 1440;
+    const int relative = (minute - rise + 1440) % 1440;
+    if (span == 0) return PanelSky::Night;
+    if (relative < span) {
+        if (relative < std::min(kPanelTwilightMinutes, (span + 1) / 2)) return PanelSky::Sunrise;
+        return span - relative <= kPanelTwilightMinutes ? PanelSky::Sunset : PanelSky::Day;
+    }
+    const int night_span = 1440 - span;
+    if (relative - span < std::min(kPanelTwilightMinutes, (night_span + 1) / 2)) return PanelSky::Dusk;
+    return 1440 - relative <= kPanelTwilightMinutes ? PanelSky::Dawn : PanelSky::Night;
 }
 
 CivilTime to_civil(std::int64_t utc_seconds, std::int32_t tz_offset_seconds) {

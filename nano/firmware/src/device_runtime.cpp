@@ -102,8 +102,8 @@ std::optional<RefreshRequest> DeviceRuntime::poll(MonotonicMs now) {
     return refresh;
 }
 
-bool DeviceRuntime::refresh_complete(MonotonicMs now, bool success) {
-    return advance(now) && core_.refresh_complete(now, success);
+bool DeviceRuntime::refresh_complete(MonotonicMs now, bool success, const Selection* shown) {
+    return advance(now) && core_.refresh_complete(now, success, shown);
 }
 
 Message DeviceRuntime::handle(MonotonicMs now, const Message& request) {

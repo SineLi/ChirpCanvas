@@ -290,25 +290,22 @@ struct BoardService {
     MonotonicMs next_stats = last_pcm + 30000;
     bool last_pressed = false;
     std::optional<RefreshRequest> refresh_request{};
-    std::optional<PanelSky> requested_sky{};
 
     void refresh(bool bound, std::string_view code) {
         if (!panel) return;
-        const auto clock = core.clock_text();
-        const auto civil = core.local_civil_time();
-        const auto sun = core.today_sun();
-        const auto sky = panel_sky(clock.valid, civil.minute_of_day, sun);
-        if (requested_sky && *requested_sky != sky && !refresh_request) core.request_display_update();
-        requested_sky = sky;
         if (!refresh_request) return;
         PanelSnapshot view;
         view.bound = bound;
         std::copy_n(code.begin(), kCodeLength, view.code.begin());
-        view.sky = sky;
-        view.clock = clock;
-        view.civil = civil;
-        view.sun = sun;
-        view.birds = refresh_request->purpose == RefreshPurpose::Scene ? core.pending_scene() : core.displayed_scene();
+        view.sky = core.background_sky();
+        view.clock = core.clock_text();
+        view.civil = core.local_civil_time();
+        view.sun = core.today_sun();
+        view.birds = core.pending_scene();
+        view.allow_bird_additions = refresh_request->purpose == RefreshPurpose::Scene;
+        view.rotate_full_bird_grids = (refresh_request->reasons & BirdRotationDue) != 0;
+        view.bird_outline_px = 4;
+        view.bird_low_contrast = true;
         panel->submit(view, (refresh_request->reasons & Recovery) != 0);
         refresh_request.reset();
     }
@@ -339,7 +336,8 @@ struct BoardService {
         const auto result = capture.next(period, capture_status);
         const auto now = monotonic_ms();
         if (panel) {
-            if (const auto done = panel->collect()) runtime.refresh_complete(now, *done);
+            Selection shown;
+            if (const auto done = panel->collect(&shown)) runtime.refresh_complete(now, *done, &shown);
             refresh_request = runtime.poll(now);
         } else if (runtime.poll(now)) {
             runtime.refresh_complete(now, true);

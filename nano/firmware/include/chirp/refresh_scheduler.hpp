@@ -6,7 +6,8 @@
 namespace chirp {
 enum class RefreshPurpose { ClockRegion, Scene };
 enum RefreshReason : std::uint8_t {
-    Initial = 1, ClockChanged = 2, SceneChanged = 4, BackgroundChanged = 8, Recovery = 16, DisplayChanged = 32
+    Initial = 1, ClockChanged = 2, SceneChanged = 4, BackgroundChanged = 8, Recovery = 16, DisplayChanged = 32,
+    BirdRotationDue = 64
 };
 struct ViewRevision {
     std::uint64_t clock = 0;
@@ -27,7 +28,7 @@ public:
     static constexpr MonotonicMs kClockPeriodMs = 300000;
     static constexpr MonotonicMs kScenePeriodMs = 900000;
     static constexpr MonotonicMs kRetryDelayMs = 5000;
-    std::optional<RefreshRequest> next(MonotonicMs now, ViewRevision desired) noexcept;
+    std::optional<RefreshRequest> next(MonotonicMs now, ViewRevision desired, bool rotate_birds = false) noexcept;
     bool complete(MonotonicMs now, bool success) noexcept;
     bool busy() const noexcept { return busy_; }
 

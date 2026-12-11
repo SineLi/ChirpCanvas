@@ -3,6 +3,8 @@
 
 namespace chirp {
 enum class DayPeriod : std::uint8_t { Night = 0, Dawn = 1, Day = 2, Dusk = 3 };
+enum class PanelSky : std::uint8_t { Night, Dawn, Sunrise, Day, Sunset, Dusk };
+constexpr int kPanelTwilightMinutes = 90;
 
 // Sunrise/sunset for one civil date, local minutes of day. `available` is
 // false for polar day/night and for missing input; consumers then hide the
@@ -23,6 +25,8 @@ constexpr int kDefaultDawnDuskMinutes = 60;
 // LOC-02 default basis when no position is set (local 07:00 / 18:00).
 constexpr int kDefaultSunriseMinute = 7 * 60;
 constexpr int kDefaultSunsetMinute = 18 * 60;
+
+PanelSky panel_sky(bool valid_time, int minute, const SunTimes& sun);
 
 // Pure NOAA-style calculation; no library, no I/O, host-deterministic.
 SunTimes sun_times(int year, int month, int day, double latitude, double longitude,

@@ -13,7 +13,7 @@ public:
     ~BoardPanel();
     bool ready() const { return worker_.joinable(); }
     void submit(const PanelSnapshot& view, bool recovery);
-    std::optional<bool> collect();
+    std::optional<bool> collect(Selection* birds = nullptr);
 
 private:
     void run();
@@ -24,6 +24,7 @@ private:
     std::condition_variable available_;
     std::optional<PanelSnapshot> pending_;
     std::optional<bool> result_;
+    Selection displayed_birds_;
     bool recovery_ = false;
     bool stopping_ = false;
     std::thread worker_;
