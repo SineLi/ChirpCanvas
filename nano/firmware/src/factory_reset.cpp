@@ -2,15 +2,22 @@
 
 #include "chirp/device_core.hpp"
 
+#include <algorithm>
+
 namespace chirp {
 namespace {
 constexpr std::uint8_t kStateVersion = 1;
+constexpr std::uint8_t kBootStateVersion = 2;
+constexpr std::size_t kBootIdBytes = 36;
 }  // namespace
 
 FactoryResetService::FactoryResetService(ConfigStore& store, DeviceCore& core,
-                                         BindingService& binding, const FactoryResetConfig& config)
-    : store_(store), core_(core), binding_(binding), config_(config), hit_log_(core.hit_log()) {
+                                         BindingService& binding, const FactoryResetConfig& config,
+                                         std::string_view boot_id)
+    : store_(store), core_(core), binding_(binding), config_(config), hit_log_(core.hit_log()),
+      boot_id_(boot_id.size() == kBootIdBytes ? boot_id : std::string_view{}) {
     load_stage();
+    if (stage_ == ResetStage::Done && !awaiting_power_cycle()) finish();
     if (hit_log_) hit_log_->set_reset_pending(reset_pending());
 }
 
@@ -19,6 +26,7 @@ void FactoryResetService::load_stage() {
     // accept a new owner. A retry or a deliberate long press can recover.
     stage_ = ResetStage::JournalUnavailable;
     intent_saved_ = false;
+    reset_this_boot_ = false;
     std::uint8_t raw[kMaxRecordBytes];
     std::size_t total = 0;
     const auto status = store_.read_record(kRecResetState, raw, sizeof(raw), total);
@@ -29,18 +37,24 @@ void FactoryResetService::load_stage() {
     if (status != ConfigReadStatus::Found) return;
     std::uint8_t decoded[kMaxRecordBytes];
     std::size_t size = 0;
-    if (!decode_record(raw, total, decoded, sizeof(decoded), size) || size != 2 ||
-        decoded[0] != kStateVersion || decoded[1] > static_cast<std::uint8_t>(ResetStage::Done)) {
-        return;
-    }
+    if (!decode_record(raw, total, decoded, sizeof(decoded), size)) return;
+    const bool legacy = size == 2 && decoded[0] == kStateVersion;
+    const bool with_boot = size == 2 + kBootIdBytes && decoded[0] == kBootStateVersion;
+    if ((!legacy && !with_boot) || decoded[1] > static_cast<std::uint8_t>(ResetStage::Done)) return;
+    reset_this_boot_ = with_boot && !boot_id_.empty() &&
+                       std::equal(boot_id_.begin(), boot_id_.end(), decoded + 2);
     stage_ = static_cast<ResetStage>(decoded[1]);
     intent_saved_ = true;
 }
 
 bool FactoryResetService::save_stage(ResetStage stage) {
-    const std::uint8_t payload[2] = {kStateVersion, static_cast<std::uint8_t>(stage)};
+    std::uint8_t payload[2 + kBootIdBytes] = {
+        reset_this_boot_ ? kBootStateVersion : kStateVersion, static_cast<std::uint8_t>(stage)
+    };
+    if (reset_this_boot_) std::copy(boot_id_.begin(), boot_id_.end(), payload + 2);
     std::uint8_t raw[kMaxRecordBytes];
-    const std::size_t total = encode_record(payload, sizeof(payload), raw, sizeof(raw));
+    const auto size = reset_this_boot_ ? sizeof(payload) : std::size_t{2};
+    const std::size_t total = encode_record(payload, size, raw, sizeof(raw));
     return total != 0 && store_.write(kRecResetState, raw, total);
 }
 
@@ -51,7 +65,7 @@ bool FactoryResetService::feed_button(MonotonicMs now, bool pressed) {
         press_start_ms_ = 0;
         return false;
     }
-    if (press_reported_ || (reset_pending() && stage_ != ResetStage::JournalUnavailable)) return false;
+    if (awaiting_power_cycle() || press_reported_ || (reset_pending() && stage_ != ResetStage::JournalUnavailable)) return false;
     if (!debounce_high_ || now < debounce_start_ms_) {
         debounce_high_ = true;
         debounce_start_ms_ = now;
@@ -64,6 +78,7 @@ bool FactoryResetService::feed_button(MonotonicMs now, bool pressed) {
     if (now - press_start_ms_ < config_.long_press_ms) return false;
 
     press_reported_ = true;
+    reset_this_boot_ = !boot_id_.empty();
     stage_ = ResetStage::ClearingBinding;
     if (hit_log_) hit_log_->set_reset_pending(true);
     intent_saved_ = save_stage(stage_);
@@ -77,7 +92,7 @@ bool FactoryResetService::run_pending_reset(MonotonicMs) {
     }
     if (stage_ == ResetStage::JournalUnavailable) return false;
     if (stage_ == ResetStage::Done || stage_ == ResetStage::Idle) {
-        // Nothing pending (Done is folded back to Idle once observed).
+        // A completed reset stays latched for the rest of its initiating boot.
         if (stage_ == ResetStage::Done) {
             finish();
         }
@@ -108,9 +123,11 @@ bool FactoryResetService::run_pending_reset(MonotonicMs) {
 }
 
 void FactoryResetService::finish() {
-    stage_ = ResetStage::Idle;
-    intent_saved_ = false;
-    store_.remove(kRecResetState);  // best effort; absence reads as Idle
+    if (!awaiting_power_cycle()) {
+        stage_ = ResetStage::Idle;
+        intent_saved_ = false;
+        store_.remove(kRecResetState);  // best effort; absence reads as Idle
+    }
     if (hit_log_) hit_log_->set_reset_pending(false);
 }
 }  // namespace chirp

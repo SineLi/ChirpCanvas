@@ -67,7 +67,7 @@ bool DeviceRuntime::advance(MonotonicMs now) {
 }
 
 void DeviceRuntime::update_recognition() {
-    const bool allowed = worker_.joinable() && !reset_.reset_pending() &&
+    const bool allowed = worker_.joinable() && reset_.accepts_new_bindings() &&
                          (!require_binding_ || session_.bound()) &&
                          core_.recognition_plan_state() == RecognitionState::Running;
     if (allowed == capturing_) return;
@@ -93,6 +93,7 @@ std::optional<RefreshRequest> DeviceRuntime::poll(MonotonicMs now) {
     if (reset_.reset_pending() && now >= next_reset_attempt_) {
         next_reset_attempt_ = now + kResetRetryMs;
         reset_.run_pending_reset(now);
+        if (!reset_display_active()) core_.request_display_update();
         update_recognition();
     }
     if (seal_requested_) seal_requested_ = !core_.hit_log()->seal();
@@ -124,6 +125,7 @@ Message DeviceRuntime::handle(MonotonicMs now, const Message& request) {
 void DeviceRuntime::feed_reset_button(MonotonicMs now, bool pressed) {
     if (!advance(now) || !reset_.feed_button(now, pressed)) return;
     next_reset_attempt_ = now;
+    core_.request_display_update();
     if (writer_) writer_->invalidate_prune(now);
     session_.clear_owner();
     update_recognition();

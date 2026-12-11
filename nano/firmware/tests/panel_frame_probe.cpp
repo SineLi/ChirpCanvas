@@ -127,7 +127,8 @@ int main(int argc, char** argv) {
     const std::string directory(argv[2]);
     PanelSnapshot view;
     std::copy_n(argv[3], 6, view.code.begin());
-    const PanelFrame pair(assets, view, address, nullptr);
+    const auto pair_view = view;
+    const PanelFrame pair(assets, pair_view, address, nullptr);
     if (!pair.valid() || !pair.full() || !write_rows(assets, pair, (directory + "/pair.idx").c_str())) return 1;
     view.bound = true;
     view.clock = fuzzy_clock(18, 0);
@@ -144,6 +145,16 @@ int main(int argc, char** argv) {
         panel_sky(true, 1230, view.sun) != PanelSky::Night) return 1;
     const PanelFrame base(assets, view, address, &pair);
     if (!base.valid() || !base.full() || !write_rows(assets, base, (directory + "/base.idx").c_str())) return 1;
+    auto reset_view = view;
+    reset_view.show_power_prompt = true;
+    const PanelFrame zero(assets, reset_view, address, &base);
+    reset_view.bound = false;
+    reset_view.sky = PanelSky::Night;
+    const PanelFrame latched(assets, reset_view, address, &zero);
+    const PanelFrame next_boot(assets, pair_view, address, nullptr);
+    if (!zero.full() || zero.birds().count != 0 || latched.full() || !same_rows(assets, zero, latched) ||
+        !next_boot.full() || !same_rows(assets, pair, next_boot) ||
+        !write_rows(assets, zero, (directory + "/power-prompt.idx").c_str())) return 1;
     if (!check_bird_grid(assets, view, address, directory, base)) return 1;
     view.birds.birds[view.birds.count++] = {0, SizeClass::Large};
     const PanelFrame only_bird(assets, view, address, &base);

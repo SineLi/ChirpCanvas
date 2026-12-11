@@ -186,6 +186,55 @@ void factory_reset_flow() {
     CHECK(resumed_reset.accepts_new_bindings() && resumed_core.log().retained() == 0);
 }
 
+void reset_waits_for_a_new_boot() {
+    constexpr char boot_a[] = "67cb1398-23cd-462d-b50d-976bbdc4fa9e";
+    constexpr char boot_b[] = "47ae3165-6241-440a-b149-14f81a4bba92";
+    chirp::MemoryConfigStore store;
+    chirp::MemoryEventStorage events;
+    chirp::DeviceCore core(store, events);
+    core.boot(0, {});
+    chirp::BindingService binding(store);
+    const auto owner = make_owner(1);
+    CHECK(binding.bind(owner) == chirp::BindResult::Ok);
+    CHECK(core.log().add_hit(8, 1000, true, 1000));
+    const auto before = core.log().generation();
+
+    chirp::FactoryResetService reset(store, core, binding, {}, boot_a);
+    CHECK(!reset.feed_button(1000, true));
+    CHECK(!reset.feed_button(1050, true));
+    CHECK(!reset.feed_button(11049, true));
+    CHECK(reset.feed_button(11050, true));
+    CHECK(!reset.accepts_new_bindings());
+    // Restarting the resident before or after cleanup does not release the lock.
+    chirp::FactoryResetService interrupted(store, core, binding, {}, boot_a);
+    CHECK(interrupted.reset_pending() && interrupted.run_pending_reset(12000));
+    CHECK(interrupted.awaiting_power_cycle() && !binding.bound());
+    CHECK(core.log().retained() == 0 && core.log().generation() == before + 1);
+    chirp::FactoryResetService same_boot(store, core, binding, {}, boot_a);
+    CHECK(!same_boot.reset_pending() && same_boot.awaiting_power_cycle());
+    chirp::DeviceSession session(binding, core, same_boot, "ChirpCanvas", "0");
+    chirp::Message bind;
+    bind.type = chirp::MsgType::Bind;
+    bind.body.assign(owner.begin(), owner.end());
+    CHECK(session.handle(bind).status == chirp::MsgStatus::ResetPending);
+    CHECK(same_boot.run_pending_reset(13000) && same_boot.awaiting_power_cycle());
+
+    chirp::FactoryResetService next_boot(store, core, binding, {}, boot_b);
+    CHECK(next_boot.accepts_new_bindings() && !next_boot.awaiting_power_cycle());
+    CHECK(next_boot.run_pending_reset(0));
+    CHECK(core.log().generation() == before + 1);
+
+    // If power is cut before cleanup, the new boot finishes it before pairing.
+    CHECK(binding.bind(owner) == chirp::BindResult::Ok);
+    CHECK(!next_boot.feed_button(1000, true));
+    CHECK(!next_boot.feed_button(1050, true));
+    CHECK(next_boot.feed_button(11050, true));
+    chirp::FactoryResetService interrupted_by_power(store, core, binding, {}, boot_a);
+    CHECK(!interrupted_by_power.accepts_new_bindings());
+    CHECK(interrupted_by_power.run_pending_reset(0));
+    CHECK(interrupted_by_power.accepts_new_bindings() && !binding.bound());
+}
+
 void pairing_requires_readable_storage() {
     chirp::MemoryConfigStore store;
     chirp::MemoryEventStorage events;
@@ -619,6 +668,7 @@ void session_end_to_end() {
 int main() {
     binding_rules();
     factory_reset_flow();
+    reset_waits_for_a_new_boot();
     pairing_requires_readable_storage();
     protocol_codec();
     framing_layer();

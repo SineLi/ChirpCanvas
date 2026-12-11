@@ -25,6 +25,7 @@ public:
     void set_owner(const OwnerId& owner) { session_owner_ = owner; has_owner_ = true; }
     void clear_owner() { has_owner_ = false; }
     bool bound() const { return binding_.bound(); }
+    const char* device_name() const { return device_name_; }
 
 private:
     Message reply(const Message& request, MsgStatus status, const std::vector<uint8_t>& body = {}) const;

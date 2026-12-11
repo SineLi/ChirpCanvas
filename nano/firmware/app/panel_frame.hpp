@@ -3,6 +3,7 @@
 #include "chirp/device_core.hpp"
 
 #include <string>
+#include <string_view>
 
 namespace chirp {
 constexpr int kPanelWidth = 720;
@@ -15,6 +16,8 @@ constexpr std::size_t kPanelSkyCount = 6;
 
 struct PanelSnapshot {
     bool bound = false;
+    bool show_power_prompt = false;
+    std::string_view device_name = "ChirpCanvas";
     PairingCode code{};
     PanelSky sky = PanelSky::Night;
     ClockText clock{};
@@ -60,6 +63,7 @@ public:
     bool valid() const { return valid_; }
     std::string path;
     int backgrounds = -1;
+    int power_prompt = -1;
     int birds = -1;
     std::array<std::uint8_t, 33 * 33> qr_template{};
     std::array<PanelSprite, kSpeciesCount> sprites{};
@@ -70,7 +74,7 @@ public:
 private:
     // Codepoint, ink width, advance, then 64 rows of eight bitmap bytes.
     static constexpr std::size_t kGlyphBytes = 6 + 64 * 8;
-    std::array<std::uint8_t, 96 * kGlyphBytes> glyphs_{};
+    std::array<std::uint8_t, 112 * kGlyphBytes> glyphs_{};
     std::array<std::array<std::uint8_t, 3>, kPanelSkyCount> ink_{};
     std::array<std::uint8_t, kPanelSkyCount * 2 * 64> light_{};
     unsigned glyph_count_ = 0;

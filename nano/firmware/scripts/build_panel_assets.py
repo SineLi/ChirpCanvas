@@ -20,7 +20,7 @@ DATE_GLYPHS = (
     "小寒大寒立春雨水惊蛰春分清明谷雨立夏小满芒种夏至"
     "小暑大暑立秋处暑白露秋分寒露霜降立冬小雪大雪冬至"
 )
-LABELS = " ABCDEFIP0123456789:"
+LABELS = " ABCDEFIP0123456789:ChirpCanvas"
 SKIES = ("night", "dawn", "sunrise", "blue", "sunset", "dusk")
 INK = (
     ("efece4", "120b1a"), ("f3f5fa", "16223d"), ("faf4ec", "3b2030"),

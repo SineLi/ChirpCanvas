@@ -43,7 +43,7 @@ constexpr unsigned kLinkLine = 2;  // GPIO1_A2, low when E104 connects.
 constexpr std::size_t kCodeLength = 6;
 constexpr std::uint16_t kFixtureRulesVersion = UINT16_MAX;
 #if defined(CHIRP_RV1103_RESIDENT)
-constexpr char kVersion[] = "panel-d7";
+constexpr char kVersion[] = "panel-rst";
 constexpr std::uint16_t kResidentRulesVersion = 1;
 
 struct ResidentOptions {
@@ -296,6 +296,8 @@ struct BoardService {
         if (!refresh_request) return;
         PanelSnapshot view;
         view.bound = bound;
+        view.show_power_prompt = runtime.reset_display_active();
+        view.device_name = session.device_name();
         std::copy_n(code.begin(), kCodeLength, view.code.begin());
         view.sky = core.background_sky();
         view.clock = core.clock_text();
@@ -335,13 +337,6 @@ struct BoardService {
         BoardCapturePump::Status capture_status;
         const auto result = capture.next(period, capture_status);
         const auto now = monotonic_ms();
-        if (panel) {
-            Selection shown;
-            if (const auto done = panel->collect(&shown)) runtime.refresh_complete(now, *done, &shown);
-            refresh_request = runtime.poll(now);
-        } else if (runtime.poll(now)) {
-            runtime.refresh_complete(now, true);
-        }
         bool pressed = false;
         bool ignored = false;
         if (!clear_link_events(reset_fd, ignored) || !read_active_low(reset_fd, pressed)) return false;
@@ -350,6 +345,13 @@ struct BoardService {
             last_pressed = pressed;
         }
         runtime.feed_reset_button(now, pressed);
+        if (panel) {
+            Selection shown;
+            if (const auto done = panel->collect(&shown)) runtime.refresh_complete(now, *done, &shown);
+            refresh_request = runtime.poll(now);
+        } else if (runtime.poll(now)) {
+            runtime.refresh_complete(now, true);
+        }
         if (capture_status.gap) runtime.audio_gap();
         if (result == BoardCapture::Result::Data) {
             runtime.push_audio(period.pcm.data(), period.frames, period.end_ms);
@@ -423,20 +425,12 @@ bool serve(int uart, int link, BoardService& service, BindingService& binding,
     FrameParser parser;
     bool connected = false;
     if (!read_active_low(link, connected)) return false;
-    bool was_bound = binding.bound();
     std::printf("READY %s UART4 115200 8N1 link=%s bound=%d\n",
-                kVersion, connected ? "connected" : "advertising", was_bound);
+                kVersion, connected ? "connected" : "advertising", binding.bound());
 
     while (!stopping) {
 #if defined(CHIRP_RV1103_RESIDENT)
         if (!service.tick()) return false;
-        if (was_bound && !binding.bound()) {
-            code = generate_code();
-            if (!write_pairing_code(dir, code)) return false;
-            was_bound = false;
-            service.core.request_display_update();
-            std::puts("FACTORY_RESET complete, device unbound");
-        }
         service.refresh(binding.bound(), code);
         const auto ready = poll(ports, 2, 0);
 #else
@@ -481,7 +475,6 @@ bool serve(int uart, int link, BoardService& service, BindingService& binding,
             }
             const auto now = monotonic_ms();
             const auto response = handle_request(now, std::move(request), service, binding, code);
-            if (response.type == MsgType::Bind && response.status == MsgStatus::Ok) was_bound = true;
             if (response.type == MsgType::SyncTime && response.status == MsgStatus::Ok) {
                 std::printf("UTC synced count=%u\n", service.core.time().sync_count());
 #if defined(CHIRP_RV1103_RESIDENT)
@@ -580,7 +573,14 @@ int main(int argc, char** argv) {
     MemoryEventStorage summaries;
     DeviceCore core(config, summaries, {}, {}, &recorder, format);
     BindingService binding(config);
-    FactoryResetService reset(config, core, binding);
+    std::string boot_id;
+#if defined(CHIRP_RV1103_RESIDENT)
+    if (!(std::ifstream("/proc/sys/kernel/random/boot_id") >> boot_id) || boot_id.size() != 36) {
+        std::fputs("Could not read system boot ID\n", stderr);
+        return 1;
+    }
+#endif
+    FactoryResetService reset(config, core, binding, {}, boot_id);
     DeviceSession session(binding, core, reset, "ChirpCanvas", kVersion);
 #if defined(CHIRP_RV1103_RESIDENT)
     std::array<AssetInfo, kSpeciesCount> assets{};

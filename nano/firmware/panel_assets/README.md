@@ -10,8 +10,8 @@ approved preview's night, dawn, sunrise, day, sunset and dusk. The date,
 fuzzy clock and solar times use centered white text with hard outlines. The
 assets also include 256 species sprites indexed in deployed model order
 and the approved 65% USB-C line-art frame. The first-board service draws the
-pairing page directly on an unknown physical baseline. The line-art frame
-is available for manufacturing and standalone tests.
+pairing page on startup when unbound. After an RST reset the service draws
+the same line-art frame and holds it until the next system boot.
 
 The LUTs and 49-color palette originate from the prior ESP32 JD7601
 ColorQual calibration and were verified on the RV1103 board on December 7,

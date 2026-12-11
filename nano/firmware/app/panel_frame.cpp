@@ -287,12 +287,14 @@ constexpr std::array<Slot, kBirdGridCapacity[static_cast<unsigned>(SizeClass::Sm
 PanelAssets::PanelAssets(const std::string& directory)
     : path(directory),
       backgrounds(open((path + "/backgrounds.bin").c_str(), O_RDONLY | O_CLOEXEC)),
+      power_prompt(open((path + "/zero.bin").c_str(), O_RDONLY | O_CLOEXEC)),
       birds(open((path + "/birds.bin").c_str(), O_RDONLY | O_CLOEXEC)) {
     const int glyphs = open((path + "/glyphs.bin").c_str(), O_RDONLY | O_CLOEXEC);
     const auto glyph_size = length(glyphs);
     std::array<std::uint8_t, kSpeciesCount * 8> index{};
     const auto sprite_bytes = length(birds);
     const bool loaded = length(backgrounds) == static_cast<off_t>(kPanelSkyCount * kFrameBytes) &&
+        length(power_prompt) == kFrameBytes / 2 &&
         load_asset(path + "/qr.bin", qr_template.data(), qr_template.size()) &&
         load_asset(path + "/bird_index.bin", index.data(), index.size()) &&
         load_asset(path + "/bird_light.bin", light_.data(), light_.size()) &&
@@ -317,6 +319,7 @@ PanelAssets::PanelAssets(const std::string& directory)
 
 PanelAssets::~PanelAssets() {
     if (backgrounds >= 0) close(backgrounds);
+    if (power_prompt >= 0) close(power_prompt);
     if (birds >= 0) close(birds);
 }
 
@@ -416,9 +419,12 @@ void PanelFrame::place_birds(const PanelAssets& assets, const PanelSnapshot& vie
 
 PanelFrame::PanelFrame(const PanelAssets& assets, const PanelSnapshot& view, const std::string& address,
                        const PanelFrame* previous, bool force_full, std::uint32_t shuffle_seed) : view_(view) {
-    full_ = force_full || (view_.bound && view_.rotate_full_bird_grids) || !previous || previous->view_.bound != view_.bound ||
-            (view_.bound && previous->view_.sky != view_.sky);
+    const bool normal_view = view_.bound && !view_.show_power_prompt;
+    full_ = force_full || !previous || previous->view_.show_power_prompt != view_.show_power_prompt ||
+            (!view_.show_power_prompt && previous->view_.bound != view_.bound) ||
+            (normal_view && (view_.rotate_full_bird_grids || previous->view_.sky != view_.sky));
     view_.birds = {};
+    if (view_.show_power_prompt) return;
     if (!view_.bound) {
         if (address.size() != 17 || view_.code.back() != 0) {
             valid_ = false;
@@ -426,7 +432,7 @@ PanelFrame::PanelFrame(const PanelAssets& assets, const PanelSnapshot& view, con
         }
         qr_ = assets.qr_template;
         valid_ = pairing_qr(qr_, "chirpcanvas://pair/v1?address=" + address + "&code=" + view_.code.data());
-        date_ = text_line(assets, "设备 " + address.substr(12, 2) + address.substr(15, 2), 425, 29, 5);
+        date_ = text_line(assets, view_.device_name, 425, 34, 3);
         clock_ = text_line(assets, view_.code.data(), 475, 60, 9);
         sun_ = text_line(assets, "用APP扫码，或输入配对码", 548, 24, 5);
         return;
@@ -533,6 +539,16 @@ bool PanelFrame::draw_birds(const PanelAssets& assets, int scan_row, PanelRow& p
 }
 
 bool PanelFrame::row(const PanelAssets& assets, int scan_row, PanelRow& pixels) const {
+    if (view_.show_power_prompt) {
+        // The approved artwork uses the panel's native 4-bit black/white codes.
+        std::array<std::uint8_t, kPanelWidth / 2> packed{};
+        if (!read_at(assets.power_prompt, packed.data(), packed.size(), scan_row * kPanelWidth / 2)) return false;
+        for (std::size_t x = 0; x < packed.size(); ++x) {
+            pixels[2 * x] = packed[x] >> 4 ? kWhite : kBlack;
+            pixels[2 * x + 1] = packed[x] & 0x0f ? kWhite : kBlack;
+        }
+        return true;
+    }
     if (!view_.bound) {
         pixels.fill(kWhite);
         constexpr int top = 152;
