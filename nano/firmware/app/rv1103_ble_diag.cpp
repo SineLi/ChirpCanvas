@@ -14,6 +14,7 @@
 #include <array>
 #include <cerrno>
 #include <chrono>
+#include <cctype>
 #include <cmath>
 #include <csignal>
 #include <cstdio>
@@ -43,7 +44,7 @@ constexpr unsigned kLinkLine = 2;  // GPIO1_A2, low when E104 connects.
 constexpr std::size_t kCodeLength = 6;
 constexpr std::uint16_t kFixtureRulesVersion = UINT16_MAX;
 #if defined(CHIRP_RV1103_RESIDENT)
-constexpr char kVersion[] = "panel-rst";
+constexpr char kVersion[] = "ble-id1";
 constexpr std::uint16_t kResidentRulesVersion = 1;
 
 struct ResidentOptions {
@@ -89,7 +90,8 @@ bool read_options(int argc, char** argv, ResidentOptions& options) {
             return false;
         }
     }
-    return options.panel_assets.empty() ? options.ble_address.empty() : valid_ble_address(options.ble_address);
+    if (!options.ble_address.empty()) return valid_ble_address(options.ble_address);
+    return options.panel_assets.empty();
 }
 #else
 constexpr char kVersion[] = "ble-d1";
@@ -248,6 +250,66 @@ bool clear_link_events(int fd, bool& disconnected) {
     }
 }
 
+#if defined(CHIRP_RV1103_RESIDENT)
+std::string device_name_for(std::string_view address) {
+    std::string name = "ChirpCanvas";
+    if (address.empty()) return name;
+    name += '-';
+    for (const auto c : address.substr(12)) {
+        if (c != ':') name += static_cast<char>(std::toupper(static_cast<unsigned char>(c)));
+    }
+    return name;
+}
+
+std::string e104_command(int uart, int link, std::string_view command) {
+    bool connected = false;
+    if (!read_active_low(link, connected) || connected || tcflush(uart, TCIFLUSH) != 0) return {};
+    if (write(uart, command.data(), command.size()) != static_cast<ssize_t>(command.size())) return {};
+
+    // Configuration replies can contain raw bytes and need not end in CRLF.
+    const auto deadline = steady_clock::now() + milliseconds(150);
+    std::string reply;
+    while (steady_clock::now() < deadline && reply.size() < 80) {
+        if (!read_active_low(link, connected) || connected) return {};
+        pollfd readable{uart, POLLIN, 0};
+        const int ready = poll(&readable, 1, reply.empty() ? 20 : 12);
+        if (ready == 0 && !reply.empty()) break;
+        if (ready < 0 || (ready > 0 && !(readable.revents & POLLIN))) break;
+        if (ready == 0) continue;
+        std::array<char, 32> data{};
+        const auto count = read(uart, data.data(), data.size());
+        if (count > 0) reply.append(data.data(), static_cast<std::size_t>(count));
+    }
+    return reply;
+}
+
+bool configure_broadcast_name(int uart, int link, std::string_view address, std::string_view name) {
+    const auto mac = e104_command(uart, link, "AT+MAC?");
+    const auto payload = mac.find("+OK=");
+    if (payload == mac.npos || mac.size() - payload - 4 < 6) return false;
+    const auto* bytes = reinterpret_cast<const unsigned char*>(mac.data() + payload + 4);
+    // E104 sends the least significant MAC byte first over UART.
+    char actual[18]{};
+    std::snprintf(actual, sizeof(actual), "%02X:%02X:%02X:%02X:%02X:%02X",
+                  unsigned(bytes[5]), unsigned(bytes[4]), unsigned(bytes[3]),
+                  unsigned(bytes[2]), unsigned(bytes[1]), unsigned(bytes[0]));
+    if (!std::equal(address.begin(), address.end(), actual, [](char a, char b) {
+        return std::toupper(static_cast<unsigned char>(a)) == b;
+    })) return false;
+
+    const auto matches = [name](std::string_view reply) {
+        const auto start = reply.find("+OK=");
+        if (start == reply.npos) return false;
+        auto value = reply.substr(start + 4);
+        const auto end = value.find_first_of("\r\n");
+        return value.substr(0, end) == name;
+    };
+    if (matches(e104_command(uart, link, "AT+NAME?"))) return true;
+    const auto result = e104_command(uart, link, "AT+NAME=" + std::string(name));
+    return result.find("+OK") != result.npos && matches(e104_command(uart, link, "AT+NAME?"));
+}
+#endif
+
 bool send_frame(int uart, std::uint16_t sequence, const Message& message) {
     std::vector<std::uint8_t> bytes;
     std::vector<std::uint8_t> frame;
@@ -286,6 +348,7 @@ struct BoardService {
     BoardCapturePump& capture;
     int reset_fd;
     BoardPanel* panel;
+    std::string_view ble_address;
     MonotonicMs last_pcm = monotonic_ms();
     MonotonicMs next_stats = last_pcm + 30000;
     bool last_pressed = false;
@@ -425,6 +488,10 @@ bool serve(int uart, int link, BoardService& service, BindingService& binding,
     FrameParser parser;
     bool connected = false;
     if (!read_active_low(link, connected)) return false;
+#if defined(CHIRP_RV1103_RESIDENT)
+    bool name_ready = service.ble_address.empty();
+    auto next_name_check = monotonic_ms();
+#endif
     std::printf("READY %s UART4 115200 8N1 link=%s bound=%d\n",
                 kVersion, connected ? "connected" : "advertising", binding.bound());
 
@@ -432,6 +499,13 @@ bool serve(int uart, int link, BoardService& service, BindingService& binding,
 #if defined(CHIRP_RV1103_RESIDENT)
         if (!service.tick()) return false;
         service.refresh(binding.bound(), code);
+        const auto name_check_time = monotonic_ms();
+        if (!connected && !name_ready && name_check_time >= next_name_check) {
+            name_ready = configure_broadcast_name(uart, link, service.ble_address, service.session.device_name());
+            next_name_check = name_check_time + 5000;
+            std::printf("BLE broadcast name %s: %s\n", name_ready ? "verified" : "not verified",
+                        service.session.device_name());
+        }
         const auto ready = poll(ports, 2, 0);
 #else
         const auto ready = poll(ports, 2, 500);
@@ -581,7 +655,11 @@ int main(int argc, char** argv) {
     }
 #endif
     FactoryResetService reset(config, core, binding, {}, boot_id);
-    DeviceSession session(binding, core, reset, "ChirpCanvas", kVersion);
+    std::string device_name = "ChirpCanvas";
+#if defined(CHIRP_RV1103_RESIDENT)
+    device_name = device_name_for(options.ble_address);
+#endif
+    DeviceSession session(binding, core, reset, device_name.c_str(), kVersion);
 #if defined(CHIRP_RV1103_RESIDENT)
     std::array<AssetInfo, kSpeciesCount> assets{};
     for (const auto& species : kSpeciesCatalog) assets[species.id] = species.asset;
@@ -614,7 +692,7 @@ int main(int argc, char** argv) {
     }
     std::printf("CAPTURE ready format=S24_LE period_frames=%zu buffer_frames=%u queue_periods=%zu\n",
                 BoardCapture::kPeriodFrames, capture.buffer_frames(), BoardCapturePump::kQueuePeriods);
-    BoardService service{core, session, *runtime, *pump, reset_button.value, panel.get()};
+    BoardService service{core, session, *runtime, *pump, reset_button.value, panel.get(), options.ble_address};
 #else
     core.boot(monotonic_ms(), {});
     if (!reset.run_pending_reset(monotonic_ms())) return 1;

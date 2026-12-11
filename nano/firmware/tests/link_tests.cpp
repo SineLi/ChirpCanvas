@@ -290,14 +290,14 @@ void protocol_codec() {
 
     // Typed bodies round trip.
     chirp::DeviceInfoBody info{};
-    std::memcpy(info.device_name, "ChirpCanvas-01", 15);
+    std::memcpy(info.device_name, "ChirpCanvas-FE02", chirp::kDeviceNameBytes);
     std::memcpy(info.firmware_version, "0.1.0", 6);
     info.capabilities = 3;
     std::vector<std::uint8_t> body;
     CHECK(chirp::encode_device_info(info, body));
     chirp::DeviceInfoBody info_back;
     CHECK(chirp::decode_device_info(body.data(), body.size(), info_back));
-    CHECK(std::strcmp(info_back.device_name, "ChirpCanvas-01") == 0);
+    CHECK(std::strcmp(info_back.device_name, "ChirpCanvas-FE02") == 0);
     CHECK(info_back.capabilities == 3);
 
     chirp::StatusBody status;
@@ -477,7 +477,7 @@ void session_end_to_end() {
     chirp::BindingService binding(store);
     chirp::FactoryResetConfig config;
     chirp::FactoryResetService reset(store, core, binding, config);
-    chirp::DeviceSession session(binding, core, reset, "ChirpCanvas-01", "0.1.0");
+    chirp::DeviceSession session(binding, core, reset, "ChirpCanvas-FE02", "0.1.0");
 
     const auto owner_a = make_owner(1);
     const auto owner_b = make_owner(50);
@@ -505,7 +505,7 @@ void session_end_to_end() {
     CHECK(response.request_id == 1);
     chirp::DeviceInfoBody info;
     CHECK(chirp::decode_device_info(response.body.data(), response.body.size(), info));
-    CHECK(std::strcmp(info.device_name, "ChirpCanvas-01") == 0);
+    CHECK(std::strcmp(info.device_name, "ChirpCanvas-FE02") == 0);
 
     // Protected operations fail distinctly before pairing.
     request.request_id = 2;

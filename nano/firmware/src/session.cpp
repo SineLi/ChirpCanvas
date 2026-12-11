@@ -58,7 +58,7 @@ Message DeviceSession::handle(const Message& request) {
         }
         case MsgType::GetDeviceInfo: {
             DeviceInfoBody info{};
-            std::strncpy(info.device_name, device_name_, kDeviceNameBytes - 1);
+            std::strncpy(info.device_name, device_name_, kDeviceNameBytes);
             std::strncpy(info.firmware_version, firmware_version_, kFirmwareVersionBytes - 1);
             info.protocol_version = kProtocolVersionDraft;
             info.catalog_version = kCatalogVersion;

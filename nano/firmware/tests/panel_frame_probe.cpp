@@ -127,6 +127,7 @@ int main(int argc, char** argv) {
     const std::string directory(argv[2]);
     PanelSnapshot view;
     std::copy_n(argv[3], 6, view.code.begin());
+    view.device_name = "ChirpCanvas-EEFF";
     const auto pair_view = view;
     const PanelFrame pair(assets, pair_view, address, nullptr);
     if (!pair.valid() || !pair.full() || !write_rows(assets, pair, (directory + "/pair.idx").c_str())) return 1;
