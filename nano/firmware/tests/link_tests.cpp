@@ -84,6 +84,8 @@ void factory_reset_flow() {
     CHECK(reset.accepts_new_bindings());
 
     // Set up: bind, configure, log two events.
+    const auto identity = binding.load_frame_identity();
+    CHECK(identity && *identity != chirp::FrameIdentity{});
     CHECK(binding.bind(owner_a) == chirp::BindResult::Ok);
     CHECK(core.sync_time(chirp::from_civil(2026, 12, 1, 9 * 60, 8 * 3600)));
     const chirp::SpeciesId hit[] = {30};
@@ -126,6 +128,7 @@ void factory_reset_flow() {
     // RST-01: only recognition + pairing records cleared; config preserved.
     CHECK(reset.run_pending_reset(1400));
     CHECK(!reset.reset_pending() && reset.accepts_new_bindings());
+    CHECK(chirp::BindingService(store).load_frame_identity() == identity);
     CHECK(!binding.bound());
     CHECK(binding.authorize(owner_a) == chirp::AuthResult::Unbound);
     CHECK(core.location().read().set);                    // preserved
@@ -457,6 +460,24 @@ void session_end_to_end() {
     chirp::DeviceInfoBody info;
     CHECK(chirp::decode_device_info(response.body.data(), response.body.size(), info));
     CHECK(std::strcmp(info.device_name, "ChirpCanvas-01") == 0);
+
+    request.type = chirp::MsgType::GetFrameIdentity;
+    store.fail_next_write = true;
+    CHECK(roundtrip(request, 1).status == chirp::MsgStatus::PersistenceFailed);
+    response = roundtrip(request, 1);
+    CHECK(response.status == chirp::MsgStatus::Ok);
+    CHECK(response.type == chirp::MsgType::GetFrameIdentity);
+    CHECK(response.body.size() == 16 && response.body != std::vector<std::uint8_t>(16, 0));
+    store.fail_next_read = true;
+    CHECK(roundtrip(request, 1).status == chirp::MsgStatus::PersistenceFailed);
+    chirp::BindingService rebooted_binding(store);
+    chirp::DeviceSession rebooted(rebooted_binding, core, reset, "ChirpCanvas-02", "0.2.0");
+    CHECK(rebooted.handle(request).body == response.body);
+    CHECK(!binding.bound());
+    CHECK(store.write(chirp::kRecFrameIdentity, response.body.data(), 1));
+    CHECK(roundtrip(request, 1).status == chirp::MsgStatus::PersistenceFailed);
+    request.body = {1};
+    CHECK(roundtrip(request, 1).status == chirp::MsgStatus::BadRequest);
 
     // Protected operations fail distinctly before pairing.
     request.request_id = 2;

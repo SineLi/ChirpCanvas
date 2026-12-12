@@ -32,6 +32,7 @@ enum class MsgType : std::uint8_t {
     ReadLogPage = 11,     // V1 summary body: generation u64, next_seq u64, max u8
     GetHitLogBounds = 12, // V2: empty request, Protobuf bounds response
     ReadHitLogPage = 13,  // V2: Protobuf request and response
+    GetFrameIdentity = 14, // empty request, opaque board identity (16 bytes)
 };
 
 enum class MsgStatus : std::uint8_t {

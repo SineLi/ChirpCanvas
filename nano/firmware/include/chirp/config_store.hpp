@@ -22,6 +22,7 @@ enum ConfigRecord : std::uint8_t {
     kRecBinding = 4,
     kRecLogState = 5,  // log generation + last event_seq checkpoint
     kRecResetState = 6,
+    kRecFrameIdentity = 7,
 };
 
 enum class ConfigReadStatus { Found, Missing, Unavailable };

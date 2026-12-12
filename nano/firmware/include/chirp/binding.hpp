@@ -15,6 +15,7 @@ namespace chirp {
 constexpr std::size_t kOwnerBytes = 16;
 
 using OwnerId = std::array<std::uint8_t, kOwnerBytes>;
+using FrameIdentity = std::array<std::uint8_t, 16>;
 
 enum class BindResult : std::uint8_t {
     Ok = 0,             // bound now (or idempotent re-bind by the same owner)
@@ -33,6 +34,9 @@ enum class AuthResult : std::uint8_t {
 class BindingService {
 public:
     explicit BindingService(ConfigStore& store) : store_(store) {}
+
+    // Public discovery identifier. Survives owner resets and cannot authorize a session.
+    std::optional<FrameIdentity> load_frame_identity();
 
     // First bind persists the owner; repeated requests from the same owner
     // are idempotent successes; any other client is refused without touching
