@@ -119,7 +119,8 @@ class _Event {
       (firstEnd == null) == (end == null) &&
       (end == null || _sameDay(firstEnd!, end)) &&
       instant > last &&
-      instant - last <= hop &&
+      // 整毫秒时间戳的取整可能让相邻窗多出 1 ms。
+      instant - last <= hop + 1 &&
       instant - start <= limit;
 
   void add(int instant, DateTime? end) {

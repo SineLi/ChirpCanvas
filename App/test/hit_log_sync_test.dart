@@ -413,6 +413,41 @@ void main() {
     },
   );
 
+  test('projection tolerates 1 ms jitter but respects gaps and duration', () {
+    for (final (hop, last) in [(1000, 3000), (3000, 9001)]) {
+      final header = _block(1).bytes.sublist(0, 26);
+      ByteData.sublistView(header).setUint16(16, hop, Endian.little);
+      final bytes = Uint8List.fromList([
+        ...header,
+        0,
+        1,
+        42,
+        for (final offset in [hop + 1, last]) ...[
+          0x80 | (offset & 127),
+          offset >> 7,
+          1,
+          42,
+        ],
+      ]);
+      final log = StoredHitLog(
+        generation: _generation,
+        blocks: [StoredHitLogBlock(_generation, HitLogBlock.decode(bytes))],
+      );
+      final bird = deploymentSpecies[42];
+      expect(projectHitLog(log).forSpecies(bird).map((e) => e.hitCount), [
+        1,
+        2,
+      ]);
+      expect(
+        projectHitLog(
+          log,
+          maximumEventDuration: Duration(milliseconds: hop),
+        ).forSpecies(bird),
+        hasLength(3),
+      );
+    }
+  });
+
   test(
     'projection caps continuous detections and preserves unknown UTC outside dates',
     () {
