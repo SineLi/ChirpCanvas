@@ -17,7 +17,14 @@ panel_files='backgrounds.bin bird_index.bin bird_light.bin birds.bin full_clear.
 
 mkdir -p "$run"
 exec 9>"$run/lock"
-flock -n 9 || { echo 'SLOT BUSY'; exit 1; }
+# A disconnected host can retry cancellation before prepare releases the lock.
+wait_left=0
+if test "${1:-}" = cancel && test -n "${2:-}"; then wait_left=55; fi
+until flock -n 9; do
+    test "$wait_left" -gt 0 || { echo 'SLOT BUSY'; exit 1; }
+    sleep 1
+    wait_left=$((wait_left - 1))
+done
 
 event() {
     printf '%s\n' "$*"
@@ -217,7 +224,7 @@ boot_active() {
 
 read_envelope() {
     local tag target abi extra
-    "$root/verify-signature" "$key" /run/chirp-slot.manifest /run/chirp-slot.signature || return
+    "$root/verify-signature" "$key" "$envelope.manifest" "$envelope.signature" || return
     {
         IFS= read -r tag && IFS= read -r target && IFS= read -r requested &&
             IFS= read -r abi && IFS= read -r bytes && IFS= read -r expected || return
@@ -226,7 +233,7 @@ read_envelope() {
             test "$bytes" -le 44695552 &&
             printf '%s\n' "$expected" | grep -Eq '^[0-9a-f]{64}$' || return 1
         if IFS= read -r extra; then return 1; fi
-    } < /run/chirp-slot.manifest
+    } < "$envelope.manifest"
 }
 
 begin_upload() {
@@ -239,18 +246,25 @@ begin_upload() {
     if mount_has "$run/slot-$target"; then umount "$run/slot-$target" || return; fi
     block=/dev/ubiblock${dev#ubi}
     if test -b "$block"; then ubiblock -r "/dev/$dev" || return; fi
-    if test "$target" = "$previous"; then previous=-; fi
-    save_state receiving "$active" "$previous" "$target" "$floor" "$boot_id" || return
-    stop_service || return
-    event "PAUSED active=$active target=$target sequence=$requested"
+    # Keep the previous slot eligible for fallback until write can overwrite it.
+    if save_state receiving "$active" "$previous" "$target" "$floor" "$session" &&
+        stop_service && event "PAUSED active=$active target=$target sequence=$requested"; then
+        return 0
+    fi
+    # A failed sync can still leave the new selection in place.
+    load_state && cancel_upload || echo 'Could not confirm prepare recovery' >&2
+    return 1
+}
+
+owns_upload() {
+    test "$phase" = receiving && test "$entered" = "$session"
 }
 
 cancel_upload() {
-    test "$phase" = receiving || return 1
-    stop_service || return
+    owns_upload || return 1
     save_state stable "$active" "$previous" - "$floor" - || return
-    event "RESUME slot=$active"
-    boot_active
+    event "RESUME slot=$active" || :
+    running || start_release "$active"
 }
 
 same_board
@@ -264,17 +278,32 @@ if test -z "$(mtd_id chirp_a)"; then
 fi
 mount_data
 load_state
+session=$boot_id
+envelope=/run/chirp-slot
+if test "$command" = status && test "${2:-}" = upload; then
+    echo 'UPLOAD_SESSION_1'
+    exit 0
+fi
+if test -n "${2:-}"; then
+    case "$2" in *[!a-f0-9]*) exit 2;; esac
+    test "${#2}" -eq 32 || exit 2
+    session=$boot_id:$2
+    envelope=$envelope.$2
+fi
 case "$command" in
     status) printf '%s\n' "$phase $active $previous $next $floor $entered";;
     prepare) begin_upload;;
     write)
-        test "$phase" = receiving && test "$next" != "$active" && read_envelope && ! running || exit 1
+        owns_upload && test "$next" != "$active" && read_envelope && ! running || exit 1
         dev=$(slot_dev "$next")
         test "$(cat "/sys/class/ubi/$dev/type")" = static
+        if test "$next" = "$previous"; then
+            save_state receiving "$active" - "$next" "$floor" "$entered"
+        fi
         "$root/ubi-write" "/dev/$dev" "$bytes"
         ;;
     finish)
-        test "$phase" = receiving && test "$next" != "$active" && read_envelope && ! running || exit 1
+        owns_upload && test "$next" != "$active" && read_envelope && ! running || exit 1
         dev=$(slot_dev "$next")
         observed=$(sha256sum "/dev/$dev")
         test "${observed%% *}" = "$expected"

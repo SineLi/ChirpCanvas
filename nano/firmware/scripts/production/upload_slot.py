@@ -3,6 +3,7 @@ import argparse
 import hashlib
 from pathlib import Path
 import re
+import secrets
 import shutil
 import socket
 import subprocess
@@ -36,17 +37,24 @@ def main():
         print(output, end="", flush=True)
         if result.returncode or status.strip() != "0":
             raise RuntimeError(result.stderr or f"Slot command failed: {command}")
+        return output.strip()
 
-    subprocess.run([*adb, "push", str(args.manifest), "/run/chirp-slot.manifest"], check=True)
-    subprocess.run([*adb, "push", str(args.signature), "/run/chirp-slot.signature"], check=True)
+    # Legacy slotctl ignores extra arguments, including on cancel.
+    scoped = control("status upload") == "UPLOAD_SESSION_1"
+    token = secrets.token_hex(16) if scoped else ""
+    suffix = f" {token}" if scoped else ""
+    prefix = f"/run/chirp-slot.{token}" if scoped else "/run/chirp-slot"
     port = int(subprocess.check_output([*adb, "forward", "tcp:0", "tcp:48711"], text=True).strip())
-    prepared = False
+    can_cancel = False
     try:
-        control("prepare")
-        prepared = True
+        subprocess.run([*adb, "push", str(args.manifest), prefix + ".manifest"], check=True)
+        subprocess.run([*adb, "push", str(args.signature), prefix + ".signature"], check=True)
+        can_cancel = scoped
+        control("prepare" + suffix)
+        can_cancel = True
         with tempfile.TemporaryFile() as output:
             writer = subprocess.Popen(
-                [*adb, "shell", '/usr/bin/chirp-slot write; r=$?; printf "\\nSTREAM_EXIT=%s\\n" "$r"; exit "$r"'],
+                [*adb, "shell", f'/usr/bin/chirp-slot write{suffix}; r=$?; printf "\\nSTREAM_EXIT=%s\\n" "$r"; exit "$r"'],
                 stdout=output, stderr=subprocess.STDOUT,
             )
             try:
@@ -87,16 +95,23 @@ def main():
                 if writer.poll() is None:
                     writer.kill()
                     writer.wait()
-        control("finish")
+        control("finish" + suffix)
     except (Exception, KeyboardInterrupt):
-        if prepared:
+        if can_cancel:
             try:
-                control("cancel")
+                control("cancel" + suffix)
             except (RuntimeError, OSError, subprocess.SubprocessError) as error:
                 print(f"Cancellation could not be confirmed: {error}")
         raise
     finally:
-        subprocess.run([*adb, "forward", "--remove", f"tcp:{port}"], check=True)
+        cleanup = [["forward", "--remove", f"tcp:{port}"]]
+        if scoped:
+            cleanup.append(["shell", "rm", "-f", prefix + ".manifest", prefix + ".signature"])
+        for command in cleanup:
+            try:
+                subprocess.run([*adb, *command], check=True, timeout=10)
+            except (OSError, subprocess.SubprocessError) as error:
+                print(f"ADB cleanup failed: {error}")
 
 
 if __name__ == "__main__":
