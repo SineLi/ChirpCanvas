@@ -2,7 +2,7 @@ name: Flutter Web and Pages
 
 on:
   push:
-    branches: [main, codex/ci-pages]
+    branches: [main, Infra/ci-pages]
   pull_request:
     branches: [main]
   workflow_dispatch:
@@ -12,7 +12,7 @@ permissions:
 
 jobs:
   build:
-    runs-on: windows-2025
+    runs-on: ubuntu-24.04
     timeout-minutes: 25
     steps:
       - uses: actions/checkout@v6

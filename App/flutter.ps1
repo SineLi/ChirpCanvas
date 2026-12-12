@@ -12,7 +12,8 @@ function Set-ProcessVariable($Name, $Value) {
 $workspace = Split-Path -Parent $PSScriptRoot
 $localTools = Join-Path $workspace '.toolchains'
 $sdk = Join-Path $localTools 'flutter-ohos'
-$flutter = Join-Path $sdk 'bin\flutter.bat'
+$flutter = Join-Path $sdk $(if ($IsLinux -or $IsMacOS) { 'bin/flutter' } else { 'bin/flutter.bat' })
+$pathSeparator = [IO.Path]::PathSeparator
 $pin = Get-Content -Raw -LiteralPath (Join-Path $PSScriptRoot 'flutter-sdk.json') | ConvertFrom-Json
 $setup = $args.Count -eq 1 -and $args[0] -eq 'setup'
 
@@ -39,7 +40,7 @@ $processEnv = @{
     USERPROFILE = $profileDir
     APPDATA = $roamingDir
     FLUTTER_SUPPRESS_ANALYTICS = 'true'
-    PATH = "$(Join-Path $sdk 'bin');$env:PATH"
+    PATH = "$(Join-Path $sdk 'bin')$pathSeparator$env:PATH"
 }
 
 # Pub checks out Git dependencies inside the project cache on Windows.
@@ -55,9 +56,9 @@ if (!$env:ANDROID_USER_HOME -and $env:USERPROFILE) {
 }
 
 $devEco = $env:CHIRP_DEVECO_HOME
-if (!$devEco) { $devEco = Join-Path $env:ProgramFiles 'Huawei\DevEco Studio' }
-$devEcoSdk = Join-Path $devEco 'sdk'
-if (Test-Path -LiteralPath $devEcoSdk -PathType Container) {
+if (!$devEco -and $env:ProgramFiles) { $devEco = Join-Path $env:ProgramFiles 'Huawei\DevEco Studio' }
+$devEcoSdk = if ($devEco) { Join-Path $devEco 'sdk' }
+if ($devEcoSdk -and (Test-Path -LiteralPath $devEcoSdk -PathType Container)) {
     $processEnv.DEVECO_SDK_HOME = $devEcoSdk
     $processEnv.OHOS_HOME = $null
     $processEnv.OHOS_SDK_HOME = $null
@@ -69,12 +70,12 @@ if (Test-Path -LiteralPath $devEcoSdk -PathType Container) {
         (Join-Path $devEco 'tools\ohpm\bin')
         (Join-Path $devEco 'tools\hvigor\bin')
     )
-    $processEnv.PATH = ($devEcoBins + @($processEnv.PATH)) -join ';'
+    $processEnv.PATH = ($devEcoBins + @($processEnv.PATH)) -join $pathSeparator
 } elseif ($env:CHIRP_DEVECO_HOME) {
     throw "DevEco SDK not found: $devEcoSdk"
 }
 
-if ($args.Count -ge 2 -and $args[0] -eq 'build' -and $args[1] -eq 'hap') {
+if ($args.Count -ge 2 -and $args[0] -eq 'build' -and $args[1] -in @('hap', 'app')) {
     $sdkLocation = $processEnv.DEVECO_SDK_HOME
     if (!$sdkLocation) { $sdkLocation = $env:DEVECO_SDK_HOME }
     if ($sdkLocation) {
@@ -99,7 +100,7 @@ try {
     if ($setup) {
         & $flutter --version
         if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
-        & $flutter pub get
+        & $flutter pub get --enforce-lockfile
     } else {
         & $flutter @args
     }

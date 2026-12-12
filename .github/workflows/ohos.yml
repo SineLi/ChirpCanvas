@@ -1,0 +1,36 @@
+name: HarmonyOS unsigned App Pack
+
+on:
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+jobs:
+  build:
+    if: github.ref == 'refs/heads/main'
+    runs-on: [self-hosted, Windows, chirpcanvas-ohos]
+    timeout-minutes: 30
+    steps:
+      - uses: actions/checkout@v6
+        with:
+          persist-credentials: false
+      - uses: ./.github/actions/flutter-oh
+      - name: Build the ARM64 Release App Pack
+        shell: pwsh
+        run: |
+          if (!$env:CHIRP_OHOS_ARM64_SQLITE -or !(Test-Path -LiteralPath $env:CHIRP_OHOS_ARM64_SQLITE -PathType Leaf)) {
+            throw 'Set CHIRP_OHOS_ARM64_SQLITE on the runner to the ARM64 runtime libsqlite3.so.'
+          }
+          $lib = 'App/ohos/entry/libs/arm64-v8a'
+          New-Item -ItemType Directory -Path $lib -Force | Out-Null
+          Copy-Item -LiteralPath $env:CHIRP_OHOS_ARM64_SQLITE -Destination "$lib/libsqlite3.so"
+          & ./App/flutter.ps1 build app --release --no-codesign --no-pub --target-platform ohos-arm64
+          if ($LASTEXITCODE) { exit $LASTEXITCODE }
+          python .github/scripts/check-ohos-pack.py App/build/ohos/app/ohos-default-unsigned.app
+          exit $LASTEXITCODE
+      - uses: actions/upload-artifact@v4
+        with:
+          name: HarmonyOS-Release-unsigned-arm64
+          path: App/build/ohos/app/ohos-default-unsigned.app
+          if-no-files-found: error

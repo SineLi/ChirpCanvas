@@ -6,9 +6,10 @@ if (!$env:ANDROID_KEYSTORE_BASE64 -or !$env:ANDROID_KEYSTORE_PASSWORD -or
 }
 $sdk = $env:ANDROID_HOME
 if (!$sdk) { throw 'ANDROID_HOME is missing.' }
-$signer = Join-Path $sdk 'build-tools/36.0.0/apksigner.bat'
+$extension = if ($IsWindows) { '.bat' } else { '' }
+$signer = Join-Path $sdk "build-tools/36.0.0/apksigner$extension"
 if (!(Test-Path -LiteralPath $signer)) {
-    & (Join-Path $sdk 'cmdline-tools/latest/bin/sdkmanager.bat') 'build-tools;36.0.0'
+    & (Join-Path $sdk "cmdline-tools/latest/bin/sdkmanager$extension") 'build-tools;36.0.0'
     if ($LASTEXITCODE) { throw 'Android Build Tools installation failed.' }
 }
 $keystore = Join-Path $env:RUNNER_TEMP ('chirpcanvas-' + [Guid]::NewGuid().ToString('N') + '.p12')

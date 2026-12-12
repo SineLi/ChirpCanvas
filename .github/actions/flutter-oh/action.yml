@@ -7,5 +7,5 @@ runs:
       run: |
         & ./App/flutter.ps1 setup
         if ($LASTEXITCODE) { exit $LASTEXITCODE }
-        & ./App/flutter.ps1 pub get --enforce-lockfile
+        git diff --exit-code -- App/pubspec.lock
         exit $LASTEXITCODE

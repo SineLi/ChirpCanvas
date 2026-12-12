@@ -2,7 +2,7 @@ name: Android APKs
 
 on:
   push:
-    branches: [codex/ci-pages]
+    branches: [Infra/ci-pages]
   workflow_dispatch:
     inputs:
       sign:
@@ -15,7 +15,7 @@ permissions:
 
 jobs:
   build:
-    runs-on: windows-2025
+    runs-on: ubuntu-24.04
     timeout-minutes: 35
     steps:
       - name: Restrict real signing to a manual run from main
