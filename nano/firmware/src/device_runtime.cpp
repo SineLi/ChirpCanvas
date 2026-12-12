@@ -214,6 +214,7 @@ void DeviceRuntime::collect_result() {
     ++stats_.processed;
     stats_.max_window_latency_ms = std::max(stats_.max_window_latency_ms, now_ - window_end_);
     std::array<SpeciesId, kSpeciesCount> ids{};
+    result_.audio_epoch = window_epoch_;
     const auto count = confirm_(result_, ids);
     if (count == 0) return;
     const auto utc = core_.time().utc_ms_at(window_end_);
