@@ -1,0 +1,13 @@
+#!/bin/sh
+set -eu
+
+test "$1" = start || exit 0
+if ! awk '$2=="/oem" { found=1 } END { exit !found }' /proc/mounts; then
+    mtd=$(awk -F: '$2 ~ /"oem"$/ { sub(/^mtd/, "", $1); print $1 }' /proc/mtd)
+    test "$mtd" = 4
+    if ! test -c /dev/ubi4_0; then ubiattach -m "$mtd" -d 4; fi
+    test "$(cat /sys/class/ubi/ubi4/mtd_num)" = "$mtd"
+    test "$(cat /sys/class/ubi/ubi4_0/name)" = oem
+    mount -t ubifs -o ro,nosuid,nodev /dev/ubi4_0 /oem
+fi
+awk '$2=="/oem" && $4 ~ /^ro(,|$)/ { found=1 } END { exit !found }' /proc/mounts

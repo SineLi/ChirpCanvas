@@ -44,7 +44,10 @@ constexpr unsigned kLinkLine = 2;  // GPIO1_A2, low when E104 connects.
 constexpr std::size_t kCodeLength = 6;
 constexpr std::uint16_t kFixtureRulesVersion = UINT16_MAX;
 #if defined(CHIRP_RV1103_RESIDENT)
-constexpr char kVersion[] = "w121201";
+#ifndef CHIRP_RESIDENT_VERSION
+#define CHIRP_RESIDENT_VERSION "w121201"
+#endif
+constexpr char kVersion[] = CHIRP_RESIDENT_VERSION;
 constexpr unsigned kFieldModelVersion = 2;
 constexpr char kFieldModelSha[] =
     "8185333743ef3ea27c3e6d518e35ea40d7e395027c35bfc2fc5ee92f41df9b06";
@@ -93,7 +96,6 @@ bool read_options(int argc, char** argv, ResidentOptions& options) {
             return false;
         }
     }
-    if (options.field_log.empty()) return false;
     if (!options.ble_address.empty()) return valid_ble_address(options.ble_address);
     return options.panel_assets.empty();
 }
@@ -601,7 +603,7 @@ int main(int argc, char** argv) {
     if (argc < 3 || !read_options(argc, argv, options)) {
         std::fputs("Usage: chirpcanvas_rv1103_resident PRIVATE_STATE_DIR MODEL [--fixture] "
                    "[--panel-assets DIR --ble-address ADDRESS] [--nand-log PATH] "
-                   "[--field-overlay PATH] [--update-health PATH] --field-log PATH\n", stderr);
+                   "[--field-overlay PATH] [--update-health PATH] [--field-log PATH]\n", stderr);
         return 2;
     }
     const bool with_fixture = options.fixture;
@@ -671,14 +673,17 @@ int main(int argc, char** argv) {
         return 1;
     }
     FieldRolling policy;
-    FieldLog field_log(options.field_log);
-    if (!field_log.ready()) {
-        std::fputs("FIELD LOG open failed\n", stderr);
-        return 1;
+    std::unique_ptr<FieldLog> field_log;
+    if (!options.field_log.empty()) {
+        field_log = std::make_unique<FieldLog>(options.field_log);
+        if (!field_log->ready()) {
+            std::fputs("FIELD LOG open failed\n", stderr);
+            return 1;
+        }
     }
     const HitLogFormat format{3000, 1000, kFieldModelVersion, FieldRolling::kCatalog, FieldRolling::kRules};
-    std::printf("FIELD LOG ready model_sha256=%s catalog=2 rules=%u record_bytes=%zu files=%d sync_windows=10\n",
-                kFieldModelSha, FieldRolling::kRules, FieldLog::kRecord, FieldLog::kFiles);
+    std::printf("MODEL ready model_sha256=%s catalog=2 rules=%u field_log=%s\n",
+                kFieldModelSha, FieldRolling::kRules, field_log ? "enabled" : "disabled");
     constexpr char kHitDatabase[] = "/hits.db";
 #else
     constexpr HitLogFormat format{};
@@ -724,8 +729,10 @@ int main(int argc, char** argv) {
     auto runtime = std::make_unique<DeviceRuntime>(core, reset, session, *inference,
         [&](const auto& result, auto& ids) {
             const auto decision = policy.evaluate(result);
-            const auto utc = core.time().utc_ms_at(result.submitted_ms);
-            field_log.write_window(result, decision, monotonic_ms(), utc.value_or(0));
+            if (field_log) {
+                const auto utc = core.time().utc_ms_at(result.submitted_ms);
+                field_log->write_window(result, decision, monotonic_ms(), utc.value_or(0));
+            }
             std::size_t count = 0;
             for (SpeciesId id = 0; id < kModelOutputs; ++id) {
                 if (decision.emitted[id / 8] & (1u << (id % 8))) ids[count++] = id;
@@ -733,7 +740,7 @@ int main(int argc, char** argv) {
             if (result.sequence % 30 == 0 || count != 0) {
                 std::printf("FIELD seq=%llu audio_epoch=%llu alerts=%zu log_errors=%u\n",
                             static_cast<unsigned long long>(result.sequence),
-                            static_cast<unsigned long long>(result.audio_epoch), count, field_log.errors());
+                            static_cast<unsigned long long>(result.audio_epoch), count, field_log ? field_log->errors() : 0);
             }
             return count;
         }, panel != nullptr);

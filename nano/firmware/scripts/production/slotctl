@@ -1,0 +1,314 @@
+#!/bin/sh
+set -eu
+umask 077
+export LC_ALL=C
+
+root=/usr/lib/chirpcanvas
+run=/run/chirpcanvas
+state=/data/update/selection
+audit=/data/update/audit.log
+key=$root/public.pem
+pid=$run/pid
+health=$run/health
+boot_id=$(cat /proc/sys/kernel/random/boot_id)
+contract_abi=rv1103-510160-rknpu098
+board=chirpcanvas-rv1103-main
+panel_files='backgrounds.bin bird_index.bin bird_light.bin birds.bin full_clear.bin glyphs.bin hold_phase1.bin hold_phase2.bin hold_phase3.bin ink.bin qr.bin qual_phase1.bin qual_phase2.bin qual_phase3.bin zero.bin'
+
+mkdir -p "$run"
+exec 9>"$run/lock"
+flock -n 9 || { echo 'SLOT BUSY'; exit 1; }
+
+event() {
+    printf '%s\n' "$*"
+    local logfile=$run/audit.log
+    if mount_has /data && test -d /data/update; then logfile=$audit; fi
+    if test -f "$logfile" && test "$(wc -c < "$logfile")" -ge 65536; then
+        mv -f "$logfile" "$logfile.1" || return
+    fi
+    printf '%s %s %s\n' "$boot_id" "$(cut -d' ' -f1 /proc/uptime)" "$*" >> "$logfile"
+}
+
+mount_has() { awk -v path="$1" '$2==path { found=1 } END { exit !found }' /proc/mounts; }
+mtd_id() { awk -F: -v name="\"$1\"" '$2 ~ (name "$") { sub(/^mtd/, "", $1); print $1 }' /proc/mtd; }
+volume_name() {
+    local mtd entry ubi dev name=$2
+    mtd=$(mtd_id "$1")
+    case "$mtd" in ''|*[!0-9]*) return 1;; esac
+    for entry in /sys/class/ubi/ubi*/mtd_num; do
+        if test -r "$entry" && test "$(cat "$entry")" = "$mtd"; then
+            ubi=$(basename "$(dirname "$entry")")
+            break
+        fi
+    done
+    if test -z "${ubi:-}"; then
+        ubiattach -m "$mtd" >&2 || return
+        for entry in /sys/class/ubi/ubi*/mtd_num; do
+            if test -r "$entry" && test "$(cat "$entry")" = "$mtd"; then
+                ubi=$(basename "$(dirname "$entry")")
+                break
+            fi
+        done
+    fi
+    test -n "${ubi:-}" || return 1
+    for entry in /sys/class/ubi/"$ubi"_*/name; do
+        if test -r "$entry" && test "$(cat "$entry")" = "$name"; then
+            dev=$(basename "$(dirname "$entry")")
+            printf '%s\n' "$dev"
+            return 0
+        fi
+    done
+    return 1
+}
+
+mount_data() {
+    local dev
+    if mount_has /data; then return 0; fi
+    dev=$(volume_name chirp_a data) || return
+    test "$(cat "/sys/class/ubi/$dev/type")" = dynamic || return
+    mount -t ubifs -o rw,nosuid,nodev "/dev/$dev" /data
+}
+
+mount_transition() {
+    local dev mode=$1
+    mkdir -p "$run/transition" || return
+    if mount_has "$run/transition"; then return 0; fi
+    dev=$(volume_name chirpupd chirpupd) || return
+    mount -t ubifs -o "$mode,nosuid,nodev" "/dev/$dev" "$run/transition"
+}
+
+slot_dev() {
+    local mtd offset size
+    case "$1" in
+        a) offset=134217728 size=67108864;;
+        b) offset=201326592 size=62914560;;
+        *) return 1;;
+    esac
+    mtd=$(mtd_id "chirp_$1")
+    case "$mtd" in ''|*[!0-9]*) return 1;; esac
+    test "$(cat "/sys/class/mtd/mtd$mtd/offset")" = "$offset" &&
+        test "$(cat "/sys/class/mtd/mtd$mtd/size")" = "$size" || return 1
+    volume_name "chirp_$1" "app_$1"
+}
+
+mount_slot() {
+    local slot=$1 dev block
+    case "$slot" in t) mount_transition ro || return; release=$run/transition/releases/2; return;; esac
+    release=$run/slot-$slot
+    mkdir -p "$release" || return
+    if mount_has "$release"; then return 0; fi
+    dev=$(slot_dev "$slot") || return
+    test "$(cat "/sys/class/ubi/$dev/type")" = static || return
+    block=/dev/ubiblock${dev#ubi}
+    if ! test -b "$block"; then ubiblock -c "/dev/$dev" || return; fi
+    mount -t squashfs -o ro,nosuid,nodev "$block" "$release"
+}
+
+same_board() {
+    tr '\000' '\n' </proc/device-tree/compatible | grep -Fxq rockchip,rv1103g-38x38-ipc-v10
+}
+
+number() {
+    case "$1" in ''|0*|*[!0-9]*) return 1;; esac
+    test "${#1}" -le 8
+}
+
+verify_release() {
+    local signature=$release/signature manifest=$release/manifest target tag role line digest extra reply
+    "$root/verify-signature" "$key" "$manifest" "$signature" || return
+    {
+        IFS= read -r tag && IFS= read -r target && IFS= read -r release_sequence &&
+            IFS= read -r release_version && IFS= read -r model_mode && IFS= read -r panel_mode &&
+            IFS= read -r release_contract || return
+        test "$tag" = CHIRPCANVAS-UPDATE-1 && test "$target" = "$board" &&
+            number "$release_sequence" && test "$model_mode $panel_mode" = 'full package' || return 1
+        for role in service labels.json model.rknn; do
+            IFS= read -r line || return
+            digest=$(sha256sum "$release/$role") || return
+            test "$line" = "${digest%% *} $role" || return 1
+        done
+        for role in $panel_files; do
+            IFS= read -r line || return
+            digest=$(sha256sum "$release/panel/$role") || return
+            test "$line" = "${digest%% *} panel/$role" || return 1
+        done
+        if IFS= read -r extra; then return 1; fi
+    } < "$manifest"
+    reply=$(LD_LIBRARY_PATH=$root "$release/service" --release-info) || return
+    test "$reply" = "$release_version $release_contract"
+}
+
+running() {
+    local proc
+    proc=$(cat "$pid" 2>/dev/null) || return 1
+    readlink "/proc/$proc/exe" 2>/dev/null | grep -Eq '^/run/chirpcanvas/(slot-[ab]|transition/releases/2)/service$'
+}
+
+stop_service() {
+    local count=0 proc
+    if running; then
+        proc=$(cat "$pid")
+        kill -TERM "$proc" || return
+        while running; do
+            test "$count" -lt 45 || return 1
+            sleep 1
+            count=$((count + 1))
+        done
+    fi
+    test "$(cat /proc/asound/card0/pcm0c/sub0/hw_params)" = closed
+}
+
+start_release() {
+    local slot=$1 count=0 address
+    mount_slot "$slot" || return
+    verify_release || return
+    test -s "$store/state/config.db" && test -s "$store/state/hits.db" &&
+        test -s "$store/identity/ble-address" || return 1
+    address=$(cat "$store/identity/ble-address") || return
+    if ! running; then
+        rm -f "$health" || return
+        local prealloc=/proc/asound/card0/pcm0c/sub0/prealloc amount
+        if read -r amount < "$prealloc" && test "$amount" -lt 64; then
+            printf '%s\n' 64 > "$prealloc" || return
+        fi
+        set -- "$release/service" "$store/state" "$release/model.rknn" --panel-assets "$release/panel" \
+            --ble-address "$address" --update-health "$health" --nand-log "$store/logs/resident.log"
+        if test "$slot" = t; then set -- "$@" --field-log "$run/transition-windows.bin"; fi
+        export LD_LIBRARY_PATH=$root
+        start-stop-daemon -S -b -m -p "$pid" -x /bin/sh -- -c \
+            'log=$1; shift; exec "$@" >>"$log" 2>&1' sh "$store/logs/resident.log" "$@" 9>&- || return
+    fi
+    while test "$count" -lt 50; do
+        if running && test -s "$health"; then
+            event "HEALTH slot=$slot sequence=$release_sequence $(cat "$health")"
+            return 0
+        fi
+        if test "$count" -ge 3 && ! running; then return 1; fi
+        sleep 1
+        count=$((count + 1))
+    done
+    return 1
+}
+
+load_state() {
+    read -r phase active previous next floor entered < "$state" || return
+    case "$active" in a|b|t) ;; *) return 1;; esac
+    case "$previous" in a|b|t|-) ;; *) return 1;; esac
+    case "$next" in a|b|-) ;; *) return 1;; esac
+    number "$floor"
+}
+
+save_state() {
+    printf '%s\n' "$*" > "$state.new" || return
+    sync || return
+    mv -Tf "$state.new" "$state" || return
+    sync || return
+    load_state
+}
+
+boot_active() {
+    if start_release "$active"; then return 0; fi
+    test "$previous" != - || return 1
+    stop_service || return
+    event "FALLBACK failed=$active previous=$previous"
+    save_state stable "$previous" - - "$floor" - || return
+    start_release "$active"
+}
+
+read_envelope() {
+    local tag target abi extra
+    "$root/verify-signature" "$key" /run/chirp-slot.manifest /run/chirp-slot.signature || return
+    {
+        IFS= read -r tag && IFS= read -r target && IFS= read -r requested &&
+            IFS= read -r abi && IFS= read -r bytes && IFS= read -r expected || return
+        test "$tag $target $abi" = "CHIRPCANVAS-SLOT-1 $board $contract_abi" || return 1
+        number "$requested" && number "$bytes" && test "$requested" -gt "$floor" &&
+            test "$bytes" -le 44695552 &&
+            printf '%s\n' "$expected" | grep -Eq '^[0-9a-f]{64}$' || return 1
+        if IFS= read -r extra; then return 1; fi
+    } < /run/chirp-slot.manifest
+}
+
+begin_upload() {
+    local target dev block
+    test "$phase" = stable && read_envelope || return
+    case "$active" in a) target=b;; b) target=a;; *) return 1;; esac
+    dev=$(slot_dev "$target") || return
+    test "$(cat "/sys/class/ubi/$dev/type")" = static &&
+        test "$(cat "/sys/class/ubi/$dev/reserved_ebs")" = 352 || return 1
+    if mount_has "$run/slot-$target"; then umount "$run/slot-$target" || return; fi
+    block=/dev/ubiblock${dev#ubi}
+    if test -b "$block"; then ubiblock -r "/dev/$dev" || return; fi
+    if test "$target" = "$previous"; then previous=-; fi
+    save_state receiving "$active" "$previous" "$target" "$floor" "$boot_id" || return
+    stop_service || return
+    event "PAUSED active=$active target=$target sequence=$requested"
+}
+
+cancel_upload() {
+    test "$phase" = receiving || return 1
+    stop_service || return
+    save_state stable "$active" "$previous" - "$floor" - || return
+    event "RESUME slot=$active"
+    boot_active
+}
+
+same_board
+command=${1:-}
+store=/data
+if test -z "$(mtd_id chirp_a)"; then
+    mount_transition rw
+    store=$run/transition/migration-state
+    case "$command" in start) start_release t;; stop) stop_service;; status) echo 'transition full release';; *) exit 1;; esac
+    exit
+fi
+mount_data
+load_state
+case "$command" in
+    status) printf '%s\n' "$phase $active $previous $next $floor $entered";;
+    prepare) begin_upload;;
+    write)
+        test "$phase" = receiving && test "$next" != "$active" && read_envelope && ! running || exit 1
+        dev=$(slot_dev "$next")
+        test "$(cat "/sys/class/ubi/$dev/type")" = static
+        "$root/ubi-write" "/dev/$dev" "$bytes"
+        ;;
+    finish)
+        test "$phase" = receiving && test "$next" != "$active" && read_envelope && ! running || exit 1
+        dev=$(slot_dev "$next")
+        observed=$(sha256sum "/dev/$dev")
+        test "${observed%% *}" = "$expected"
+        mount_slot "$next"
+        verify_release
+        test "$release_sequence" = "$requested"
+        save_state pending "$active" "$previous" "$next" "$floor" "$boot_id"
+        event "PENDING slot=$next sequence=$requested sha256=$expected"
+        ;;
+    cancel) cancel_upload;;
+    stop) stop_service;;
+    start)
+        case "$phase" in
+            receiving|trying) cancel_phase=$phase
+                stop_service
+                save_state stable "$active" "$previous" - "$floor" -
+                event "RESUME slot=$active interrupted=$cancel_phase"
+                boot_active;;
+            stable) boot_active;;
+            pending)
+                if test "$entered" = "$boot_id"; then event 'PENDING reboot required'; exit 0; fi
+                save_state trying "$active" "$previous" "$next" "$floor" "$boot_id"
+                if start_release "$next"; then
+                    test "$release_sequence" -gt "$floor"
+                    save_state stable "$next" "$active" - "$release_sequence" -
+                    event "COMMIT slot=$active sequence=$floor"
+                else
+                    stop_service
+                    event "ROLLBACK candidate=$next previous=$active"
+                    save_state stable "$active" "$previous" - "$floor" -
+                    boot_active
+                fi
+                ;;
+            *) exit 1;;
+        esac;;
+    *) exit 2;;
+esac

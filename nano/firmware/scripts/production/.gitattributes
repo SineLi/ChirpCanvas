@@ -1,0 +1,2 @@
+slotctl text eol=lf
+S[0-9]* text eol=lf
