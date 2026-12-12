@@ -285,7 +285,9 @@ void main() {
         await tester.pumpAndSettle();
         await tester.tap(aboutTile);
         await tester.pumpAndSettle();
-        await tester.longPress(find.text('离线鸟鸣识别相框的配套应用，可用于查看识别记录和管理相框。'));
+        expect(find.text('版本 0.1.0'), findsOneWidget);
+        expect(find.textContaining('原型'), findsNothing);
+        await tester.longPress(find.text('版本 0.1.0'));
         await tester.pumpAndSettle();
         expect(find.text('测试功能'), findsOneWidget);
         expect(find.text('预览相框告警'), findsNothing);
@@ -365,7 +367,7 @@ void main() {
         await tester.pumpAndSettle();
         await tester.tap(aboutTile);
         await tester.pumpAndSettle();
-        await tester.longPress(find.text('离线鸟鸣识别相框的配套应用，可用于查看识别记录和管理相框。'));
+        await tester.longPress(find.text('版本 0.1.0'));
         await tester.pumpAndSettle();
         expect(find.text('测试功能'), findsOneWidget);
       }

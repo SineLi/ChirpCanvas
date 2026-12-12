@@ -1,7 +1,7 @@
 {
   "app": {
     "bundleName": "com.sine.chirpcanvas",
-    "vendor": "example",
+    "vendor": "ChirpCanvas",
     "versionCode": 1000000,
     "versionName": "0.1.0",
     "icon": "$media:app_icon",

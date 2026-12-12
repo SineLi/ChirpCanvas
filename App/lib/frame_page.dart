@@ -366,7 +366,7 @@ class _PairedFrameContentState extends State<_PairedFrameContent> {
   }
 }
 
-const _prototypeVersion = '0.1.0';
+const _appVersion = '0.1.0';
 
 class _AboutPage extends StatelessWidget {
   const _AboutPage({this.onOpenDemoMenu});
@@ -421,7 +421,7 @@ class _AboutPage extends StatelessWidget {
                                   ),
                                   const SizedBox(height: 4),
                                   Text(
-                                    '版本 $_prototypeVersion · 原型',
+                                    '版本 $_appVersion',
                                     style: Theme.of(context)
                                         .textTheme
                                         .bodyMedium
@@ -437,7 +437,9 @@ class _AboutPage extends StatelessWidget {
                           ],
                         ),
                         const SizedBox(height: 16),
-                        const Text('离线鸟鸣识别相框的配套应用，可用于查看识别记录和管理相框。'),
+                        const Text(
+                          '通过蓝牙连接 ChirpCanvas 鸟鸣相框，同步并查看识别记录，设置相框位置和识别时段。鸟鸣识别在相框上离线完成。',
+                        ),
                       ],
                     ),
                   ),
@@ -463,7 +465,7 @@ class _AboutPage extends StatelessWidget {
                   onTap: () => showLicensePage(
                     context: context,
                     applicationName: 'ChirpCanvas',
-                    applicationVersion: _prototypeVersion,
+                    applicationVersion: _appVersion,
                   ),
                 ),
               ),
