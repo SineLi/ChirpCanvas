@@ -1,0 +1,11 @@
+name: Set up pinned Flutter OH
+description: Install the workspace Flutter OH SDK and resolve locked dependencies
+runs:
+  using: composite
+  steps:
+    - shell: pwsh
+      run: |
+        & ./App/flutter.ps1 setup
+        if ($LASTEXITCODE) { exit $LASTEXITCODE }
+        & ./App/flutter.ps1 pub get --enforce-lockfile
+        exit $LASTEXITCODE

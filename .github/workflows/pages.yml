@@ -1,0 +1,60 @@
+name: Flutter Web and Pages
+
+on:
+  push:
+    branches: [main, codex/ci-pages]
+  pull_request:
+    branches: [main]
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+jobs:
+  build:
+    runs-on: windows-2025
+    timeout-minutes: 25
+    steps:
+      - uses: actions/checkout@v6
+        with:
+          persist-credentials: false
+      - uses: ./.github/actions/flutter-oh
+      - name: Analyze and test
+        shell: pwsh
+        run: |
+          & ./App/flutter.ps1 analyze --no-pub
+          if ($LASTEXITCODE) { exit $LASTEXITCODE }
+          & ./App/flutter.ps1 test --no-pub
+          exit $LASTEXITCODE
+      - name: Build and check the Pages prefix
+        env:
+          REPO_NAME: ${{ github.event.repository.name }}
+        shell: pwsh
+        run: |
+          $base = "/$env:REPO_NAME/"
+          & ./App/flutter.ps1 build web --release --no-pub --no-web-resources-cdn "--base-href=$base"
+          if ($LASTEXITCODE) { exit $LASTEXITCODE }
+          python .github/scripts/check-pages.py App/build/web $base
+          exit $LASTEXITCODE
+      - uses: actions/upload-pages-artifact@v4
+        with:
+          path: App/build/web
+
+  deploy:
+    if: github.ref == 'refs/heads/main' && github.event_name != 'pull_request'
+    needs: build
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    permissions:
+      pages: write
+      id-token: write
+    concurrency:
+      group: github-pages
+      cancel-in-progress: false
+    environment:
+      name: github-pages
+      url: ${{ steps.deployment.outputs.page_url }}
+    steps:
+      - name: Publish the built site
+        id: deployment
+        uses: actions/deploy-pages@v4

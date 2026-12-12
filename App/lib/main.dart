@@ -54,6 +54,17 @@ Future<void> main() async {
   CreateFrameController? createFrame;
   CreateDemoFrameController? createDemoFrame;
   LocalFrameLocationPreference? locationPreference;
+  if (!usesLocalHitLog && !kDebugMode) {
+    runApp(
+      const MaterialApp(
+        title: 'ChirpCanvas',
+        home: Scaffold(
+          body: Center(child: Text('请使用 Android、鸿蒙或支持蓝牙的浏览器连接相框。')),
+        ),
+      ),
+    );
+    return;
+  }
   if (usesLocalHitLog) {
     HitLogStore? store;
     try {
@@ -77,30 +88,39 @@ Future<void> main() async {
         save: writeAndroidSavedLocation,
       );
     }
-    const useDemoFrame = bool.fromEnvironment('CHIRP_USE_DEMO_FRAME');
+    const useDemoFrame =
+        kDebugMode && bool.fromEnvironment('CHIRP_USE_DEMO_FRAME');
     const useAndroidBle =
         !useDemoFrame &&
-        bool.fromEnvironment('CHIRP_ANDROID_BLE_PROBE', defaultValue: true);
+        (!kDebugMode ||
+            bool.fromEnvironment(
+              'CHIRP_ANDROID_BLE_PROBE',
+              defaultValue: true,
+            ));
     const useOhosBle =
         !useDemoFrame &&
-        bool.fromEnvironment('CHIRP_OHOS_BLE_PROBE', defaultValue: true);
+        (!kDebugMode ||
+            bool.fromEnvironment('CHIRP_OHOS_BLE_PROBE', defaultValue: true));
     const useWebBle =
         !useDemoFrame &&
         kIsWeb &&
-        bool.fromEnvironment('CHIRP_WEB_BLE_PROBE', defaultValue: true);
+        (!kDebugMode ||
+            bool.fromEnvironment('CHIRP_WEB_BLE_PROBE', defaultValue: true));
     final savedOffset = decodeSavedOffset(
       locationPreference?.savedId ?? preferences?.getString(_locationKey),
     );
-    createDemoFrame = _makeSimulatedFrameWithHitLog(
-      store,
-      initialUtcOffset: savedOffset,
-      readPhoneLocation: switch ((kIsWeb, isAndroid, isOhos)) {
-        (true, _, _) => readWebPhoneLocation,
-        (_, true, _) => readAndroidPhoneLocation,
-        (_, _, true) => readOhosPhoneLocation,
-        _ => null,
-      },
-    );
+    if (kDebugMode) {
+      createDemoFrame = _makeSimulatedFrameWithHitLog(
+        store,
+        initialUtcOffset: savedOffset,
+        readPhoneLocation: switch ((kIsWeb, isAndroid, isOhos)) {
+          (true, _, _) => readWebPhoneLocation,
+          (_, true, _) => readAndroidPhoneLocation,
+          (_, _, true) => readOhosPhoneLocation,
+          _ => null,
+        },
+      );
+    }
     createFrame =
         (isAndroid && useAndroidBle) || (isOhos && useOhosBle) || useWebBle
         ? ({required initiallyPaired, required savedLocation}) => BleFrame(
@@ -192,11 +212,21 @@ class _ChirpCanvasAppState extends State<ChirpCanvasApp>
     widget.locationPreference?.savedId ??
         widget.preferences?.getString(_locationKey),
   );
-  late FrameController _frame =
-      (widget.createFrame ?? widget.createDemoFrame ?? _createDemoFrame)(
-        initiallyPaired: _locationPending || _startupPaired == true,
-        savedLocation: _savedLocation,
-      );
+  late FrameController _frame = _createInitialFrame();
+
+  FrameController _createInitialFrame() {
+    final create =
+        widget.createFrame ??
+        (kDebugMode ? widget.createDemoFrame ?? _createDemoFrame : null);
+    if (create == null) {
+      throw StateError('A Bluetooth frame controller is required.');
+    }
+    return create(
+      initiallyPaired: _locationPending || _startupPaired == true,
+      savedLocation: _savedLocation,
+    );
+  }
+
   final _retiredFrames = <FrameController>[];
   bool _inVirtualDebugMode = false;
   bool _finishingPairing = false;
@@ -437,8 +467,8 @@ class _ChirpCanvasAppState extends State<ChirpCanvasApp>
               onLocationChanged: _rememberLocation,
               onFramePaired: _rememberDevicePairing,
               onDarkModeChanged: _setDarkMode,
-              onEnsureVirtualFrame: _ensureVirtualFrame,
-              onRestoreRealFrame: _inVirtualDebugMode
+              onEnsureVirtualFrame: kDebugMode ? _ensureVirtualFrame : null,
+              onRestoreRealFrame: kDebugMode && _inVirtualDebugMode
                   ? _restoreRealFrame
                   : null,
             )
@@ -556,7 +586,7 @@ class _Shell extends StatefulWidget {
   final ValueChanged<FrameLocation?> onLocationChanged;
   final VoidCallback onFramePaired;
   final ValueChanged<bool> onDarkModeChanged;
-  final DemoFrame Function() onEnsureVirtualFrame;
+  final DemoFrame Function()? onEnsureVirtualFrame;
   final VoidCallback? onRestoreRealFrame;
 
   @override
@@ -573,21 +603,23 @@ class _ShellState extends State<_Shell> {
   }
 
   void _selectDemoAction(_DemoAction action) {
+    final ensureVirtualFrame = widget.onEnsureVirtualFrame;
+    if (ensureVirtualFrame == null) return;
     final savedLocation = widget.savedLocation;
     switch (action) {
       case _DemoAction.pairVirtual:
-        final frame = widget.onEnsureVirtualFrame();
+        final frame = ensureVirtualFrame();
         frame.preview(paired: false, savedLocation: savedLocation);
         unawaited(_openVirtualPairing(frame));
       case _DemoAction.paired:
       case _DemoAction.unpaired:
-        final frame = widget.onEnsureVirtualFrame();
+        final frame = ensureVirtualFrame();
         final paired = action == _DemoAction.paired;
         frame.preview(paired: paired, savedLocation: savedLocation);
         _navigate(paired ? 0 : 2);
       case _DemoAction.disconnected:
       case _DemoAction.pairingError:
-        final frame = widget.onEnsureVirtualFrame();
+        final frame = ensureVirtualFrame();
         frame.preview(paired: true, savedLocation: savedLocation);
         frame.disconnect(pairingRejected: action == _DemoAction.pairingError);
         _navigate(2);
@@ -737,8 +769,10 @@ class _ShellState extends State<_Shell> {
                   HistoryPage(frame: frame),
                   FramePage(
                     frame: frame,
-                    onOpenDemoMenu: (aboutContext) =>
-                        unawaited(_showDemoDialog(aboutContext)),
+                    onOpenDemoMenu: kDebugMode
+                        ? (aboutContext) =>
+                              unawaited(_showDemoDialog(aboutContext))
+                        : null,
                     onDarkModeChanged: widget.onDarkModeChanged,
                     onPaired: widget.onFramePaired,
                     onLocationChanged: widget.onLocationChanged,
