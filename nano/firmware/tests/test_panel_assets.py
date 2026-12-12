@@ -30,7 +30,7 @@ class PanelAssetsTest(unittest.TestCase):
                        '小寒大寒立春雨水惊蛰春分清明谷雨立夏小满芒种夏至'
                        '小暑大暑立秋处暑白露秋分寒露霜降立冬小雪大雪冬至')
         self.assertEqual(required - available, set(), 'Calendar text must render with the shipped atlas')
-        self.assertTrue(set('ChirpCanvas-FE02') <= available, 'Pairing must display the device name')
+        self.assertTrue(set('ChirpCanvas-WSY') <= available, 'Pairing must display the device name')
 
     def test_field_catalog_has_five_visible_replacement_sprites(self):
         expected = {52: 'medium', 54: 'small', 186: 'medium', 191: 'small', 221: 'small'}

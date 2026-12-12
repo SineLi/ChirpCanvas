@@ -45,7 +45,7 @@ constexpr std::size_t kCodeLength = 6;
 constexpr std::uint16_t kFixtureRulesVersion = UINT16_MAX;
 #if defined(CHIRP_RV1103_RESIDENT)
 #ifndef CHIRP_RESIDENT_VERSION
-#define CHIRP_RESIDENT_VERSION "w121201"
+#define CHIRP_RESIDENT_VERSION "0.1.0"
 #endif
 constexpr char kVersion[] = CHIRP_RESIDENT_VERSION;
 constexpr unsigned kFieldModelVersion = 2;
@@ -257,16 +257,6 @@ bool clear_link_events(int fd, bool& disconnected) {
 }
 
 #if defined(CHIRP_RV1103_RESIDENT)
-std::string device_name_for(std::string_view address) {
-    std::string name = "ChirpCanvas";
-    if (address.empty()) return name;
-    name += '-';
-    for (const auto c : address.substr(12)) {
-        if (c != ':') name += static_cast<char>(std::toupper(static_cast<unsigned char>(c)));
-    }
-    return name;
-}
-
 std::string e104_command(int uart, int link, std::string_view command) {
     bool connected = false;
     if (!read_active_low(link, connected) || connected || tcflush(uart, TCIFLUSH) != 0) return {};
@@ -707,11 +697,12 @@ int main(int argc, char** argv) {
     }
 #endif
     FactoryResetService reset(config, core, binding, {}, boot_id);
-    std::string device_name = "ChirpCanvas";
 #if defined(CHIRP_RV1103_RESIDENT)
-    device_name = device_name_for(options.ble_address);
+    constexpr char device_name[] = "ChirpCanvas-WSY";
+#else
+    constexpr char device_name[] = "ChirpCanvas";
 #endif
-    DeviceSession session(binding, core, reset, device_name.c_str(), kVersion);
+    DeviceSession session(binding, core, reset, device_name, kVersion);
 #if defined(CHIRP_RV1103_RESIDENT)
     std::array<AssetInfo, kSpeciesCount> assets{};
     for (const auto& species : kSpeciesCatalog) assets[species.id] = species.asset;
