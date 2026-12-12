@@ -12,8 +12,10 @@ enum FramePairingFailure implements Exception {
   bluetoothOff('请开启蓝牙后重新搜索。'),
   permissionDenied('请允许蓝牙权限后重试。'),
   noDevices('没有找到相框。请确认相框已通电、在附近并显示配对二维码。'),
+  noRadioDevices('没有找到相框。请确认相框已通电并在附近。'),
   boundElsewhere('此相框已与其他客户端配对。'),
   authorizationFailed('相框授权校验失败，请重新配对。'),
+  invalidConfirmationCode('相框未接受配对码，请核对六位数字后重试。'),
   connectionFailed('未能完成配对。请靠近相框后重试。'),
   unsupported(
     '当前浏览器无法使用 Web Bluetooth。请在 Android 或 Windows 的 Chrome 中通过 HTTPS 打开。',
@@ -24,16 +26,25 @@ enum FramePairingFailure implements Exception {
 }
 
 class PairingCandidate {
-  const PairingCandidate(this.id, this.name, {this.subtitle});
+  const PairingCandidate(
+    this.id,
+    this.name, {
+    this.subtitle,
+    this.confirmationCode,
+  });
 
   final String id;
   final String name;
   final String? subtitle;
+  final String? confirmationCode;
 }
 
 /// 首次引导与设置共用的配对接口。搜索和扫码应把同一相框交给同一个绑定操作。
 abstract class FramePairingTransport {
   const FramePairingTransport();
+
+  bool get needsConfirmationCode => false;
+  bool get usesDeviceChooser => false;
 
   /// 仅在独立预览中从点击直接打开浏览器选择器，展示名称后即结束。
   Future<String?> Function()? get previewBrowserChooser => null;
@@ -71,7 +82,7 @@ class _NearbyFramesCardState extends State<NearbyFramesCard> {
   @override
   void initState() {
     super.initState();
-    _scan();
+    if (!widget.transport.usesDeviceChooser) _scan();
   }
 
   Future<void> _scan() async {
@@ -84,7 +95,7 @@ class _NearbyFramesCardState extends State<NearbyFramesCard> {
       if (!mounted) return;
       setState(() {
         _candidates = candidates;
-        _message = candidates.isEmpty
+        _message = candidates.isEmpty && !widget.transport.usesDeviceChooser
             ? FramePairingFailure.noDevices.message
             : null;
       });
@@ -130,6 +141,7 @@ class _NearbyFramesCardState extends State<NearbyFramesCard> {
   @override
   Widget build(BuildContext context) {
     final previewChooser = widget.transport.previewBrowserChooser;
+    final usesDeviceChooser = widget.transport.usesDeviceChooser;
     final phase = _scanning
         ? _SearchPhase.scanning
         : widget.connecting
@@ -144,11 +156,13 @@ class _NearbyFramesCardState extends State<NearbyFramesCard> {
         children: [
           ListTile(
             title: const Text('附近设备'),
-            trailing: IconButton(
-              onPressed: canSelect ? _scan : null,
-              tooltip: '重新搜索',
-              icon: const Icon(Icons.refresh_rounded),
-            ),
+            trailing: usesDeviceChooser
+                ? null
+                : IconButton(
+                    onPressed: canSelect ? _scan : null,
+                    tooltip: '重新搜索',
+                    icon: const Icon(Icons.refresh_rounded),
+                  ),
           ),
           if (phase != _SearchPhase.ready)
             const LinearProgressIndicator()
@@ -167,15 +181,17 @@ class _NearbyFramesCardState extends State<NearbyFramesCard> {
                 leading: const Icon(Icons.info_outline_rounded),
                 title: Text(message),
               ),
-            if (previewChooser != null)
+            if (usesDeviceChooser || previewChooser != null)
               Padding(
                 padding: const EdgeInsets.all(12),
                 child: FilledButton.tonalIcon(
                   onPressed: !canSelect
                       ? null
-                      : () => _previewBrowserSelection(previewChooser),
+                      : usesDeviceChooser
+                      ? _scan
+                      : () => _previewBrowserSelection(previewChooser!),
                   icon: const Icon(Icons.bluetooth_searching_rounded),
-                  label: const Text('预览浏览器设备选择'),
+                  label: Text(usesDeviceChooser ? '搜索附近相框' : '预览浏览器设备选择'),
                 ),
               ),
             if (_message == null || previewChooser != null)

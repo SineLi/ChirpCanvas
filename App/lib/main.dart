@@ -5,6 +5,8 @@ import 'package:flutter/material.dart';
 import 'package:flutter_localizations/flutter_localizations.dart';
 import 'package:shared_preferences/shared_preferences.dart';
 
+import 'android_ble_transport.dart';
+import 'ble_frame.dart';
 import 'demo_data.dart';
 import 'frame_controller.dart';
 import 'frame_location.dart';
@@ -22,6 +24,7 @@ import 'phone_location.dart';
 import 'privacy_policy.dart';
 import 'simulated_frame_device.dart';
 import 'simulated_hit_log.dart';
+import 'web_bluetooth.dart';
 
 const _networkPreferenceKey = 'allow_app_network';
 const _privacyVersionKey = 'accepted_privacy_policy_version';
@@ -72,18 +75,33 @@ Future<void> main() async {
         save: writeAndroidSavedLocation,
       );
     }
-    createFrame = _makeSimulatedFrameWithHitLog(
-      store,
-      initialUtcOffset: decodeSavedOffset(
-        locationPreference?.savedId ?? preferences?.getString(_locationKey),
-      ),
-      readPhoneLocation: switch ((kIsWeb, isAndroid, isOhos)) {
-        (true, _, _) => readWebPhoneLocation,
-        (_, true, _) => readAndroidPhoneLocation,
-        (_, _, true) => readOhosPhoneLocation,
-        _ => null,
-      },
+    const useAndroidBle = bool.fromEnvironment('CHIRP_ANDROID_BLE_PROBE');
+    const useWebBle = kIsWeb && bool.fromEnvironment('CHIRP_WEB_BLE_PROBE');
+    final savedOffset = decodeSavedOffset(
+      locationPreference?.savedId ?? preferences?.getString(_locationKey),
     );
+    createFrame = (isAndroid && useAndroidBle) || useWebBle
+        ? ({required initiallyPaired, required savedLocation}) => BleFrame(
+            transport: useWebBle
+                ? createWebBleTransport(preferences)
+                : AndroidBleTransport(),
+            historyStore: store,
+            readPhoneLocation: useWebBle
+                ? readWebPhoneLocation
+                : readAndroidPhoneLocation,
+            savedLocation: savedLocation,
+            savedOffset: savedOffset,
+          )
+        : _makeSimulatedFrameWithHitLog(
+            store,
+            initialUtcOffset: savedOffset,
+            readPhoneLocation: switch ((kIsWeb, isAndroid, isOhos)) {
+              (true, _, _) => readWebPhoneLocation,
+              (_, true, _) => readAndroidPhoneLocation,
+              (_, _, true) => readOhosPhoneLocation,
+              _ => null,
+            },
+          );
   }
   runApp(
     ChirpCanvasApp(

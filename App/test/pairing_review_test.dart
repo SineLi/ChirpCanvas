@@ -83,6 +83,49 @@ class _InjectedFrame extends DemoFrame {
   }
 }
 
+class _BrowserCodeTransport extends _Transport {
+  int searches = 0;
+  String? code;
+
+  @override
+  bool get usesDeviceChooser => true;
+
+  @override
+  bool get needsConfirmationCode => true;
+
+  @override
+  Future<List<PairingCandidate>> scan() {
+    searches++;
+    return super.scan();
+  }
+
+  @override
+  Future<void> pair(PairingCandidate candidate) {
+    code = candidate.confirmationCode;
+    return super.pair(candidate);
+  }
+}
+
+class _ScannedCodeTransport extends _Transport {
+  PairingCandidate? received;
+
+  @override
+  bool get needsConfirmationCode => true;
+
+  @override
+  PairingCandidate? fromCode(String value) => const PairingCandidate(
+    '11:22:33:44:55:66',
+    'ChirpCanvas',
+    confirmationCode: '012345',
+  );
+
+  @override
+  Future<void> pair(PairingCandidate candidate) {
+    received = candidate;
+    return super.pair(candidate);
+  }
+}
+
 void main() {
   late _Camera camera;
   late MobileScannerPlatform original;
@@ -94,6 +137,43 @@ void main() {
   tearDown(() async {
     MobileScannerPlatform.instance = original;
     await camera.events.close();
+  });
+
+  testWidgets('browser discovery starts on click and shows the six digits', (
+    tester,
+  ) async {
+    final transport = _BrowserCodeTransport();
+    await tester.pumpWidget(
+      MaterialApp(
+        home: DevicePairingPage(transport: transport, onPaired: () {}),
+      ),
+    );
+    await tester.pumpAndSettle();
+    expect(transport.searches, 0);
+    await tester.tap(find.text('搜索附近相框'));
+    await tester.pumpAndSettle();
+    expect(transport.searches, 1);
+    await tester.tap(find.text(DemoFramePairingTransport.candidate.name));
+    await tester.pump();
+    await tester.pump(const Duration(milliseconds: 350));
+    final field = find.byType(TextField);
+    expect(tester.widget<TextField>(field).obscureText, isFalse);
+    final submit = find.widgetWithText(FilledButton, '配对');
+    await tester.enterText(field, '012');
+    await tester.pump();
+    expect(tester.widget<FilledButton>(submit).onPressed, isNull);
+    await tester.enterText(field, '012345');
+    await tester.pump();
+    for (final digit in '012345'.split('')) {
+      expect(find.text(digit), findsOneWidget);
+    }
+    await tester.testTextInput.receiveAction(TextInputAction.done);
+    await tester.pump();
+    expect(transport.code, '012345');
+    transport.binding.complete();
+    await tester.pump();
+    await tester.pumpWidget(const SizedBox.shrink());
+    await tester.pump();
   });
 
   testWidgets('camera explains denied permission and retries', (tester) async {
@@ -144,6 +224,34 @@ void main() {
     transport.binding.complete();
     await tester.pump();
     expect(successes, 1);
+    await tester.pumpWidget(const SizedBox.shrink());
+    await tester.pump();
+  });
+
+  testWidgets('a scanned confirmation code goes to binding without re-entry', (
+    tester,
+  ) async {
+    tester.binding.handleAppLifecycleStateChanged(AppLifecycleState.resumed);
+    final transport = _ScannedCodeTransport();
+    await tester.pumpWidget(
+      MaterialApp(
+        home: DevicePairingPage(transport: transport, onPaired: () {}),
+      ),
+    );
+    await tester.pumpAndSettle();
+    await tester.tap(find.text('扫码'));
+    await tester.pump();
+    await tester.pump(const Duration(milliseconds: 300));
+    camera.events.add(
+      const BarcodeCapture(
+        barcodes: [Barcode(format: BarcodeFormat.qrCode, rawValue: 'valid')],
+      ),
+    );
+    await tester.pump();
+    expect(transport.received?.id, '11:22:33:44:55:66');
+    expect(transport.received?.confirmationCode, '012345');
+    expect(find.byType(TextField), findsNothing);
+    transport.binding.complete();
     await tester.pumpWidget(const SizedBox.shrink());
     await tester.pump();
   });

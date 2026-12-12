@@ -25,9 +25,13 @@ class MainActivity : FlutterActivity() {
     private var stopLocation: (() -> Unit)? = null
     private var timeout: Runnable? = null
     private var locationChannel: MethodChannel? = null
+    private var bleBridge: AndroidBleBridge? = null
 
     override fun configureFlutterEngine(flutterEngine: FlutterEngine) {
         super.configureFlutterEngine(flutterEngine)
+        if (BuildConfig.REAL_BLE_ENABLED) {
+            bleBridge = AndroidBleBridge(this, flutterEngine.dartExecutor.binaryMessenger)
+        }
         locationChannel = MethodChannel(
             flutterEngine.dartExecutor.binaryMessenger,
             "chirpcanvas/phone_location"
@@ -95,6 +99,7 @@ class MainActivity : FlutterActivity() {
         grantResults: IntArray
     ) {
         super.onRequestPermissionsResult(requestCode, permissions, grantResults)
+        if (bleBridge?.onPermissionsResult(requestCode) == true) return
         if (requestCode != LOCATION_PERMISSION) return
         val request = locationResult ?: return
         if (grantResults.firstOrNull() == PackageManager.PERMISSION_GRANTED) {
@@ -185,6 +190,8 @@ class MainActivity : FlutterActivity() {
     }
 
     override fun cleanUpFlutterEngine(flutterEngine: FlutterEngine) {
+        bleBridge?.close()
+        bleBridge = null
         // Activity 和 Flutter 引擎的生命周期可能不同，退出这个 Activity 时释放请求。
         locationResult?.let { request -> finishLocation(request, error = "unavailable") }
         locationChannel?.setMethodCallHandler(null)

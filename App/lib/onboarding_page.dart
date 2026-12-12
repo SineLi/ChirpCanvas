@@ -607,6 +607,22 @@ class _DevicePairingPageState extends State<DevicePairingPage> {
     });
     widget.onBusyChanged?.call(true);
     try {
+      if (widget.transport.needsConfirmationCode &&
+          candidate.confirmationCode == null) {
+        final code = await _requestConfirmationCode();
+        if (!mounted) return;
+        if (code == null) {
+          setState(() => _connecting = false);
+          widget.onBusyChanged?.call(false);
+          return;
+        }
+        candidate = PairingCandidate(
+          candidate.id,
+          candidate.name,
+          subtitle: candidate.subtitle,
+          confirmationCode: code,
+        );
+      }
       await widget.transport.pair(candidate);
     } catch (failure) {
       if (!mounted) return;
@@ -621,6 +637,11 @@ class _DevicePairingPageState extends State<DevicePairingPage> {
     }
     if (mounted) widget.onPaired?.call();
   }
+
+  Future<String?> _requestConfirmationCode() => showDialog<String>(
+    context: context,
+    builder: (_) => const _PairingCodeDialog(),
+  );
 
   void _onCodeDetected(BarcodeCapture capture) {
     for (final code in capture.barcodes) {
@@ -717,7 +738,7 @@ class _DevicePairingPageState extends State<DevicePairingPage> {
 
   List<Widget> _buildPairingControls(ThemeData theme, {required bool useQr}) =>
       [
-        if (canScanFrameQr)
+        if (canScanFrameQr && !widget.transport.usesDeviceChooser)
           SegmentedButton<_PairingMethod>(
             segments: const [
               ButtonSegment(
@@ -865,6 +886,99 @@ class _OnboardingLayout extends StatelessWidget {
             ),
           ),
   );
+}
+
+class _PairingCodeDialog extends StatefulWidget {
+  const _PairingCodeDialog();
+
+  @override
+  State<_PairingCodeDialog> createState() => _PairingCodeDialogState();
+}
+
+class _PairingCodeDialogState extends State<_PairingCodeDialog> {
+  static const _length = 6;
+  String _code = '';
+
+  void _submit(String code) {
+    if (code.length == _length) Navigator.pop(context, code);
+  }
+
+  @override
+  Widget build(BuildContext context) {
+    final theme = Theme.of(context);
+    final colors = theme.colorScheme;
+    return AlertDialog(
+      title: const Text('输入相框配对码'),
+      content: SizedBox(
+        width: 292,
+        child: Stack(
+          children: [
+            ExcludeSemantics(
+              child: Row(
+                spacing: 6,
+                children: [
+                  for (var index = 0; index < _length; index++)
+                    Expanded(
+                      child: Container(
+                        height: 50,
+                        alignment: Alignment.center,
+                        decoration: BoxDecoration(
+                          border: Border.all(
+                            color: index == _code.length
+                                ? colors.primary
+                                : colors.outlineVariant,
+                            width: index == _code.length ? 2 : 1,
+                          ),
+                          borderRadius: BorderRadius.circular(10),
+                        ),
+                        child: Text(
+                          index < _code.length ? _code[index] : '',
+                          style: theme.textTheme.titleLarge?.copyWith(
+                            fontFeatures: const [FontFeature.tabularFigures()],
+                          ),
+                        ),
+                      ),
+                    ),
+                ],
+              ),
+            ),
+            // One editor preserves the platform keyboard, paste, and selection.
+            Positioned.fill(
+              child: Semantics(
+                label: '六位配对码',
+                child: TextField(
+                  autofocus: true,
+                  keyboardType: TextInputType.number,
+                  textInputAction: TextInputAction.done,
+                  autocorrect: false,
+                  enableSuggestions: false,
+                  showCursor: false,
+                  style: const TextStyle(color: Colors.transparent),
+                  decoration: const InputDecoration.collapsed(hintText: ''),
+                  inputFormatters: [
+                    FilteringTextInputFormatter.digitsOnly,
+                    LengthLimitingTextInputFormatter(_length),
+                  ],
+                  onChanged: (value) => setState(() => _code = value),
+                  onSubmitted: _submit,
+                ),
+              ),
+            ),
+          ],
+        ),
+      ),
+      actions: [
+        TextButton(
+          onPressed: () => Navigator.pop(context),
+          child: const Text('取消'),
+        ),
+        FilledButton(
+          onPressed: _code.length == _length ? () => _submit(_code) : null,
+          child: const Text('配对'),
+        ),
+      ],
+    );
+  }
 }
 
 class _OnboardingWidth extends StatelessWidget {
