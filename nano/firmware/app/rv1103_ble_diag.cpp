@@ -16,7 +16,6 @@
 #include <cerrno>
 #include <chrono>
 #include <cctype>
-#include <cmath>
 #include <csignal>
 #include <cstdio>
 #include <cstdlib>
@@ -45,7 +44,8 @@ constexpr unsigned kLinkLine = 2;  // GPIO1_A2, low when E104 connects.
 constexpr std::size_t kCodeLength = 6;
 constexpr std::uint16_t kFixtureRulesVersion = UINT16_MAX;
 #if defined(CHIRP_RV1103_RESIDENT)
-constexpr char kVersion[] = "field-roll-1212";
+constexpr char kVersion[] = "w121201";
+constexpr unsigned kFieldModelVersion = 2;
 constexpr char kFieldModelSha[] =
     "8185333743ef3ea27c3e6d518e35ea40d7e395027c35bfc2fc5ee92f41df9b06";
 
@@ -56,8 +56,7 @@ struct ResidentOptions {
     std::string nand_log;
     std::string field_log;
     std::string field_overlay;
-    double threshold_logit = 0;
-    int threshold_q = kOutputZeroPoint;
+    std::string update_health{};
 };
 
 bool valid_ble_address(std::string_view address) {
@@ -88,12 +87,8 @@ bool read_options(int argc, char** argv, ResidentOptions& options) {
             options.field_log = value;
         } else if (option == "--field-overlay") {
             options.field_overlay = value;
-        } else if (option == "--threshold-logit") {
-            char* end = nullptr;
-            options.threshold_logit = std::strtod(value, &end);
-            const auto q = kOutputZeroPoint + std::ceil(options.threshold_logit / kOutputScale);
-            if (end == value || *end || !std::isfinite(q) || q < INT8_MIN || q > INT8_MAX) return false;
-            options.threshold_q = static_cast<int>(q);
+        } else if (option == "--update-health") {
+            options.update_health = value;
         } else {
             return false;
         }
@@ -362,6 +357,8 @@ struct BoardService {
     MonotonicMs next_stats = last_pcm + 30000;
     bool last_pressed = false;
     std::optional<RefreshRequest> refresh_request{};
+    std::string update_health{};
+    unsigned trial_periods = 0;
 
     void refresh(bool bound, std::string_view code) {
         if (!panel) return;
@@ -424,10 +421,22 @@ struct BoardService {
         } else if (runtime.poll(now)) {
             runtime.refresh_complete(now, true);
         }
-        if (capture_status.gap) runtime.audio_gap();
+        if (capture_status.gap) {
+            runtime.audio_gap();
+            trial_periods = 0;
+        }
         if (result == BoardCapture::Result::Data) {
             runtime.push_audio(period.pcm.data(), period.frames, period.end_ms);
             last_pcm = now;
+            // The NPU self-test ran before capture. Verify a second of real PCM
+            // here, even if the saved recognition schedule is currently paused.
+            if (!update_health.empty() && ++trial_periods == 100) {
+                std::ofstream marker(update_health);
+                marker << "npu=ok live_pcm_periods=" << trial_periods << '\n';
+                marker.close();
+                if (!marker) return false;
+                update_health.clear();
+            }
         } else if (result == BoardCapture::Result::Error || now - last_pcm >= 1000) {
             return false;
         }
@@ -582,10 +591,17 @@ bool serve(int uart, int link, BoardService& service, BindingService& binding,
 
 int main(int argc, char** argv) {
 #if defined(CHIRP_RV1103_RESIDENT)
+    if (argc == 2 && std::string_view(argv[1]) == "--release-info") {
+        std::printf("%s %u %u %u %s\n", kVersion, kFieldModelVersion,
+                    static_cast<unsigned>(FieldRolling::kCatalog), static_cast<unsigned>(FieldRolling::kRules),
+                    kFieldModelSha);
+        return 0;
+    }
     ResidentOptions options;
     if (argc < 3 || !read_options(argc, argv, options)) {
         std::fputs("Usage: chirpcanvas_rv1103_resident PRIVATE_STATE_DIR MODEL [--fixture] "
-                   "[--threshold-logit VALUE] [--panel-assets DIR --ble-address ADDRESS] [--nand-log PATH] --field-log PATH\n", stderr);
+                   "[--panel-assets DIR --ble-address ADDRESS] [--nand-log PATH] "
+                   "[--field-overlay PATH] [--update-health PATH] --field-log PATH\n", stderr);
         return 2;
     }
     const bool with_fixture = options.fixture;
@@ -638,6 +654,17 @@ int main(int argc, char** argv) {
         std::fprintf(stderr, "RKNN: %s\n", inference_error_text(status));
         return 1;
     }
+    if (!options.update_health.empty()) {
+        const auto silence = std::make_unique<std::int32_t[]>(kPcmWindowSamples);
+        InferenceWindowResult result;
+        if (inference->submit(1, monotonic_ms(), silence.get(), result) != InferenceError::Ok ||
+            result.ready_outputs != kModelOutputs) {
+            std::fputs("UPDATE NPU self-test failed\n", stderr);
+            return 1;
+        }
+        std::printf("UPDATE NPU self-test outputs=%u duration_ms=%u\n",
+                    static_cast<unsigned>(result.ready_outputs), result.duration_ms);
+    }
     Fd reset_button(open_gpio_events("gpio3", 1, "chirp-reset-button"));
     if (reset_button.value < 0) {
         std::perror("SW2 GPIO3_A1");
@@ -649,7 +676,7 @@ int main(int argc, char** argv) {
         std::fputs("FIELD LOG open failed\n", stderr);
         return 1;
     }
-    const HitLogFormat format{3000, 1000, 2, FieldRolling::kCatalog, FieldRolling::kRules};
+    const HitLogFormat format{3000, 1000, kFieldModelVersion, FieldRolling::kCatalog, FieldRolling::kRules};
     std::printf("FIELD LOG ready model_sha256=%s catalog=2 rules=%u record_bytes=%zu files=%d sync_windows=10\n",
                 kFieldModelSha, FieldRolling::kRules, FieldLog::kRecord, FieldLog::kFiles);
     constexpr char kHitDatabase[] = "/hits.db";
@@ -722,6 +749,7 @@ int main(int argc, char** argv) {
     std::printf("CAPTURE ready format=S24_LE period_frames=%zu buffer_frames=%u queue_periods=%zu\n",
                 BoardCapture::kPeriodFrames, capture.buffer_frames(), BoardCapturePump::kQueuePeriods);
     BoardService service{core, session, *runtime, *pump, reset_button.value, panel.get(), options.ble_address};
+    service.update_health = options.update_health;
 #else
     core.boot(monotonic_ms(), {});
     if (!reset.run_pending_reset(monotonic_ms())) return 1;

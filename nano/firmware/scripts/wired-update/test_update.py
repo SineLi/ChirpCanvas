@@ -1,0 +1,135 @@
+"""Linux transaction regression test with real signatures and a fake board adapter."""
+from pathlib import Path
+import hashlib
+import shutil
+import subprocess
+import sys
+import tempfile
+import unittest
+
+from package import BOARD, PANEL_FILES
+
+
+HERE = Path(__file__).resolve().parent
+
+
+class UpdateTransactionTest(unittest.TestCase):
+    def setUp(self):
+        temp = tempfile.TemporaryDirectory()
+        self.addCleanup(temp.cleanup)
+        self.root = Path(temp.name)
+        self.key = self.root / "key.pem"
+        subprocess.run(["openssl", "genpkey", "-algorithm", "ed25519", "-out", self.key], check=True)
+        subprocess.run(["openssl", "pkey", "-in", self.key, "-pubout", "-out", self.root / "public.pem"], check=True)
+        subprocess.run([
+            "cc", "-DCHIRP_LIBCRYPTO=\"libcrypto.so.3\"", "-o", self.root / "verify-signature",
+            HERE / "verify-signature.c", "-ldl",
+        ], check=True)
+        self.update = self.root / "update.sh"
+        shutil.copyfile(HERE / "update.sh", self.update)
+        self.update.chmod(0o700)
+        (self.root / "platform.sh").write_text("""board_type=chirpcanvas-rv1103-main
+boot_id=$root/boot-id
+legacy_boot=$root/legacy.sh
+legacy_service=legacy
+legacy_version=$root/legacy-version
+base_model=$root/model
+base_overlay=$root/overlay
+base_panel=$root/base-panel
+health=$root/health
+board_matches() { return 0; }
+prepare_platform() { return 0; }
+release_info() { head -n1 "$1"; }
+release_alive() { test "$(cat "$root/alive" 2>/dev/null)" = "$1"; }
+stop_release() { if release_alive "$1"; then rm "$root/alive"; fi; }
+start_release() {
+    if grep -q FAIL "$1"; then return 1; fi
+    printf '%s\\n' "$1" > "$root/alive"
+    echo 'npu=ok live_pcm_periods=100' > "$health"
+}
+""")
+        legacy = self.root / "legacy.sh"
+        legacy.write_text('#!/bin/sh\nif test "$1" = start; then echo legacy > "$(dirname "$0")/alive"; fi\n')
+        legacy.chmod(0o700)
+        for name in ("alive", "boot-id", "legacy-version", "model", "overlay", "saved-settings"):
+            (self.root / name).write_text("legacy\n")
+        panel = self.root / "base-panel"
+        panel.mkdir()
+        for name in PANEL_FILES:
+            (panel / name).write_text(name)
+
+    def run_update(self, *args, success=True):
+        result = subprocess.run([self.update, *args], capture_output=True, text=True, timeout=20)
+        self.assertEqual(result.returncode == 0, success, result.stdout + result.stderr)
+        return result.stdout
+
+    def upload(self, sequence, *, board=BOARD, corrupt=None, fail=False,
+               model_mode="base-overlay", panel_mode="base"):
+        model_hash = hashlib.sha256((self.root / "model").read_bytes()).hexdigest()
+        version = f"u{sequence}"
+        service = self.root / "source"
+        service.write_text(f"{version} 2 2 37907 {model_hash}\n" + ("FAIL\n" if fail else ""))
+        self.run_update("prepare", "20")
+        (self.root / "inbox").rmdir()
+        overlay = [] if model_mode == "full" else ["--overlay", str(self.root / "overlay")]
+        subprocess.run([
+            sys.executable, HERE / "package.py", "pack", "--out", self.root / "inbox", "--key", self.key,
+            "--service", service, "--labels", service, "--model", self.root / "model",
+            "--panel", self.root / "base-panel", *overlay,
+            "--model-mode", model_mode, "--panel-mode", panel_mode, "--sequence", str(sequence),
+            "--model-version", "2", "--catalog-version", "2", "--rules-version", "37907",
+            "--effective-sha", model_hash, "--version", version, "--board", board,
+        ], check=True, stdout=subprocess.DEVNULL)
+        if corrupt:
+            with (self.root / "inbox" / corrupt).open("ab") as member:
+                member.write(b"bad")
+
+    def test_rejection_commit_rollback_and_interrupted_boot(self):
+        for changes, reason in (
+            ({"corrupt": "signature"}, "manifest signature"),
+            ({"board": "other"}, "board type"),
+            ({"corrupt": "service"}, "payload sha256 service"),
+        ):
+            self.upload(1, **changes)
+            self.assertIn(reason, self.run_update("apply", success=False))
+            self.assertEqual((self.root / "alive").read_text(), "legacy\n")
+        self.upload(1)
+        self.assertIn("PENDING", self.run_update("apply"))
+        self.assertIn("waiting for reboot", self.run_update("start"))
+        (self.root / "alive").unlink()
+        self.assertIn("COMMIT version=u1", self.run_update("start"))
+        self.assertIn("current=1 previous=legacy", self.run_update("status"))
+        self.upload(1, corrupt="service")
+        self.assertIn("stale", self.run_update("apply", success=False))
+
+        self.upload(2, fail=True)
+        self.run_update("apply")
+        (self.root / "alive").unlink()
+        self.assertIn("ROLLBACK failed=2 running=1", self.run_update("start"))
+        self.assertIn("current=1 previous=legacy candidate=- floor=1", self.run_update("status"))
+        self.run_update("discard", "2")
+
+        self.upload(3)
+        self.run_update("apply")
+        (self.root / "alive").unlink()
+        (self.root / "selection").write_text("trying 1 legacy 3 1\n")
+        self.assertIn("ROLLBACK failed=3 running=1", self.run_update("start"))
+        self.assertEqual((self.root / "saved-settings").read_text(), "legacy\n")
+        self.run_update("discard", "1", success=False)
+
+    def test_packaged_model_and_panel(self):
+        self.upload(1, model_mode="full", panel_mode="package", corrupt="panel/glyphs.bin")
+        self.assertIn("payload sha256 panel/glyphs.bin", self.run_update("apply", success=False))
+        self.upload(1, model_mode="full", panel_mode="package")
+        self.run_update("apply")
+        (self.root / "alive").unlink()
+        self.assertIn("COMMIT version=u1", self.run_update("start"))
+        self.upload(2, model_mode="overlay", panel_mode="package")
+        self.run_update("apply")
+        (self.root / "alive").unlink()
+        self.assertIn("COMMIT version=u2", self.run_update("start"))
+        self.assertIn("current=2 previous=1", self.run_update("status"))
+
+
+if __name__ == "__main__":
+    unittest.main()
