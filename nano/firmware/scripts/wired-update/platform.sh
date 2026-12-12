@@ -20,9 +20,10 @@ board_matches() {
         tr '\000' '\n' </proc/device-tree/compatible | grep -Fxq rockchip,rv1103g-38x38-ipc-v10
 }
 
-find_diagnostic_volume() {
+find_ubi() {
+    local path
     for path in /sys/class/ubi/ubi*/mtd_num; do
-        if [ -r "$path" ] && [ "$(cat "$path")" = "$mtd" ]; then
+        if [ -r "$path" ] && [ "$(cat "$path")" = "$1" ]; then
             path=${path%/mtd_num}
             printf '%s\n' "${path##*/}"
             return
@@ -31,12 +32,34 @@ find_diagnostic_volume() {
     return 1
 }
 
+prepare_update_store() {
+    local mtd volume mountpoint=$root/payload source
+    mtd=$(awk -F: '$2 ~ /"chirpupd"$/ { sub(/^mtd/, "", $1); print $1 }' /proc/mtd)
+    case "$mtd" in ''|*[!0-9]*) return 1;; esac
+    test "$(cat "/sys/class/mtd/mtd$mtd/offset")" = 201326592 || return
+    test "$(cat "/sys/class/mtd/mtd$mtd/size")" = 62914560 || return
+    if ! volume=$(find_ubi "$mtd"); then
+        ubiattach -m "$mtd" || return
+        volume=$(find_ubi "$mtd") || return
+    fi
+    test "$(cat "/sys/class/ubi/${volume}_0/name")" = chirpupd || return
+    source=$volume:chirpupd
+    mkdir -p "$mountpoint" || return
+    if ! awk -v path="$mountpoint" '$2 == path { found = 1 } END { exit !found }' /proc/mounts; then
+        mount -t ubifs "$source" "$mountpoint" || return
+    fi
+    awk -v path="$mountpoint" -v source="$source" '
+        $1 == source && $2 == path && $3 == "ubifs" && $4 ~ /^rw(,|$)/ { found = 1 }
+        END { exit !found }
+    ' /proc/mounts
+}
+
 prepare_platform() {
     mtd=$(awk -F: '$2 ~ /"chirpdiag"$/ { sub(/^mtd/, "", $1); print $1 }' /proc/mtd)
     case "$mtd" in ''|*[!0-9]*) echo "Missing chirpdiag NAND partition" >&2; return 1;; esac
-    if ! volume=$(find_diagnostic_volume); then
+    if ! volume=$(find_ubi "$mtd"); then
         ubiattach -m "$mtd" || return
-        volume=$(find_diagnostic_volume) || return
+        volume=$(find_ubi "$mtd") || return
     fi
     test "$(cat "/sys/class/ubi/${volume}_0/name")" = chirpdiag || return
     mkdir -p "$kit" || return

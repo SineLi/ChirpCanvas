@@ -5,9 +5,6 @@ export LC_ALL=C
 
 root=$(dirname "$(readlink -f "$0")")
 . "$root/platform.sh"
-releases=$root/releases
-inbox=$root/inbox
-checking=$root/checking
 state=$root/selection
 audit=$root/update.log
 panel_files='backgrounds.bin bird_index.bin bird_light.bin birds.bin full_clear.bin glyphs.bin hold_phase1.bin hold_phase2.bin hold_phase3.bin ink.bin qr.bin qual_phase1.bin qual_phase2.bin qual_phase3.bin zero.bin'
@@ -25,7 +22,15 @@ counter() {
     case "$1" in ''|0*|*[!0-9]*) return 1;; esac
     test "${#1}" -le 8
 }
-free_kib() { df -Pk "$root" | awk 'NR == 2 { print $4 }'; }
+free_kib() { df -Pk "$payload" | awk 'NR == 2 { print $4 }'; }
+
+release_dir() {
+    if test -e "$releases/$1"; then
+        printf '%s\n' "$releases/$1"
+    else
+        printf '%s\n' "$root/releases/$1"
+    fi
+}
 
 read_state() {
     phase=stable current=legacy previous=legacy candidate=- floor=0
@@ -79,7 +84,7 @@ verify_package() {
             reject 'release contract'; return 1
         fi
         if test -n "$floor_check" &&
-            { test "$number" -le "$floor_check" || test -e "$releases/$number"; }; then
+            { test "$number" -le "$floor_check" || test -e "$(release_dir "$number")"; }; then
             reject "release sequence $number is stale or already staged"; return 1
         fi
         case "$model_mode" in
@@ -150,7 +155,8 @@ boot_release() {
         wait_for_release "$slot" "$legacy_service"
         return
     fi
-    local package=$releases/$slot
+    local package
+    package=$(release_dir "$slot")
     prepare_platform || return
     verify_package "$package" || return
     if test "$number" != "$slot" ||
@@ -166,7 +172,7 @@ boot_release() {
 
 rollback() {
     local failed=$1
-    stop_release "$releases/$failed/service" || { report "ERROR could not stop sequence=$failed"; return 1; }
+    stop_release "$(release_dir "$failed")/service" || { report "ERROR could not stop sequence=$failed"; return 1; }
     save_state stable "$current" "$previous" - "$floor" || return
     report "ROLLBACK failed=$failed running=$current"
     boot_release "$current"
@@ -176,11 +182,23 @@ command=${1:-}
 exec 9>"$root/lock"
 flock -n 9 || { echo 'UPDATE BUSY'; exit 1; }
 read_state
+payload=$root
+if test -e "$root/use-dedicated-store"; then
+    if prepare_update_store; then
+        payload=$root/payload
+    else
+        report 'STORAGE dedicated volume unavailable'
+        case "$command" in prepare|apply|cancel|discard) exit 1;; esac
+    fi
+fi
+releases=$payload/releases
+inbox=$payload/inbox
+checking=$payload/checking
 
 case "$command" in
     status)
         printf 'phase=%s current=%s previous=%s candidate=%s floor=%s\n' "$phase" "$current" "$previous" "$candidate" "$floor"
-        if test "$current" != legacy; then sed -n '4p' "$releases/$current/manifest"; else cat "$legacy_version"; fi
+        if test "$current" != legacy; then sed -n '4p' "$(release_dir "$current")/manifest"; else cat "$legacy_version"; fi
         ;;
     prepare)
         requested=${2:-}
@@ -190,6 +208,7 @@ case "$command" in
             exit 1
         fi
         mkdir "$inbox"
+        printf 'UPLOAD_DIR=%s\n' "$inbox"
         ;;
     cancel)
         # Both paths are owned by this updater and never contain active files.
@@ -214,7 +233,7 @@ case "$command" in
         case "$phase" in
             pending)
                 if test "$current" = legacy; then resident=$legacy_service
-                else resident=$releases/$current/service; fi
+                else resident=$(release_dir "$current")/service; fi
                 if release_alive "$resident"; then report 'PENDING waiting for reboot'; exit 0; fi
                 save_state trying "$current" "$previous" "$candidate" "$floor"
                 if boot_release "$candidate"; then
@@ -228,7 +247,7 @@ case "$command" in
             stable)
                 if ! boot_release "$current"; then
                     test "$current" != legacy || exit 1
-                    if ! stop_release "$releases/$current/service"; then
+                    if ! stop_release "$(release_dir "$current")/service"; then
                         report "ERROR could not stop sequence=$current"
                         exit 1
                     fi
@@ -240,17 +259,17 @@ case "$command" in
         esac
         ;;
     stop)
-        if test "$phase" = trying; then stop_release "$releases/$candidate/service"; fi
+        if test "$phase" = trying; then stop_release "$(release_dir "$candidate")/service"; fi
         if test "$current" = legacy; then "$legacy_boot" stop 9>&-
-        else stop_release "$releases/$current/service"; fi
+        else stop_release "$(release_dir "$current")/service"; fi
         ;;
     discard)
         old=${2:-}
         if ! counter "$old" || test "$phase" != stable ||
-            test "$old" = "$current" || test "$old" = "$previous" || ! test -d "$releases/$old"; then
+            test "$old" = "$current" || test "$old" = "$previous" || ! test -d "$(release_dir "$old")"; then
             reject 'release is protected or missing'; exit 1
         fi
-        rm -rf -- "$releases/$old"
+        rm -rf -- "$(release_dir "$old")"
         ;;
     *) echo "Usage: $0 status|prepare KIB|apply|cancel|start|stop|discard SEQUENCE" >&2; exit 2;;
 esac

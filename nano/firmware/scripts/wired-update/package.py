@@ -76,6 +76,7 @@ def upload(args):
         print(output, end="")
         if result.returncode or marker.strip() != "0":
             raise RuntimeError(result.stderr or f"Updater command failed: {command}")
+        return output
 
     files = sorted(path for path in args.package.rglob("*") if path.is_file())
     if not {"manifest", "signature", "service", "labels.json"}.issubset({p.name for p in files}):
@@ -86,12 +87,16 @@ def upload(args):
             raise ValueError(f"Invalid package member: {relative}")
     kib = 32 + sum((path.stat().st_size + 1023) // 1024 for path in files)
     updater = f"{UPDATE_ROOT}/update.sh"
-    shell(f"{updater} prepare {kib}")
+    response = shell(f"{updater} prepare {kib}")
+    destinations = re.findall(r"^UPLOAD_DIR=(\S+)", response, re.MULTILINE)
+    inbox = destinations[0] if destinations else f"{UPDATE_ROOT}/inbox"
+    if len(destinations) > 1 or inbox not in (f"{UPDATE_ROOT}/inbox", f"{UPDATE_ROOT}/payload/inbox"):
+        raise RuntimeError("Unexpected on-device upload directory")
     if (args.package / "panel").is_dir():
-        shell(f"mkdir {UPDATE_ROOT}/inbox/panel")
+        shell(f"mkdir {inbox}/panel")
     for path in files:
         name = path.relative_to(args.package).as_posix()
-        subprocess.run([*adb, "push", str(path), f"{UPDATE_ROOT}/inbox/{name}"], check=True, timeout=180)
+        subprocess.run([*adb, "push", str(path), f"{inbox}/{name}"], check=True, timeout=180)
     shell(f"{updater} apply", timeout=180)
 
 

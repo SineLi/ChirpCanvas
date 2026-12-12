@@ -39,6 +39,7 @@ base_panel=$root/base-panel
 health=$root/health
 board_matches() { return 0; }
 prepare_platform() { return 0; }
+prepare_update_store() { test -d "$root/payload"; }
 release_info() { head -n1 "$1"; }
 release_alive() { test "$(cat "$root/alive" 2>/dev/null)" = "$1"; }
 legacy_ready() { return 0; }
@@ -80,11 +81,13 @@ fi
         version = f"u{sequence}"
         service = self.root / "source"
         service.write_text(f"{version} 2 2 37907 {model_hash}\n" + ("FAIL\n" if fail else ""))
-        self.run_update("prepare", "20")
-        (self.root / "inbox").rmdir()
+        prepare = self.run_update("prepare", "20")
+        inbox = Path(prepare.strip().removeprefix("UPLOAD_DIR="))
+        self.assertIn(inbox, (self.root / "inbox", self.root / "payload/inbox"))
+        inbox.rmdir()
         overlay = [] if model_mode == "full" else ["--overlay", str(self.root / "overlay")]
         subprocess.run([
-            sys.executable, HERE / "package.py", "pack", "--out", self.root / "inbox", "--key", self.key,
+            sys.executable, HERE / "package.py", "pack", "--out", inbox, "--key", self.key,
             "--service", service, "--labels", service, "--model", self.root / "model",
             "--panel", self.root / "base-panel", *overlay,
             "--model-mode", model_mode, "--panel-mode", panel_mode, "--sequence", str(sequence),
@@ -92,7 +95,7 @@ fi
             "--effective-sha", model_hash, "--version", version, "--board", board,
         ], check=True, stdout=subprocess.DEVNULL)
         if corrupt:
-            with (self.root / "inbox" / corrupt).open("ab") as member:
+            with (inbox / corrupt).open("ab") as member:
                 member.write(b"bad")
 
     def test_rejection_commit_rollback_and_interrupted_boot(self):
@@ -143,6 +146,31 @@ fi
 
     def test_committed_boot_falls_back_when_launching_child_exits(self):
         self.assert_committed_boot_falls_back("exit-after-fork", "process_exited")
+
+    def test_dedicated_store_and_fallback_to_root_release(self):
+        self.upload(1)
+        self.run_update("apply")
+        (self.root / "alive").unlink()
+        self.assertIn("COMMIT version=u1", self.run_update("start"))
+
+        (self.root / "use-dedicated-store").touch()
+        self.assertIn("STORAGE dedicated volume unavailable", self.run_update("prepare", "20", success=False))
+        mountpoint = self.root / "payload"
+        mountpoint.mkdir()
+        self.upload(2, model_mode="full", panel_mode="package")
+        self.assertTrue((mountpoint / "inbox/model.rknn").is_file())
+        self.run_update("apply")
+        self.assertTrue((mountpoint / "releases/2/model.rknn").is_file())
+        self.assertTrue((self.root / "releases/1/service").is_file())
+        (self.root / "alive").unlink()
+        self.assertIn("COMMIT version=u2", self.run_update("start"))
+
+        mountpoint.rename(self.root / "detached")
+        (self.root / "alive").unlink()
+        result = self.run_update("start")
+        self.assertIn("FALLBACK failed=2 previous=1", result)
+        self.assertIn("HEALTH sequence=1", result)
+        self.assertIn("current=1 previous=legacy candidate=- floor=2", self.run_update("status"))
 
     def test_committed_boot_stops_unready_child_before_fallback(self):
         self.assert_committed_boot_falls_back("no-health", "health_timeout")
