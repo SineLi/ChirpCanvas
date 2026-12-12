@@ -29,9 +29,7 @@ class MainActivity : FlutterActivity() {
 
     override fun configureFlutterEngine(flutterEngine: FlutterEngine) {
         super.configureFlutterEngine(flutterEngine)
-        if (BuildConfig.REAL_BLE_ENABLED) {
-            bleBridge = AndroidBleBridge(this, flutterEngine.dartExecutor.binaryMessenger)
-        }
+        bleBridge = AndroidBleBridge(this, flutterEngine.dartExecutor.binaryMessenger)
         locationChannel = MethodChannel(
             flutterEngine.dartExecutor.binaryMessenger,
             "chirpcanvas/phone_location"

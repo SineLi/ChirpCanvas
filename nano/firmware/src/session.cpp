@@ -71,6 +71,13 @@ Message DeviceSession::handle(const Message& request) {
             if (!encode_device_info(info, body)) return reply(request, MsgStatus::BadRequest);
             return reply(request, MsgStatus::Ok, body);
         }
+        case MsgType::GetFrameIdentity: {
+            if (!request.body.empty()) return reply(request, MsgStatus::BadRequest);
+            const auto identity = binding_.load_frame_identity();
+            if (!identity) return reply(request, MsgStatus::PersistenceFailed);
+            body.assign(identity->begin(), identity->end());
+            return reply(request, MsgStatus::Ok, body);
+        }
         case MsgType::GetStatus: {
             StatusBody status;
             const auto recognition = !reset_.accepts_new_bindings() ? RecognitionState::Unavailable

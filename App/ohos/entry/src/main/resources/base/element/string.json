@@ -5,6 +5,10 @@
       "value": "Use your approximate location to set the frame’s city and UTC offset."
     },
     {
+      "name": "bluetooth_permission_reason",
+      "value": "Search for and connect to your ChirpCanvas frame over Bluetooth."
+    },
+    {
       "name": "module_desc",
       "value": "module description"
     },

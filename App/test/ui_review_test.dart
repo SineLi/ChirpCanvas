@@ -1,15 +1,128 @@
+import 'dart:typed_data';
+
 import 'package:chirpcanvas/bird_catalog.dart';
+import 'package:chirpcanvas/ble_frame.dart';
+import 'package:chirpcanvas/ble_link.dart';
 import 'package:chirpcanvas/demo_data.dart';
 import 'package:chirpcanvas/detection.dart';
 import 'package:chirpcanvas/frame_controller.dart';
 import 'package:chirpcanvas/frame_dates.dart';
+import 'package:chirpcanvas/frame_pairing.dart';
 import 'package:chirpcanvas/main.dart';
 import 'package:chirpcanvas/privacy_policy.dart';
+import 'package:chirpcanvas/ui.dart';
 import 'package:flutter/material.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:shared_preferences/shared_preferences.dart';
 
 void main() {
+  for (final withNavigation in [false, true]) {
+    testWidgets(
+      'feedback uses default placement with navigation: $withNavigation',
+      (tester) async {
+        late BuildContext bodyContext;
+        await tester.pumpWidget(
+          MaterialApp(
+            home: Scaffold(
+              body: Builder(
+                builder: (context) {
+                  bodyContext = context;
+                  return const SizedBox.expand();
+                },
+              ),
+              bottomNavigationBar: withNavigation
+                  ? NavigationBar(
+                      destinations: const [
+                        NavigationDestination(
+                          icon: Icon(Icons.home),
+                          label: '首页',
+                        ),
+                        NavigationDestination(
+                          icon: Icon(Icons.settings),
+                          label: '设置',
+                        ),
+                      ],
+                    )
+                  : null,
+            ),
+          ),
+        );
+        showFeedback(bodyContext, '上一条提示');
+        await tester.pumpAndSettle();
+        showFeedback(bodyContext, '最新提示');
+        await tester.pumpAndSettle();
+        final snack = find.byType(SnackBar);
+        expect(find.text('上一条提示'), findsNothing);
+        expect(find.text('最新提示'), findsOneWidget);
+        expect(tester.widget<SnackBar>(snack).behavior, isNull);
+        expect(
+          tester.getSize(snack).width,
+          tester.getSize(find.byType(Scaffold)).width,
+        );
+        final lowerEdge = withNavigation
+            ? find.byType(NavigationBar)
+            : find.byType(Scaffold);
+        final bottom = withNavigation
+            ? tester.getTopLeft(lowerEdge).dy
+            : tester.getBottomLeft(lowerEdge).dy;
+        expect(tester.getBottomLeft(snack).dy, moreOrLessEquals(bottom));
+        await tester.pumpWidget(const SizedBox.shrink());
+      },
+    );
+  }
+
+  testWidgets('settings can cancel or confirm clearing history offline', (
+    tester,
+  ) async {
+    tester.view.physicalSize = const Size(390, 740);
+    tester.view.devicePixelRatio = 1;
+    addTearDown(tester.view.resetPhysicalSize);
+    addTearDown(tester.view.resetDevicePixelRatio);
+    final frame = DemoFrame()
+      ..disconnect()
+      ..log = DetectionLog([
+        Detection(eventSeq: 1, bird: deploymentSpecies.first, time: localToday),
+      ]);
+    SharedPreferences.setMockInitialValues({
+      'accepted_privacy_policy_version': privacyPolicyVersion,
+      'first_launch_device_paired': true,
+    });
+    final preferences = await SharedPreferences.getInstance();
+    await tester.pumpWidget(
+      ChirpCanvasApp(
+        preferences: preferences,
+        createFrame: ({required initiallyPaired, required savedLocation}) =>
+            frame,
+      ),
+    );
+    await tester.tap(find.widgetWithText(NavigationDestination, '相框设置'));
+    await tester.pumpAndSettle();
+    final entry = find.text('清除本地识别记录');
+    await tester.scrollUntilVisible(
+      entry.hitTestable(),
+      180,
+      scrollable: find.descendant(
+        of: find.byKey(const PageStorageKey('frame')),
+        matching: find.byType(Scrollable),
+      ),
+    );
+    await tester.pumpAndSettle();
+    await tester.tap(entry);
+    await tester.pumpAndSettle();
+    await tester.tap(find.text('取消'));
+    await tester.pumpAndSettle();
+    expect(frame.log.firstBySpecies, isNotEmpty);
+
+    await tester.tap(entry);
+    await tester.pumpAndSettle();
+    await tester.tap(find.text('清除记录'));
+    await tester.pumpAndSettle();
+    expect(frame.log.firstBySpecies, isEmpty);
+    expect(frame.connection, FrameConnection.disconnected);
+    expect(find.text('已清除本地识别记录'), findsOneWidget);
+    await tester.pumpWidget(const SizedBox.shrink());
+  });
+
   testWidgets('history can select a cached day after a clock rollback', (
     tester,
   ) async {
@@ -212,4 +325,101 @@ void main() {
       await tester.pump();
     },
   );
+
+  testWidgets(
+    'about debug menu pairs a virtual frame from real BLE mode and can restore real BLE',
+    (tester) async {
+      tester.view.physicalSize = const Size(390, 740);
+      tester.view.devicePixelRatio = 1;
+      addTearDown(tester.view.resetPhysicalSize);
+      addTearDown(tester.view.resetDevicePixelRatio);
+      SharedPreferences.setMockInitialValues({
+        'accepted_privacy_policy_version': privacyPolicyVersion,
+        'first_launch_device_paired': false,
+      });
+      final preferences = await SharedPreferences.getInstance();
+      var realCreated = 0;
+      await tester.pumpWidget(
+        ChirpCanvasApp(
+          preferences: preferences,
+          createFrame: ({required initiallyPaired, required savedLocation}) {
+            realCreated++;
+            return BleFrame(
+              transport: _IdleBleTransport(),
+              historyStore: null,
+              readPhoneLocation: null,
+              savedLocation: savedLocation,
+            );
+          },
+        ),
+      );
+      await tester.pumpAndSettle();
+      expect(realCreated, 1);
+      expect(find.widgetWithText(TextButton, '配对相框'), findsOneWidget);
+
+      Future<void> openAboutMenu() async {
+        await tester.tap(find.widgetWithText(NavigationDestination, '相框设置'));
+        await tester.pumpAndSettle();
+        final aboutTile = find.text('关于 ChirpCanvas');
+        await tester.ensureVisible(aboutTile);
+        await tester.pumpAndSettle();
+        await tester.tap(aboutTile);
+        await tester.pumpAndSettle();
+        await tester.longPress(find.text('离线鸟鸣识别相框的配套应用，可用于查看识别记录和管理相框。'));
+        await tester.pumpAndSettle();
+        expect(find.text('测试功能'), findsOneWidget);
+      }
+
+      await openAboutMenu();
+      expect(find.text('配对虚拟相框'), findsOneWidget);
+      expect(find.text('恢复真实蓝牙模式'), findsNothing);
+      await tester.tap(find.text('配对虚拟相框'));
+      await tester.pumpAndSettle();
+
+      expect(find.text(DemoFrame.demoName), findsOneWidget);
+      await tester.tap(find.text(DemoFrame.demoName));
+      await tester.pumpAndSettle();
+
+      expect(find.text('已连接'), findsWidgets);
+
+      await openAboutMenu();
+      expect(find.text('恢复真实蓝牙模式'), findsOneWidget);
+      await tester.tap(find.text('恢复真实蓝牙模式'));
+      await tester.pumpAndSettle();
+
+      expect(realCreated, 2);
+      expect(find.widgetWithText(TextButton, '配对相框'), findsOneWidget);
+      await tester.pumpWidget(const SizedBox.shrink());
+      await tester.pump();
+    },
+  );
+}
+
+class _IdleBleTransport extends BleGattTransport {
+  @override
+  Stream<BleLinkEvent> get events => const Stream.empty();
+
+  @override
+  Future<List<PairingCandidate>> scan() async => const [];
+
+  @override
+  Future<Uint8List> owner() async => Uint8List.fromList(List.filled(16, 1));
+
+  @override
+  Future<String?> boundAddress() async => null;
+
+  @override
+  Future<void> rememberAddress(String address) async {}
+
+  @override
+  Future<int> connect(
+    String address, {
+    bool allowDeviceChooser = false,
+  }) async => throw FramePairingFailure.noRadioDevices;
+
+  @override
+  Future<void> disconnect() async {}
+
+  @override
+  Future<void> write(Uint8List bytes) async {}
 }

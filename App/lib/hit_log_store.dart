@@ -37,6 +37,11 @@ abstract interface class HitLogStore {
   Future<BigInt?> readCurrentGeneration(String deviceId);
   Future<HitLogCursor?> readCursor(String deviceId, BigInt generation);
   Future<StoredHitLog> readLog(String deviceId);
+
+  /// Delete cached records for all frames and stop backfill. Keep the forward
+  /// cursors so that later syncs only fetch blocks beyond what was seen.
+  Future<void> clearLocalHistory();
+
   Future<void> commitPage({
     required String deviceId,
     required BigInt generation,
@@ -204,6 +209,12 @@ class SqlHitLogStore implements HitLogStore {
       if (rows.length < _readBatchSize) break;
     }
     return StoredHitLog(generation: current, blocks: List.unmodifiable(blocks));
+  });
+
+  @override
+  Future<void> clearLocalHistory() => _database.transaction((db) async {
+    await db.execute('DELETE FROM hit_blocks');
+    await db.execute('UPDATE hit_cursors SET next_backfill_sequence = 0');
   });
 
   @override

@@ -5,6 +5,10 @@
       "value": "使用近似位置为相框设置所在城市和 UTC 偏移。"
     },
     {
+      "name": "bluetooth_permission_reason",
+      "value": "使用蓝牙搜索、配对并连接 ChirpCanvas 相框。"
+    },
+    {
       "name": "module_desc",
       "value": "模块描述"
     },

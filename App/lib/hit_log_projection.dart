@@ -22,7 +22,7 @@ DetectionLog projectHitLog(
     });
 
   final events = <Detection>[];
-  final active = <int, _Event>{};
+  final active = <BirdSpecies, _Event>{};
   StoredHitLogBlock? previous;
   BigInt? lastUtc;
   for (final stored in ordered) {
@@ -48,7 +48,10 @@ DetectionLog projectHitLog(
           : null;
       final instant = trusted ? utc.toInt() : window.offsetMilliseconds;
       lastUtc = trusted ? utc : null;
-      for (final species in window.speciesIds) {
+      final distinctSpecies = {
+        for (final id in window.speciesIds) deploymentSpecies[id],
+      };
+      for (final species in distinctSpecies) {
         final existing = active[species];
         if (existing != null) {
           if (existing.canJoin(instant, end, block.hopMilliseconds, limit)) {
@@ -58,7 +61,8 @@ DetectionLog projectHitLog(
           events.add(existing.toDetection(log.generation));
         }
         // 每块最多 247 窗，窗索引与鸟种编号分别用 8 位。
-        final sequence = (block.sequence * 256 + index) * 256 + species;
+        final sequence =
+            (block.sequence * 256 + index) * 256 + species.deploymentIndex;
         active[species] = _Event(
           stored.generation,
           sequence,
@@ -104,7 +108,7 @@ class _Event {
 
   final BigInt generation;
   final int sequence;
-  final int species;
+  final BirdSpecies species;
   final int start;
   final DateTime? firstEnd;
   int last;
@@ -115,7 +119,8 @@ class _Event {
       (firstEnd == null) == (end == null) &&
       (end == null || _sameDay(firstEnd!, end)) &&
       instant > last &&
-      instant - last <= hop &&
+      // 整毫秒时间戳的取整可能让相邻窗多出 1 ms。
+      instant - last <= hop + 1 &&
       instant - start <= limit;
 
   void add(int instant, DateTime? end) {
@@ -126,7 +131,7 @@ class _Event {
 
   Detection toDetection(BigInt? currentGeneration) => Detection(
     eventSeq: sequence,
-    bird: deploymentSpecies[species],
+    bird: species,
     time: firstEnd ?? DateTime.fromMillisecondsSinceEpoch(0, isUtc: true),
     endedAt: lastEnd,
     hitCount: count,

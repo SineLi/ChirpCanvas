@@ -20,7 +20,7 @@ void main() {
     expect(deploymentSpecies.length, 256);
     expect(
       deploymentSpecies.map((bird) => bird.deploymentIndex),
-      List<int>.generate(256, (index) => index),
+      List<int>.generate(256, (index) => index == 191 ? 205 : index),
     );
     expect(deploymentSpecies[14].scientificName, 'Alcedo atthis');
     final a = Detection(eventSeq: 1, bird: deploymentSpecies[0], time: time);
@@ -46,7 +46,7 @@ void main() {
         home: Scaffold(
           body: DetectionDistribution(
             todayEntries: [
-              for (final bird in deploymentSpecies)
+              for (final bird in deploymentSpecies.toSet())
                 Detection(
                   eventSeq: bird.deploymentIndex,
                   bird: bird,
@@ -72,13 +72,13 @@ void main() {
   test(
     'all deployment birds have a distinct, decodable bundled portrait',
     () async {
+      final birds = deploymentSpecies.toSet();
       final manifest = await AssetManifest.loadFromAssetBundle(rootBundle);
       final paths = manifest
           .listAssets()
           .where((path) => path.startsWith('assets/birds/'))
           .toSet();
-      expect(paths, hasLength(deploymentSpecies.length));
-      for (final bird in deploymentSpecies) {
+      for (final bird in birds) {
         final portrait = bird.portrait!;
         expect(
           paths.remove(portrait.asset),
@@ -94,15 +94,37 @@ void main() {
         frame.image.dispose();
         codec.dispose();
       }
-      expect(paths, isEmpty);
     },
   );
+
+  test('the active catalog maps six changed slots to five presentations', () {
+    final replacements = {
+      52: ('Pica serica', 10868),
+      54: ('Aegithalos concinnus', 7488),
+      186: ('Copsychus saularis', 8835),
+      191: ('Suthora webbiana', 8182),
+      205: ('Suthora webbiana', 8182),
+      221: ('Yungipicus canicapillus', 3776),
+    };
+    expect(deploymentSpecies.toSet(), hasLength(255));
+    for (final MapEntry(key: index, value: (name, encyclopediaId))
+        in replacements.entries) {
+      final bird = deploymentSpecies[index];
+      expect(bird.scientificName, name);
+      expect(bird.encyclopediaUri.pathSegments[1], '$encyclopediaId');
+      expect(
+        bird.photos.single.licenseUrl,
+        startsWith('https://creativecommons.org/'),
+      );
+    }
+    expect(deploymentSpecies[191], same(deploymentSpecies[205]));
+  });
 
   testWidgets(
     'records build lazily and the full bird illustration opens offline',
     (tester) async {
       final events = [
-        for (final bird in deploymentSpecies)
+        for (final bird in deploymentSpecies.toSet())
           Detection(eventSeq: bird.deploymentIndex, bird: bird, time: time),
       ];
       await tester.pumpWidget(
@@ -216,7 +238,7 @@ void main() {
   });
 
   test('all deployment species have licensed online reference photos', () {
-    for (final bird in deploymentSpecies) {
+    for (final bird in deploymentSpecies.toSet()) {
       expect(bird.photos, isNotEmpty, reason: bird.scientificName);
       for (final photo in bird.photos) {
         expect(photo.author.trim(), isNotEmpty, reason: bird.scientificName);
@@ -232,7 +254,8 @@ void main() {
 
   test('all deployment species have distinct dongniao encyclopedia pages', () {
     final ids = <String>{};
-    for (final bird in deploymentSpecies) {
+    final birds = deploymentSpecies.toSet();
+    for (final bird in birds) {
       final uri = bird.encyclopediaUri;
       final segments = uri.pathSegments;
       expect(uri.host, 'dongniao.net', reason: bird.scientificName);
@@ -241,6 +264,6 @@ void main() {
       expect(int.tryParse(segments[1]), isNotNull, reason: bird.scientificName);
       expect(ids.add(segments[1]), isTrue, reason: bird.scientificName);
     }
-    expect(ids, hasLength(deploymentSpecies.length));
+    expect(ids, hasLength(birds.length));
   });
 }

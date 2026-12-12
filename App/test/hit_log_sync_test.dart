@@ -1,5 +1,7 @@
 import 'dart:io';
+import 'dart:typed_data';
 
+import 'package:chirpcanvas/bird_catalog.dart';
 import 'package:chirpcanvas/hit_log_block.dart';
 import 'package:chirpcanvas/hit_log_projection.dart';
 import 'package:chirpcanvas/hit_log_protocol.dart';
@@ -65,6 +67,55 @@ void main() {
   );
 
   Future<void> ignorePage(BigInt _) async {}
+
+  test('clearing all cached history only allows incremental sync', () async {
+    final previous = _generation - BigInt.one;
+    for (final (device, generation, sequence) in [
+      (_deviceId, previous, 1),
+      (_deviceId, _generation, 6),
+      ('another-frame', _generation, 4),
+    ]) {
+      await store.commitPage(
+        deviceId: device,
+        generation: generation,
+        blocks: [_block(sequence)],
+        expectedCurrentGeneration: await store.readCurrentGeneration(device),
+        expectedCursor: null,
+        cursor: (latestSequence: sequence, nextBackfillSequence: sequence - 1),
+      );
+    }
+
+    await store.clearLocalHistory();
+    await expectLater(
+      store.commitPage(
+        deviceId: _deviceId,
+        generation: _generation,
+        blocks: [_block(5)],
+        expectedCurrentGeneration: _generation,
+        expectedCursor: (latestSequence: 6, nextBackfillSequence: 5),
+        cursor: (latestSequence: 6, nextBackfillSequence: 4),
+      ),
+      throwsStateError,
+    );
+    await store.close();
+    store = await HitLogStore.open(databaseFactoryFfi, databasePath);
+    expect((await store.readLog(_deviceId)).blocks, isEmpty);
+    expect((await store.readLog('another-frame')).blocks, isEmpty);
+    expect(await store.readCursor(_deviceId, _generation), (
+      latestSequence: 6,
+      nextBackfillSequence: 0,
+    ));
+    expect(await store.readCursor(_deviceId, previous), (
+      latestSequence: 1,
+      nextBackfillSequence: 0,
+    ));
+
+    frame.blocks.add(_block(7));
+    await newSync().sync(onPageCommitted: ignorePage);
+    expect(requests.single.direction, HitLogDirection.ascending);
+    expect(requests.single.fromSequence, 7);
+    expect((await store.readLog(_deviceId)).blocks.single.block.sequence, 7);
+  });
 
   test(
     'newest page survives a drop and reopen, then new blocks precede backfill',
@@ -362,6 +413,41 @@ void main() {
     },
   );
 
+  test('projection tolerates 1 ms jitter but respects gaps and duration', () {
+    for (final (hop, last) in [(1000, 3000), (3000, 9001)]) {
+      final header = _block(1).bytes.sublist(0, 26);
+      ByteData.sublistView(header).setUint16(16, hop, Endian.little);
+      final bytes = Uint8List.fromList([
+        ...header,
+        0,
+        1,
+        42,
+        for (final offset in [hop + 1, last]) ...[
+          0x80 | (offset & 127),
+          offset >> 7,
+          1,
+          42,
+        ],
+      ]);
+      final log = StoredHitLog(
+        generation: _generation,
+        blocks: [StoredHitLogBlock(_generation, HitLogBlock.decode(bytes))],
+      );
+      final bird = deploymentSpecies[42];
+      expect(projectHitLog(log).forSpecies(bird).map((e) => e.hitCount), [
+        1,
+        2,
+      ]);
+      expect(
+        projectHitLog(
+          log,
+          maximumEventDuration: Duration(milliseconds: hop),
+        ).forSpecies(bird),
+        hasLength(3),
+      );
+    }
+  });
+
   test(
     'projection caps continuous detections and preserves unknown UTC outside dates',
     () {
@@ -400,6 +486,48 @@ void main() {
         ).forSpecies(hits.bird).map((event) => event.hitCount),
         List.filled(16, 3),
       );
+    },
+  );
+
+  test(
+    'projection uses the current catalog and coalesces parrotbill slots',
+    () {
+      final header = _block(1).bytes.sublist(0, 26);
+      // Slot 52 is now the magpie. The parrotbill is present in both slots in
+      // the first window and alternates slots in the next two windows.
+      const windows = [
+        0,
+        3,
+        52,
+        191,
+        205,
+        0xb8,
+        0x17,
+        2,
+        52,
+        191,
+        0xf0,
+        0x2e,
+        2,
+        52,
+        205,
+      ];
+      final log = StoredHitLog(
+        generation: _generation,
+        blocks: [
+          StoredHitLogBlock(
+            _generation,
+            HitLogBlock.decode(Uint8List.fromList([...header, ...windows])),
+          ),
+        ],
+      );
+      final events = projectHitLog(log);
+      expect(
+        events.firstBySpecies.keys.map((bird) => bird.label),
+        unorderedEquals(['喜鹊', '棕头鸦雀']),
+      );
+      expect(events.forSpecies(deploymentSpecies[52]).single.hitCount, 3);
+      expect(events.forSpecies(deploymentSpecies[191]).single.hitCount, 3);
     },
   );
 }

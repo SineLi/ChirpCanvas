@@ -138,13 +138,20 @@ abstract class FrameController extends ChangeNotifier {
   DetectionLog get log;
   bool get isSyncing;
   bool get canSyncHistory => isConnected;
+  bool get canClearLocalHistory;
   String syncLabel(DateTime now);
 
   /// 扫码和搜索在 pairingTransport 中完成绑定。此方法用于已配对相框的普通重连。
   Future<void> reconnect();
+  bool get canRediscover => false;
+  Future<void> rediscover() => reconnect();
+  Future<void> cancelRediscovery() async {}
 
   /// 首页下拉刷新和设置页手动同步都走这里。断开后仍可读取已缓存的记录。
   Future<void> syncHistory();
+
+  /// Clear records stored in the app, including those from previous frames.
+  Future<void> clearLocalHistory();
 
   FutureOr<void> setLocation(FrameLocation? value);
   List<RecognitionWindow> get recognitionWindows;

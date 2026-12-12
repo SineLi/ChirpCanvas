@@ -1,6 +1,11 @@
 #include "chirp/binding.hpp"
 
 #include <cstring>
+#if defined(_WIN32)
+#include <random>
+#else
+#include <fstream>
+#endif
 
 namespace chirp {
 namespace {
@@ -14,6 +19,36 @@ bool is_valid_owner(const OwnerId& owner) noexcept {
     return aggregate != 0;  // all-zero identity is never acceptable
 }
 }  // namespace
+
+std::optional<FrameIdentity> BindingService::load_frame_identity() {
+    FrameIdentity identity{};
+    std::array<std::uint8_t, kMaxRecordBytes> record{};
+    std::size_t size = 0;
+    const auto status = store_.read_record(kRecFrameIdentity, record.data(), record.size(), size);
+    if (status == ConfigReadStatus::Found) {
+        std::size_t decoded_size = 0;
+        if (!decode_record(record.data(), size, identity.data(), identity.size(), decoded_size) ||
+            decoded_size != identity.size() || identity == FrameIdentity{}) return std::nullopt;
+        return identity;
+    }
+    // Only an absent record permits creation. Never rotate an unreadable identity.
+    if (status != ConfigReadStatus::Missing) return std::nullopt;
+#if defined(_WIN32)
+    try {
+        std::random_device entropy;
+        for (auto& byte : identity) byte = static_cast<std::uint8_t>(entropy());
+    } catch (...) {
+        return std::nullopt;
+    }
+#else
+    std::ifstream entropy("/dev/urandom", std::ios::binary);
+    if (!entropy.read(reinterpret_cast<char*>(identity.data()), identity.size())) return std::nullopt;
+#endif
+    if (identity == FrameIdentity{}) return std::nullopt;
+    size = encode_record(identity.data(), identity.size(), record.data(), record.size());
+    if (!size || !store_.write(kRecFrameIdentity, record.data(), size)) return std::nullopt;
+    return identity;
+}
 
 std::optional<BindingService::Stored> BindingService::read() const {
     Stored value;

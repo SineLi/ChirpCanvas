@@ -110,6 +110,7 @@ class _WebBleTransport extends BleGattTransport {
 
   static const _ownerKey = 'web_ble_owner';
   static const _addressKey = 'web_ble_device';
+  static const _pendingKey = 'web_ble_pending_device';
   static const _connectionTimeout = Duration(seconds: 12);
   static const _disconnected = 'gattserverdisconnected';
   static const _valueChanged = 'characteristicvaluechanged';
@@ -132,23 +133,25 @@ class _WebBleTransport extends BleGattTransport {
   @override
   Stream<BleLinkEvent> get events => _events.stream;
 
+  Future<_Device> _requestDevice(_Bluetooth bluetooth) => bluetooth
+      .requestDevice(
+        _Options(
+          filters: [
+            _DeviceFilter(namePrefix: 'E104-BT5005A'),
+            _DeviceFilter(namePrefix: 'ChirpCanvas'),
+          ].toJS,
+          optionalServices: [_serviceUuid.toJS].toJS,
+        ),
+      )
+      .toDart;
+
   @override
   Future<List<PairingCandidate>> scan() async {
     final bluetooth = _bluetooth;
     if (bluetooth == null) throw FramePairingFailure.unsupported;
     // Run requestDevice before any await so Chrome receives the click gesture.
     try {
-      final device = await bluetooth
-          .requestDevice(
-            _Options(
-              filters: [
-                _DeviceFilter(namePrefix: 'E104-BT5005A'),
-                _DeviceFilter(namePrefix: 'ChirpCanvas'),
-              ].toJS,
-              optionalServices: [_serviceUuid.toJS].toJS,
-            ),
-          )
-          .toDart;
+      final device = await _requestDevice(bluetooth);
       _devices[device.id] = device;
       return [PairingCandidate(device.id, device.name ?? 'ChirpCanvas')];
     } catch (error) {
@@ -172,8 +175,12 @@ class _WebBleTransport extends BleGattTransport {
     if (prefs == null) throw FramePairingFailure.connectionFailed;
     final encoded = prefs.getString(_ownerKey);
     if (encoded != null) {
-      final saved = base64Url.decode(encoded);
-      if (saved.length == 16 && saved.any((value) => value != 0)) return saved;
+      try {
+        final saved = base64Url.decode(encoded);
+        if (saved.length == 16 && saved.any((value) => value != 0)) {
+          return saved;
+        }
+      } catch (_) {}
       throw FramePairingFailure.authorizationFailed;
     }
     final random = Random.secure();
@@ -193,31 +200,100 @@ class _WebBleTransport extends BleGattTransport {
   Future<String?> boundAddress() async => _preferences?.getString(_addressKey);
 
   @override
-  Future<void> rememberAddress(String address) async {
-    if (await _preferences?.setString(_addressKey, address) != true) {
+  Future<String> stagePairing(String? identity) async {
+    if (identity == null || identity.isEmpty) {
       throw FramePairingFailure.connectionFailed;
+    }
+    await _save(_pendingKey, identity);
+    return identity;
+  }
+
+  @override
+  Future<String?> pendingPairing(String? identity) async =>
+      _preferences?.getString(_pendingKey) == identity ? identity : null;
+
+  @override
+  Future<void> discardPairing(String? identity) async {
+    if (identity != null && await pendingPairing(identity) != null) {
+      await _preferences!.remove(_pendingKey);
     }
   }
 
-  Future<_Device> _findDevice(String address) async {
+  @override
+  Future<void> commitPairing(String address, String? identity) async {
+    await rememberAddress(address);
+    // The saved address is authoritative even if cleanup fails.
+    try {
+      await discardPairing(identity);
+    } catch (_) {}
+  }
+
+  @override
+  Future<void> rememberAddress(String address) => _save(_addressKey, address);
+
+  Future<void> _save(String key, String value) async {
+    final prefs = _preferences;
+    if (prefs == null) throw FramePairingFailure.connectionFailed;
+    try {
+      if (await prefs.setString(key, value)) return;
+    } catch (_) {
+      // setString updates the in-memory cache before writing browser storage.
+    }
+    await prefs.reload();
+    throw FramePairingFailure.connectionFailed;
+  }
+
+  Future<_Device> _findDevice(
+    String address, {
+    required bool allowDeviceChooser,
+  }) async {
     if (_devices[address] case final device?) return device;
     final bluetooth = _bluetooth;
     if (bluetooth == null) throw FramePairingFailure.unsupported;
     if (bluetooth.getDevicesFunction != null) {
-      final permitted = await bluetooth.getDevices().toDart.timeout(
-        _connectionTimeout,
-      );
-      for (final device in permitted.toDart) {
-        if (device.id == address) return _devices[address] = device;
+      try {
+        final permitted = await bluetooth.getDevices().toDart.timeout(
+          allowDeviceChooser ? const Duration(seconds: 1) : _connectionTimeout,
+        );
+        for (final device in permitted.toDart) {
+          if (device.id == address) return _devices[address] = device;
+        }
+      } catch (_) {
+        if (!allowDeviceChooser) throw FramePairingFailure.noRadioDevices;
+      }
+    }
+    if (allowDeviceChooser) {
+      try {
+        final device = await _requestDevice(bluetooth);
+        if (device.id != address) {
+          throw FramePairingFailure.differentBrowserDevice;
+        }
+        return _devices[address] = device;
+      } on FramePairingFailure {
+        rethrow;
+      } catch (error) {
+        if (_isError(error, 'NotFoundError')) {
+          throw FramePairingFailure.selectionCanceled;
+        }
+        if (_isError(error, 'SecurityError')) {
+          throw FramePairingFailure.unsupported;
+        }
+        if (_isError(error, 'NotAllowedError')) {
+          throw FramePairingFailure.permissionDenied;
+        }
+        throw FramePairingFailure.connectionFailed;
       }
     }
     throw FramePairingFailure.noRadioDevices;
   }
 
   @override
-  Future<int> connect(String address) async {
+  Future<int> connect(String address, {bool allowDeviceChooser = false}) async {
     final link = ++_link;
-    final device = await _findDevice(address);
+    final device = await _findDevice(
+      address,
+      allowDeviceChooser: allowDeviceChooser,
+    );
     if (link != _link) throw FramePairingFailure.connectionFailed;
     final gatt = device.gatt;
     if (gatt == null) throw FramePairingFailure.connectionFailed;
@@ -259,7 +335,9 @@ class _WebBleTransport extends BleGattTransport {
           _events.add((link: link, bytes: bytes));
         }
       } catch (error) {
-        debugPrint('ChirpBLE Web FFF1 notification error: ${error.runtimeType}');
+        debugPrint(
+          'ChirpBLE Web FFF1 notification error: ${error.runtimeType}',
+        );
       }
     }).toJS;
     _notificationListener = onNotification;
@@ -278,14 +356,20 @@ class _WebBleTransport extends BleGattTransport {
     final link = _link;
     final output = _output;
     if (output == null) throw FramePairingFailure.connectionFailed;
-    for (var offset = 0; offset < bytes.length; offset += _chunkSize) {
-      _checkLink(link);
-      final chunk = bytes.sublist(
-        offset,
-        min(offset + _chunkSize, bytes.length),
-      );
-      await output.writeValueWithResponse(chunk.toJS).toDart;
-      debugPrint('ChirpBLE Web FFF2 wrote ${chunk.length} bytes');
+    try {
+      for (var offset = 0; offset < bytes.length; offset += _chunkSize) {
+        _checkLink(link);
+        final chunk = bytes.sublist(
+          offset,
+          min(offset + _chunkSize, bytes.length),
+        );
+        await output.writeValueWithResponse(chunk.toJS).toDart;
+        debugPrint('ChirpBLE Web FFF2 wrote ${chunk.length} bytes');
+      }
+    } on FramePairingFailure {
+      rethrow;
+    } catch (_) {
+      throw FramePairingFailure.connectionFailed;
     }
   }
 

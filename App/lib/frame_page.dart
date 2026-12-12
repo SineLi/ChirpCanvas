@@ -33,6 +33,7 @@ class FramePage extends StatefulWidget {
 class _FramePageState extends State<FramePage> {
   bool _connecting = false;
   bool _savingLocation = false;
+  bool _clearingHistory = false;
   FrameController get frame => widget.frame;
 
   @override
@@ -45,7 +46,14 @@ class _FramePageState extends State<FramePage> {
     final content = PageContent(
       children: [
         if (paired)
-          _PairedFrameContent(frame: frame, onConnect: onConnect)
+          _PairedFrameContent(
+            frame: frame,
+            onConnect: onConnect,
+            onRediscover: _connecting ? null : _rediscoverFrame,
+            onPairAgain: _connecting
+                ? null
+                : () => _connectFrame(pairAgain: true),
+          )
         else
           _FrameOverviewCard(
             frame: frame,
@@ -72,6 +80,17 @@ class _FramePageState extends State<FramePage> {
                 : null,
             value: network.allowed,
             onChanged: network.onChanged,
+          ),
+        ),
+        const SizedBox(height: 8),
+        Card.outlined(
+          child: ListTile(
+            leading: const Icon(Icons.delete_outline_rounded),
+            title: const Text('清除本地识别记录'),
+            subtitle: frame.canClearLocalHistory ? null : const Text('本地记录不可用'),
+            onTap: frame.canClearLocalHistory && !_clearingHistory
+                ? _clearLocalHistory
+                : null,
           ),
         ),
         const _SettingsSectionHeader(title: '外观'),
@@ -123,6 +142,37 @@ class _FramePageState extends State<FramePage> {
     );
   }
 
+  Future<void> _clearLocalHistory() async {
+    final activeFrame = frame;
+    setState(() => _clearingHistory = true);
+    try {
+      final confirmed = await showDialog<bool>(
+        context: context,
+        builder: (dialogContext) => AlertDialog(
+          title: const Text('清除本地识别记录？'),
+          content: const Text('此操作只清除本应用保存的识别记录，且无法撤销。'),
+          actions: [
+            TextButton(
+              onPressed: () => Navigator.pop(dialogContext, false),
+              child: const Text('取消'),
+            ),
+            FilledButton(
+              onPressed: () => Navigator.pop(dialogContext, true),
+              child: const Text('清除记录'),
+            ),
+          ],
+        ),
+      );
+      if (!mounted || frame != activeFrame || confirmed != true) return;
+      await activeFrame.clearLocalHistory();
+      if (mounted) showFeedback(context, '已清除本地识别记录');
+    } catch (_) {
+      if (mounted) showFeedback(context, '无法清除本地识别记录，请重试。');
+    } finally {
+      if (mounted) setState(() => _clearingHistory = false);
+    }
+  }
+
   Future<void> _saveLocation(FrameLocation? location) async {
     if (_savingLocation) return;
     setState(() => _savingLocation = true);
@@ -139,12 +189,12 @@ class _FramePageState extends State<FramePage> {
     }
   }
 
-  Future<void> _connectFrame() async {
+  Future<void> _connectFrame({bool pairAgain = false}) async {
     // 设置页的一次操作只开启一个配对页面或发起一次重连。
     if (_connecting || frame.isConnected) return;
     setState(() => _connecting = true);
     try {
-      if (frame.connection == FrameConnection.disconnected) {
+      if (!pairAgain && frame.connection == FrameConnection.disconnected) {
         await frame.reconnect();
       } else {
         final paired = await _openPairing();
@@ -168,13 +218,105 @@ class _FramePageState extends State<FramePage> {
       ),
     ),
   );
+
+  Future<void> _rediscoverFrame() async {
+    if (_connecting || frame.isConnected) return;
+    final activeFrame = frame;
+    setState(() => _connecting = true);
+    try {
+      final failure = await showDialog<FramePairingFailure>(
+        context: context,
+        barrierDismissible: false,
+        builder: (_) => _FindBoundFrameDialog(frame: activeFrame),
+      );
+      if (!mounted || frame != activeFrame) return;
+      if (failure != null) {
+        showFeedback(context, failure.message);
+      } else if (frame.isConnected) {
+        showFeedback(context, '已找回原来绑定的相框');
+      }
+    } finally {
+      if (mounted) setState(() => _connecting = false);
+    }
+  }
+}
+
+class _FindBoundFrameDialog extends StatefulWidget {
+  const _FindBoundFrameDialog({required this.frame});
+
+  final FrameController frame;
+
+  @override
+  State<_FindBoundFrameDialog> createState() => _FindBoundFrameDialogState();
+}
+
+class _FindBoundFrameDialogState extends State<_FindBoundFrameDialog> {
+  bool _finished = false;
+
+  @override
+  void initState() {
+    super.initState();
+    unawaited(_findFrame());
+  }
+
+  Future<void> _findFrame() async {
+    FramePairingFailure? failure;
+    try {
+      await widget.frame.rediscover();
+    } on FramePairingFailure catch (error) {
+      failure = error;
+    } catch (_) {
+      failure = FramePairingFailure.connectionFailed;
+    }
+    if (!mounted || _finished || ModalRoute.isCurrentOf(context) != true) {
+      return;
+    }
+    _finished = true;
+    Navigator.of(context).pop(failure);
+  }
+
+  void _cancel() {
+    if (_finished) return;
+    _finished = true;
+    unawaited(widget.frame.cancelRediscovery());
+  }
+
+  @override
+  void dispose() {
+    _cancel();
+    super.dispose();
+  }
+
+  @override
+  Widget build(BuildContext context) => PopScope<FramePairingFailure>(
+    onPopInvokedWithResult: (didPop, _) {
+      if (didPop) _cancel();
+    },
+    child: AlertDialog(
+      title: const Text('重新查找已绑定相框'),
+      content: const LinearProgressIndicator(semanticsLabel: '正在查找已绑定相框'),
+      actions: [
+        TextButton(
+          onPressed: () => Navigator.of(context).pop(),
+          child: const Text('取消'),
+        ),
+      ],
+    ),
+  );
 }
 
 class _PairedFrameContent extends StatefulWidget {
-  const _PairedFrameContent({required this.frame, required this.onConnect});
+  const _PairedFrameContent({
+    required this.frame,
+    required this.onConnect,
+    required this.onRediscover,
+    required this.onPairAgain,
+  });
 
   final FrameController frame;
   final VoidCallback? onConnect;
+  final VoidCallback? onRediscover;
+  final VoidCallback? onPairAgain;
 
   @override
   State<_PairedFrameContent> createState() => _PairedFrameContentState();
@@ -214,6 +356,8 @@ class _PairedFrameContentState extends State<_PairedFrameContent> {
           frame: widget.frame,
           now: now,
           onConnect: widget.onConnect,
+          onRediscover: widget.onRediscover,
+          onPairAgain: widget.onPairAgain,
         ),
         const _SettingsSectionHeader(title: '识别设置'),
         RecognitionScheduleCard(frame: widget.frame),
@@ -364,11 +508,15 @@ class _FrameOverviewCard extends StatelessWidget {
     required this.frame,
     required this.now,
     required this.onConnect,
+    this.onRediscover,
+    this.onPairAgain,
   });
 
   final FrameController frame;
   final DateTime now;
   final VoidCallback? onConnect;
+  final VoidCallback? onRediscover;
+  final VoidCallback? onPairAgain;
 
   @override
   Widget build(BuildContext context) {
@@ -392,32 +540,25 @@ class _FrameOverviewCard extends StatelessWidget {
                   children: [
                     ConstrainedBox(
                       constraints: const BoxConstraints(minHeight: 44),
-                      child: Row(
-                        mainAxisSize: MainAxisSize.min,
-                        children: [
-                          Flexible(
-                            child: Text(
-                              paired ? frame.name : '连接相框',
-                              style: theme.textTheme.titleLarge?.copyWith(
-                                color: colors.onSecondaryContainer,
-                              ),
-                            ),
+                      child: Align(
+                        alignment: AlignmentDirectional.centerStart,
+                        widthFactor: 1,
+                        child: Text(
+                          paired ? frame.name : '连接相框',
+                          style: theme.textTheme.titleLarge?.copyWith(
+                            color: colors.onSecondaryContainer,
                           ),
-                          if (paired) ...[
-                            const SizedBox(width: 4),
-                            const IconButton(
-                              tooltip: '设备改名（预留）',
-                              visualDensity: VisualDensity.compact,
-                              onPressed: null,
-                              icon: Icon(Icons.edit_outlined, size: 16),
-                            ),
-                          ],
-                        ],
+                        ),
                       ),
                     ),
                     Text(
                       paired
-                          ? '固件版本 ${frame.firmwareVersion}'
+                          ? frame.connection == FrameConnection.disconnected &&
+                                    frame.pairingTransport.usesDeviceChooser
+                                ? '重新连接时请在浏览器选择原相框。若浏览器已更换设备标识，可重新配对。'
+                                : frame.firmwareVersion.isEmpty
+                                ? '等待连接以读取相框信息'
+                                : '固件版本 ${frame.firmwareVersion}'
                           : canScanFrameQr
                           ? '搜索附近设备或扫描相框二维码'
                           : '搜索附近设备',
@@ -504,6 +645,23 @@ class _FrameOverviewCard extends StatelessWidget {
                 child: TextButton(
                   onPressed: onConnect,
                   child: const Text('配对相框'),
+                ),
+              ),
+            if (frame.canRediscover && !frame.isConnected)
+              Align(
+                alignment: AlignmentDirectional.centerEnd,
+                child: TextButton(
+                  onPressed: onRediscover,
+                  child: const Text('重新查找已绑定相框'),
+                ),
+              ),
+            if (frame.pairingTransport.usesDeviceChooser &&
+                frame.connection == FrameConnection.disconnected)
+              Align(
+                alignment: AlignmentDirectional.centerEnd,
+                child: TextButton(
+                  onPressed: onPairAgain,
+                  child: const Text('重新配对'),
                 ),
               ),
           ],

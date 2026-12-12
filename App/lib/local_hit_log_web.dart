@@ -185,6 +185,23 @@ class _BrowserHitLogStore implements HitLogStore {
       });
 
   @override
+  Future<void> clearLocalHistory() => _transaction('readwrite', (
+    blocks,
+    metadata,
+  ) async {
+    blocks.clear();
+    final keys = await _read(metadata.getAllKeys()) as JSArray<JSAny?>;
+    for (final key in keys.toDart) {
+      // String keys store the current generation. Only array keys are cursors.
+      if (!key.isA<JSArray>()) continue;
+      final cursor = await _read(metadata.get(key)) as _BrowserCursor;
+      if (cursor.backfill != 0) {
+        metadata.put(_BrowserCursor(latest: cursor.latest, backfill: 0), key);
+      }
+    }
+  });
+
+  @override
   Future<void> commitPage({
     required String deviceId,
     required BigInt generation,
