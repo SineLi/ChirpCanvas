@@ -5,6 +5,7 @@ from pathlib import Path
 import re
 import shutil
 import subprocess
+import sys
 
 
 BOARD = "chirpcanvas-rv1103-main"
@@ -88,16 +89,34 @@ def upload(args):
     kib = 32 + sum((path.stat().st_size + 1023) // 1024 for path in files)
     updater = f"{UPDATE_ROOT}/update.sh"
     response = shell(f"{updater} prepare {kib}")
-    destinations = re.findall(r"^UPLOAD_DIR=(\S+)", response, re.MULTILINE)
-    inbox = destinations[0] if destinations else f"{UPDATE_ROOT}/inbox"
-    if len(destinations) > 1 or inbox not in (f"{UPDATE_ROOT}/inbox", f"{UPDATE_ROOT}/payload/inbox"):
-        raise RuntimeError("Unexpected on-device upload directory")
-    if (args.package / "panel").is_dir():
-        shell(f"mkdir {inbox}/panel")
-    for path in files:
-        name = path.relative_to(args.package).as_posix()
-        subprocess.run([*adb, "push", str(path), f"{inbox}/{name}"], check=True, timeout=180)
-    shell(f"{updater} apply", timeout=180)
+    try:
+        destinations = re.findall(r"^UPLOAD_DIR=(\S+)", response, re.MULTILINE)
+        inbox = destinations[0] if destinations else f"{UPDATE_ROOT}/inbox"
+        if len(destinations) > 1 or inbox not in (f"{UPDATE_ROOT}/inbox", f"{UPDATE_ROOT}/payload/inbox"):
+            raise RuntimeError("Unexpected on-device upload directory")
+        if "UPLOAD_BEGIN=required" not in response.splitlines():
+            raise RuntimeError("Update the board-side updater before uploading")
+
+        def push(path):
+            name = path.relative_to(args.package).as_posix()
+            subprocess.run([*adb, "push", str(path), f"{inbox}/{name}"], check=True, timeout=180)
+
+        metadata = (args.package / "manifest", args.package / "signature")
+        for path in metadata:
+            push(path)
+        shell(f"{updater} begin", timeout=90)
+        if (args.package / "panel").is_dir():
+            shell(f"mkdir {inbox}/panel")
+        for path in files:
+            if path not in metadata:
+                push(path)
+        shell(f"{updater} apply", timeout=180)
+    except (Exception, KeyboardInterrupt):
+        try:
+            shell(f"{updater} cancel", timeout=120)
+        except (RuntimeError, subprocess.SubprocessError, OSError) as error:
+            print(f"Could not confirm cancellation: {error}", file=sys.stderr)
+        raise
 
 
 def main():

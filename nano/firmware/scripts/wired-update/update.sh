@@ -33,12 +33,16 @@ release_dir() {
 }
 
 read_state() {
-    phase=stable current=legacy previous=legacy candidate=- floor=0
-    if test -e "$state"; then read -r phase current previous candidate floor < "$state"; fi
+    phase=stable current=legacy previous=legacy candidate=- floor=0 upload_boot=
+    if test -e "$state"; then read -r phase current previous candidate floor upload_boot < "$state"; fi
 }
 
 save_state() {
-    printf '%s %s %s %s %s\n' "$@" > "$state.new" || return
+    if test "$#" = 5; then
+        printf '%s %s %s %s %s\n' "$@" > "$state.new" || return
+    else
+        printf '%s %s %s %s %s %s\n' "$@" > "$state.new" || return
+    fi
     sync || return
     mv -Tf "$state.new" "$state" || return
     sync || return
@@ -60,43 +64,53 @@ check_file() {
     fi
 }
 
-verify_package() {
-    local package=$1 manifest=$1/manifest signature=$1/signature floor_check=${2:-} type target extra name paths
+verify_signature() {
+    local package=$1 manifest=$1/manifest signature=$1/signature
     if ! test -d "$package" || test -L "$package" ||
         ! regular "$manifest" || ! regular "$signature" ||
         ! "$root/verify-signature" "$root/public.pem" "$manifest" "$signature"; then
         reject 'manifest signature'
         return 1
     fi
+}
+
+read_header() {
+    local floor_check=$1 type target
+    IFS= read -r type && IFS= read -r target && IFS= read -r number &&
+        IFS= read -r version && IFS= read -r model_mode && IFS= read -r panel_mode &&
+        IFS= read -r contract || { reject 'manifest header'; return 1; }
+    if test "$type" != CHIRPCANVAS-UPDATE-1 || ! counter "$number"; then
+        reject 'manifest format or version'; return 1
+    fi
+    if test "$target" != "$board_type" || ! board_matches; then
+        reject "board type $target"; return 1
+    fi
+    case "$version" in ''|*[!A-Za-z0-9.-]*) reject 'display version'; return 1;; esac
+    if test "${#version}" -gt 7; then reject 'display version length'; return 1; fi
+    if ! printf '%s\n' "$contract" | grep -Eq "^[1-9][0-9]{0,4} [1-9][0-9]{0,4} [1-9][0-9]{0,4} [0-9a-f]{64}$"; then
+        reject 'release contract'; return 1
+    fi
+    if test -n "$floor_check" &&
+        { test "$number" -le "$floor_check" || test -e "$(release_dir "$number")"; }; then
+        reject "release sequence $number is stale or already staged"; return 1
+    fi
+    case "$model_mode" in full|overlay|base-overlay) ;; *) reject 'model mode'; return 1;; esac
+    case "$panel_mode" in package|base) ;; *) reject 'panel mode'; return 1;; esac
+}
+
+verify_package() {
+    local package=$1 floor_check=${2:-} extra name paths
+    verify_signature "$package" || return
     {
-        IFS= read -r type && IFS= read -r target && IFS= read -r number &&
-            IFS= read -r version && IFS= read -r model_mode && IFS= read -r panel_mode &&
-            IFS= read -r contract || { reject 'manifest header'; return 1; }
-        if test "$type" != CHIRPCANVAS-UPDATE-1 || ! counter "$number"; then
-            reject 'manifest format or version'; return 1
-        fi
-        if test "$target" != "$board_type" || ! board_matches; then
-            reject "board type $target"; return 1
-        fi
-        case "$version" in ''|*[!A-Za-z0-9.-]*) reject 'display version'; return 1;; esac
-        if test "${#version}" -gt 7; then reject 'display version length'; return 1; fi
-        if ! printf '%s\n' "$contract" | grep -Eq "^[1-9][0-9]{0,4} [1-9][0-9]{0,4} [1-9][0-9]{0,4} [0-9a-f]{64}$"; then
-            reject 'release contract'; return 1
-        fi
-        if test -n "$floor_check" &&
-            { test "$number" -le "$floor_check" || test -e "$(release_dir "$number")"; }; then
-            reject "release sequence $number is stale or already staged"; return 1
-        fi
+        read_header "$floor_check" || return
         case "$model_mode" in
             full) model=$package/model.rknn; overlay=;;
             overlay) model=$base_model; overlay=$package/overlay.pages;;
             base-overlay) model=$base_model; overlay=$base_overlay;;
-            *) reject 'model mode'; return 1;;
         esac
         case "$panel_mode" in
             package) panel=$package/panel;;
             base) panel=$base_panel;;
-            *) reject 'panel mode'; return 1;;
         esac
         if test -L "$panel" || ! test -d "$panel"; then reject 'panel directory'; return 1; fi
         check_file service "$package/service" || return
@@ -107,7 +121,7 @@ verify_package() {
             check_file "panel/$name" "$panel/$name" || return
         done
         if IFS= read -r extra; then reject 'extra manifest data'; return 1; fi
-    } < "$manifest"
+    } < "$package/manifest"
     paths=$(
         printf '%s\n' manifest signature service labels.json
         case "$model_mode" in full) echo model.rknn;; overlay) echo overlay.pages;; esac
@@ -119,7 +133,7 @@ verify_package() {
     if test "$(printf '%s\n' "$paths" | sort)" != "$(cd "$package" && find . -mindepth 1 | cut -c3- | sort)"; then
         reject 'unexpected package files'; return 1
     fi
-    report "VERIFIED version=$version sequence=$number board=$target signature=ed25519 manifest=$(hash "$manifest") model=$model_mode panel=$panel_mode"
+    report "VERIFIED version=$version sequence=$number board=$board_type signature=ed25519 manifest=$(hash "$package/manifest") model=$model_mode panel=$panel_mode"
 }
 
 wait_for_release() {
@@ -178,6 +192,45 @@ rollback() {
     boot_release "$current"
 }
 
+current_service() {
+    if test "$current" = legacy; then printf '%s\n' "$legacy_service"
+    else printf '%s/service\n' "$(release_dir "$current")"; fi
+}
+
+boot_current() {
+    if boot_release "$current"; then return 0; fi
+    test "$current" != legacy || return 1
+    stop_release "$(current_service)" || { report "ERROR could not stop sequence=$current"; return 1; }
+    report "FALLBACK failed=$current previous=$previous"
+    save_state stable "$previous" legacy - "$floor" || return
+    boot_release "$current"
+}
+
+resume_after_upload() {
+    local reason=$1
+    stop_release "$(current_service)" || { report "ERROR could not stop sequence=$current"; return 1; }
+    rm -rf -- "$inbox" "$checking" || return
+    save_state stable "$current" "$previous" - "$floor" || return
+    report "RESUME reason=$reason sequence=$current"
+    boot_current
+}
+
+stage_upload() {
+    if ! test -d "$inbox" || test -L "$inbox" || test -e "$checking"; then
+        reject 'upload directory unavailable'; return 1
+    fi
+    mv -T "$inbox" "$checking" || return
+    if ! test "$(free_kib)" -ge "$reserve_kib"; then reject 'insufficient NAND reserve'; return 1; fi
+    verify_package "$checking" "$floor" || return
+    if test "$number" != "$candidate"; then reject 'release sequence changed during upload'; return 1; fi
+    mkdir -p "$releases" || return
+    chmod 700 "$checking/service" || return
+    sync || return
+    mv -T "$checking" "$releases/$number" || return
+    save_state pending "$current" "$previous" "$number" "$floor" "$upload_boot" || return
+    report "PENDING version=$version sequence=$number reboot_required=1"
+}
+
 command=${1:-}
 exec 9>"$root/lock"
 flock -n 9 || { echo 'UPDATE BUSY'; exit 1; }
@@ -188,7 +241,7 @@ if test -e "$root/use-dedicated-store"; then
         payload=$root/payload
     else
         report 'STORAGE dedicated volume unavailable'
-        case "$command" in prepare|apply|cancel|discard) exit 1;; esac
+        case "$command" in prepare|begin|apply|discard) exit 1;; esac
     fi
 fi
 releases=$payload/releases
@@ -203,38 +256,46 @@ case "$command" in
     prepare)
         requested=${2:-}
         if ! counter "$requested" || test "$phase" != stable || test -e "$inbox" ||
-            test "$(free_kib)" -lt "$((requested + reserve_kib))"; then
+            ! test "$(free_kib)" -ge "$((requested + reserve_kib))"; then
             reject 'upload busy or insufficient storage'
             exit 1
         fi
         mkdir "$inbox"
         printf 'UPLOAD_DIR=%s\n' "$inbox"
+        printf '%s\n' UPLOAD_BEGIN=required
+        ;;
+    begin)
+        if test "$phase" != stable || test -e "$checking"; then
+            reject 'an update is already in progress'; exit 1
+        fi
+        verify_signature "$inbox"
+        read_header "$floor" < "$inbox/manifest"
+        this_boot=$(cat "$boot_id")
+        save_state receiving "$current" "$previous" "$number" "$floor" "$this_boot"
+        if ! stop_release "$(current_service)" || ! capture_closed; then
+            report "ERROR could not stop capture for sequence=$number"
+            exit 1
+        fi
+        report "PAUSED current=$current candidate=$candidate"
         ;;
     cancel)
-        # Both paths are owned by this updater and never contain active files.
-        rm -rf -- "$inbox" "$checking"
+        case "$phase" in
+            receiving) resume_after_upload cancelled;;
+            stable) rm -rf -- "$inbox" "$checking";;
+            *) reject 'release already staged or starting'; exit 1;;
+        esac
         ;;
     apply)
-        if test "$phase" != stable || ! test -d "$inbox" || test -L "$inbox" ||
-            test -e "$checking"; then reject 'no upload or an update is already pending'; exit 1; fi
-        mv -T "$inbox" "$checking"
-        trap 'rm -rf -- "$checking"' EXIT
-        if test "$(free_kib)" -lt "$reserve_kib"; then reject 'insufficient NAND reserve'; exit 1; fi
-        # The resident has already mounted the model source on the running board.
-        verify_package "$checking" "$floor"
-        mkdir -p "$releases"
-        chmod 700 "$checking/service"
-        sync
-        mv -T "$checking" "$releases/$number"
-        save_state pending "$current" "$previous" "$number" "$floor"
-        report "PENDING version=$version sequence=$number reboot_required=1"
+        if test "$phase" != receiving; then reject 'call begin before transferring the payload'; exit 1; fi
+        if ! stage_upload; then resume_after_upload apply_failed; exit 1; fi
         ;;
     start)
         case "$phase" in
+            receiving) resume_after_upload interrupted;;
             pending)
-                if test "$current" = legacy; then resident=$legacy_service
-                else resident=$(release_dir "$current")/service; fi
-                if release_alive "$resident"; then report 'PENDING waiting for reboot'; exit 0; fi
+                if test "$upload_boot" = "$(cat "$boot_id")" || release_alive "$(current_service)"; then
+                    report 'PENDING waiting for reboot'; exit 0
+                fi
                 save_state trying "$current" "$previous" "$candidate" "$floor"
                 if boot_release "$candidate"; then
                     save_state stable "$candidate" "$current" - "$candidate"
@@ -244,18 +305,7 @@ case "$command" in
                 fi
                 ;;
             trying) rollback "$candidate";;
-            stable)
-                if ! boot_release "$current"; then
-                    test "$current" != legacy || exit 1
-                    if ! stop_release "$(release_dir "$current")/service"; then
-                        report "ERROR could not stop sequence=$current"
-                        exit 1
-                    fi
-                    report "FALLBACK failed=$current previous=$previous"
-                    save_state stable "$previous" legacy - "$floor"
-                    boot_release "$current"
-                fi
-                ;;
+            stable) boot_current;;
         esac
         ;;
     stop)
@@ -271,5 +321,5 @@ case "$command" in
         fi
         rm -rf -- "$(release_dir "$old")"
         ;;
-    *) echo "Usage: $0 status|prepare KIB|apply|cancel|start|stop|discard SEQUENCE" >&2; exit 2;;
+    *) echo "Usage: $0 status|prepare KIB|begin|apply|cancel|start|stop|discard SEQUENCE" >&2; exit 2;;
 esac

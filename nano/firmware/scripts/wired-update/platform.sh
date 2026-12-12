@@ -121,12 +121,16 @@ legacy_ready() {
     ' /proc/asound/card0/pcm0c/sub0/status
 }
 
+capture_closed() {
+    test "$(cat /proc/asound/card0/pcm0c/sub0/hw_params)" = closed
+}
+
 stop_release() {
     local service=$1 waited=0
     if release_alive "$service"; then
         start-stop-daemon -K -p "$pid" -x "$service" || true
         while release_alive "$service"; do
-            test "$waited" -lt 25 || return 1
+            test "$waited" -lt 45 || return 1
             sleep 1
             waited=$((waited + 1))
         done
@@ -136,7 +140,7 @@ stop_release() {
 start_release() {
     local service=$1 model=$2 overlay=$3 panel=$4
     test -d "$field/state" && test -s "$field/ble-address" || return 1
-    test "$(cat /proc/asound/card0/pcm0c/sub0/hw_params)" = closed || return 1
+    capture_closed || return 1
     local prealloc=/proc/asound/card0/pcm0c/sub0/prealloc prealloc_kib
     if read -r prealloc_kib < "$prealloc" && test "$prealloc_kib" -lt 64; then
         printf '%s\n' 64 > "$prealloc" || echo 'Could not raise ALSA preallocation' >&2
