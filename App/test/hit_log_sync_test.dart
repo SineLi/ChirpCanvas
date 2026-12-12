@@ -1,5 +1,7 @@
 import 'dart:io';
+import 'dart:typed_data';
 
+import 'package:chirpcanvas/bird_catalog.dart';
 import 'package:chirpcanvas/hit_log_block.dart';
 import 'package:chirpcanvas/hit_log_projection.dart';
 import 'package:chirpcanvas/hit_log_protocol.dart';
@@ -449,6 +451,48 @@ void main() {
         ).forSpecies(hits.bird).map((event) => event.hitCount),
         List.filled(16, 3),
       );
+    },
+  );
+
+  test(
+    'projection uses the current catalog and coalesces parrotbill slots',
+    () {
+      final header = _block(1).bytes.sublist(0, 26);
+      // Slot 52 is now the magpie. The parrotbill is present in both slots in
+      // the first window and alternates slots in the next two windows.
+      const windows = [
+        0,
+        3,
+        52,
+        191,
+        205,
+        0xb8,
+        0x17,
+        2,
+        52,
+        191,
+        0xf0,
+        0x2e,
+        2,
+        52,
+        205,
+      ];
+      final log = StoredHitLog(
+        generation: _generation,
+        blocks: [
+          StoredHitLogBlock(
+            _generation,
+            HitLogBlock.decode(Uint8List.fromList([...header, ...windows])),
+          ),
+        ],
+      );
+      final events = projectHitLog(log);
+      expect(
+        events.firstBySpecies.keys.map((bird) => bird.label),
+        unorderedEquals(['喜鹊', '棕头鸦雀']),
+      );
+      expect(events.forSpecies(deploymentSpecies[52]).single.hitCount, 3);
+      expect(events.forSpecies(deploymentSpecies[191]).single.hitCount, 3);
     },
   );
 }

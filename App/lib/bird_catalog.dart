@@ -3,6 +3,13 @@ import 'package:flutter/material.dart';
 part 'deployment_species.g.dart';
 part 'bird_portraits.g.dart';
 part 'bird_presentations.g.dart';
+part 'bird_species_replacements.dart';
+
+/// Map the current model's raw output slots to species for display.
+final deploymentSpecies = List<BirdSpecies>.unmodifiable([
+  for (final (index, bird) in _firmwareSpecies.indexed)
+    _speciesReplacements[index] ?? bird,
+]);
 
 /// A stable species identity from the frame's deployment catalog.
 class BirdSpecies {
@@ -11,12 +18,24 @@ class BirdSpecies {
     this.label,
     this.scientificName,
     this.englishName,
+  ) : _portraitOverride = null,
+      _presentationOverride = null;
+
+  const BirdSpecies._withAssets(
+    this.deploymentIndex,
+    this.label,
+    this.scientificName,
+    this.englishName,
+    this._portraitOverride,
+    this._presentationOverride,
   );
 
   final int deploymentIndex;
   final String label;
   final String scientificName;
   final String englishName;
+  final BirdPortrait? _portraitOverride;
+  final _BirdPresentation? _presentationOverride;
 
   @override
   bool operator ==(Object other) =>
@@ -27,9 +46,11 @@ class BirdSpecies {
 }
 
 extension BirdPresentation on BirdSpecies {
-  _BirdPresentation? get _presentation => _presentations[deploymentIndex];
+  _BirdPresentation? get _presentation =>
+      _presentationOverride ?? _presentations[deploymentIndex];
 
-  BirdPortrait? get portrait => _bundledBirdPortraits[deploymentIndex];
+  BirdPortrait? get portrait =>
+      _portraitOverride ?? _bundledBirdPortraits[deploymentIndex];
   List<BirdPhoto> get photos => _presentation?.photos ?? const [];
   Color? get tint => _presentation?.tint;
 
