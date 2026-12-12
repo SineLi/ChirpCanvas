@@ -12,6 +12,7 @@ constexpr std::size_t kMaxSceneBirds = 3 * kMaxPerSize;
 using SpeciesId = std::uint16_t;
 using MonotonicMs = std::uint64_t;
 enum class SizeClass : std::uint8_t { Small, Medium, Large };
+constexpr std::array<std::uint8_t, 3> kBirdGridCapacity{5, 4, 3};
 
 struct AssetInfo {
     bool available = false;

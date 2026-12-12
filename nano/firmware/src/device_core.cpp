@@ -30,6 +30,9 @@ void DeviceCore::boot(MonotonicMs now, const std::array<AssetInfo, kSpeciesCount
     time_.restore(rtc.utc, rtc.validity == TimeValidity::Valid);
     clock_text_ = fuzzy_clock(0, 0, false);
     background_ = DayPeriod::Night;
+    sky_ = PanelSky::Night;
+    last_bird_rotation_day_ = {};
+    pending_bird_rotation_.reset();
     displayed_selection_ = Selection{};
     booted_ = true;
     // Prepare the first view, then let tick send it to the display adapter.
@@ -102,7 +105,7 @@ ObserveStatus DeviceCore::tracker_observe(const SpeciesId* confirmed, std::size_
 }
 
 Selection DeviceCore::tracker_select(MonotonicMs now) {
-    return tracker_.select(now, assets_, {5, 4, 3}, &displayed_selection_);
+    return tracker_.select(now, assets_, kBirdGridCapacity, &displayed_selection_);
 }
 
 const ViewRevision& DeviceCore::compute_desired(MonotonicMs now) {
@@ -135,24 +138,45 @@ const ViewRevision& DeviceCore::compute_desired(MonotonicMs now) {
         } else {
             sun_ = SunTimes{};  // unset or cleared: hide sunrise/sunset (LOC-02)
         }
-        const auto period = day_period(sun_, minute);
-        if (period != background_) {
-            ++desired_.background;
-            background_ = period;
-        }
+        background_ = day_period(sun_, minute, kPanelTwilightMinutes);
     } else if (last_clock_validity_ != TimeValidity::Unconfirmed) {
         ++desired_.clock;
         clock_text_ = fuzzy_clock(0, 0, false);
         civil_ = {};
+    }
+    const auto sky = panel_sky(valid, civil_.minute_of_day, sun_);
+    if (sky != sky_) {
+        ++desired_.background;
+        sky_ = sky;
     }
     last_clock_validity_ = valid ? TimeValidity::Valid : TimeValidity::Unconfirmed;
 
     const auto selection = tracker_select(now);
     if (!same_scene(selection, scene_content_)) {
         ++desired_.scene;
-        scene_content_ = selection;
     }
+    scene_content_ = selection;
     return desired_;
+}
+
+std::optional<DeviceCore::BirdRotation> DeviceCore::due_bird_rotation() const {
+    if (!clock_text_.valid) return std::nullopt;
+    constexpr int kNightRotation = 4 * 60;
+    constexpr int kDayRotation = 13 * 60;
+    constexpr int kRotationWindow = 15;
+    const int minute = civil_.minute_of_day;
+    const bool day = sky_ == PanelSky::Day && minute >= kDayRotation && minute < kDayRotation + kRotationWindow;
+    const bool night = sky_ == PanelSky::Night && minute >= kNightRotation && minute < kNightRotation + kRotationWindow;
+    if (!day && !night) return std::nullopt;
+    const std::size_t slot = day ? 1 : 0;
+    const auto local_day = from_civil(civil_.year, civil_.month, civil_.day, 0, 0);
+    if (last_bird_rotation_day_[slot] == local_day) return std::nullopt;
+    std::array<std::size_t, kBirdGridCapacity.size()> occupied{};
+    for (std::size_t i = 0; i < displayed_selection_.count; ++i) {
+        const auto size = static_cast<std::size_t>(displayed_selection_.birds[i].size);
+        if (++occupied[size] == kBirdGridCapacity[size]) return BirdRotation{slot, local_day};
+    }
+    return std::nullopt;
 }
 
 std::optional<RefreshRequest> DeviceCore::tick(MonotonicMs now) {
@@ -162,17 +186,24 @@ std::optional<RefreshRequest> DeviceCore::tick(MonotonicMs now) {
         if (recognition_state() == RecognitionState::Running) hit_log_->close_due_block(now);
         else hit_log_->seal();
     }
-    const auto request = refresh_.next(now, compute_desired(now));
+    compute_desired(now);
+    const auto rotation = due_bird_rotation();
+    const auto request = refresh_.next(now, desired_, rotation.has_value());
     if (request) {
+        pending_bird_rotation_ = (request->reasons & BirdRotationDue) ? rotation : std::nullopt;
         pending_selection_ = scene_content_;
         in_flight_is_scene_ = request->purpose == RefreshPurpose::Scene;
     }
     return request;
 }
 
-bool DeviceCore::refresh_complete(MonotonicMs now, bool success) {
+bool DeviceCore::refresh_complete(MonotonicMs now, bool success, const Selection* shown) {
     if (!refresh_.complete(now, success)) return false;
-    if (success && in_flight_is_scene_) displayed_selection_ = pending_selection_;
+    if (success && (shown || in_flight_is_scene_)) displayed_selection_ = shown ? *shown : pending_selection_;
+    if (success && pending_bird_rotation_) {
+        last_bird_rotation_day_[pending_bird_rotation_->slot] = pending_bird_rotation_->local_day;
+    }
+    pending_bird_rotation_.reset();
     in_flight_is_scene_ = false;
     return true;
 }

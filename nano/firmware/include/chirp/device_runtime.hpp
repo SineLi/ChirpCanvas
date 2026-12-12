@@ -42,11 +42,12 @@ public:
     bool stop();
 
     std::optional<RefreshRequest> poll(MonotonicMs now);
-    bool refresh_complete(MonotonicMs now, bool success);
+    bool refresh_complete(MonotonicMs now, bool success, const Selection* shown = nullptr);
     Message handle(MonotonicMs now, const Message& request);
     void set_owner(const OwnerId& owner) { session_.set_owner(owner); }
     void disconnect() { session_.clear_owner(); }
     void feed_reset_button(MonotonicMs now, bool pressed);
+    bool reset_display_active() const { return !reset_.accepts_new_bindings(); }
 
     // Feed contiguous Q23 PCM after poll() has reached end_ms. The timestamp
     // describes the trailing edge of the final sample, never the delivery time.

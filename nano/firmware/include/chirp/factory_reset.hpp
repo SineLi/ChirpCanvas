@@ -4,6 +4,8 @@
 #include "chirp/detection_log.hpp"
 
 #include <cstdint>
+#include <string>
+#include <string_view>
 
 namespace chirp {
 class DeviceCore;
@@ -26,16 +28,16 @@ enum class ResetStage : std::uint8_t {
     JournalUnavailable,  // runtime only, never written as a persisted stage
 };
 
-// Configurable draft: the long-press threshold and debounce are 待确认.
+// Board defaults: hold RST for ten seconds after the button is debounced.
 struct FactoryResetConfig {
-    std::uint32_t long_press_ms = 10000;  // draft threshold, pending product decision
+    std::uint32_t long_press_ms = 10000;
     std::uint32_t debounce_ms = 50;
 };
 
 class FactoryResetService {
 public:
     FactoryResetService(ConfigStore& store, DeviceCore& core, BindingService& binding,
-                        const FactoryResetConfig& config = {});
+                        const FactoryResetConfig& config = {}, std::string_view boot_id = {});
 
     // Button input from the GPIO poller: `pressed` is the raw active level
     // (GPIO3_A1 low on the first board). Tracks debounce and the long-press
@@ -50,9 +52,8 @@ public:
 
     bool reset_pending() const { return stage_ != ResetStage::Idle && stage_ != ResetStage::Done; }
     ResetStage stage() const { return stage_; }
-    // True only when no reset is pending; the binding service must refuse
-    // new pairs while cleanup is incomplete (RST-02).
-    bool accepts_new_bindings() const { return !reset_pending(); }
+    bool awaiting_power_cycle() const { return stage_ == ResetStage::Done && reset_this_boot_; }
+    bool accepts_new_bindings() const { return !reset_pending() && !awaiting_power_cycle(); }
 
 private:
     void load_stage();
@@ -64,6 +65,8 @@ private:
     BindingService& binding_;
     FactoryResetConfig config_{};
     HitLogRecorder* hit_log_;
+    const std::string boot_id_;
+    bool reset_this_boot_ = false;
     ResetStage stage_ = ResetStage::Idle;
     bool intent_saved_ = false;
     bool press_reported_ = false;

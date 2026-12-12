@@ -185,6 +185,39 @@ void device_core_orchestration() {
     fresh.set_inference_ready(false);
     CHECK(fresh.recognition_state() == chirp::RecognitionState::Unavailable);
 }
+void scheduled_bird_rotation(int hour, bool full_grid) {
+    chirp::MemoryConfigStore store;
+    chirp::MemoryEventStorage events;
+    chirp::DeviceCore core(store, events);
+    const auto six_minutes_before = chirp::from_civil(2026, 12, 1, hour * 60 - 6, 8 * 3600);
+    core.boot(0, {}, {six_minutes_before, chirp::TimeValidity::Valid});
+    CHECK(core.tick(0).has_value());
+    chirp::Selection shown;
+    shown.count = full_grid ? 3 : 2;
+    for (std::size_t i = 0; i < shown.count; ++i) {
+        shown.birds[i] = {static_cast<chirp::SpeciesId>(i), chirp::SizeClass::Large};
+    }
+    CHECK(core.refresh_complete(0, true, &shown));
+    CHECK(!core.tick(240000).has_value());
+    const auto update = core.tick(360000);
+    CHECK(update && (update->reasons & chirp::ClockChanged));
+    CHECK(!(update->reasons & chirp::BackgroundChanged));
+    const bool scheduled = full_grid && (hour == 4 || hour == 13);
+    CHECK(bool(update->reasons & chirp::BirdRotationDue) == scheduled);
+    if (!scheduled) {
+        CHECK(update->purpose == chirp::RefreshPurpose::ClockRegion);
+        CHECK(core.refresh_complete(360000, true, &shown));
+        return;
+    }
+    CHECK(update->purpose == chirp::RefreshPurpose::Scene);
+    CHECK(core.refresh_complete(360000, false));
+    const auto retry = core.tick(365000);
+    CHECK(retry && (retry->reasons & chirp::Recovery) && (retry->reasons & chirp::BirdRotationDue));
+    CHECK(core.refresh_complete(365000, true, &shown));
+    const auto next_text = core.tick(720000);
+    CHECK(next_text && next_text->purpose == chirp::RefreshPurpose::ClockRegion);
+}
+
 void offline_clock_crosses_midnight() {
     chirp::MemoryConfigStore store;
     chirp::MemoryEventStorage events;
@@ -211,6 +244,10 @@ void offline_clock_crosses_midnight() {
 int main() {
     asset_pack_module();
     device_core_orchestration();
+    scheduled_bird_rotation(4, true);
+    scheduled_bird_rotation(13, true);
+    scheduled_bird_rotation(13, false);
+    scheduled_bird_rotation(14, true);
     offline_clock_crosses_midnight();
     std::cout << "Integration checks passed: " << checks << '\n';
     return 0;

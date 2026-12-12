@@ -10,7 +10,6 @@
 namespace chirp {
 namespace {
 constexpr std::uint16_t kProtocolVersionDraft = 1;
-constexpr std::uint16_t kCatalogVersion = 1;
 constexpr std::uint32_t kCapabilityLogPaging = 1u << 0;
 constexpr std::uint32_t kCapabilityTimezoneDraft = 1u << 1;
 }  // namespace
@@ -58,10 +57,10 @@ Message DeviceSession::handle(const Message& request) {
         }
         case MsgType::GetDeviceInfo: {
             DeviceInfoBody info{};
-            std::strncpy(info.device_name, device_name_, kDeviceNameBytes - 1);
+            std::strncpy(info.device_name, device_name_, kDeviceNameBytes);
             std::strncpy(info.firmware_version, firmware_version_, kFirmwareVersionBytes - 1);
             info.protocol_version = kProtocolVersionDraft;
-            info.catalog_version = kCatalogVersion;
+            info.catalog_version = core_.hit_log_format().catalog_version;
             info.capabilities = kCapabilityLogPaging | kCapabilityTimezoneDraft;
 #ifdef CHIRP_HAS_HIT_LOG_SQLITE
             if (core_.hit_log()) {
@@ -74,7 +73,7 @@ Message DeviceSession::handle(const Message& request) {
         }
         case MsgType::GetStatus: {
             StatusBody status;
-            const auto recognition = reset_.reset_pending() ? RecognitionState::Unavailable
+            const auto recognition = !reset_.accepts_new_bindings() ? RecognitionState::Unavailable
                                                             : core_.recognition_state();
             status.recognition_state = static_cast<std::uint8_t>(recognition);
             status.time_valid = core_.time().validity() == TimeValidity::Valid ? 1 : 0;

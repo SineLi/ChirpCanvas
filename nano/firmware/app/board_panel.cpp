@@ -256,13 +256,15 @@ void BoardPanel::submit(const PanelSnapshot& view, bool recovery) {
     available_.notify_one();
 }
 
-std::optional<bool> BoardPanel::collect() {
+std::optional<bool> BoardPanel::collect(Selection* birds) {
     std::lock_guard<std::mutex> lock(mutex_);
+    if (birds && result_.value_or(false)) *birds = displayed_birds_;
     return std::exchange(result_, std::nullopt);
 }
 
 void BoardPanel::run() {
     std::optional<PanelFrame> displayed;
+    bool needs_recovery = false;
     while (true) {
         PanelSnapshot view;
         bool recovery = false;
@@ -275,14 +277,15 @@ void BoardPanel::run() {
             recovery = recovery_;
         }
         const auto start = steady_clock::now();
-        PanelFrame frame(assets_, view, address_, displayed ? &*displayed : nullptr);
-        const bool full = recovery || frame.full();
+        const auto seed = static_cast<std::uint32_t>(start.time_since_epoch().count());
+        PanelFrame frame(assets_, view, address_, displayed ? &*displayed : nullptr, recovery || needs_recovery, seed);
+        const bool full = frame.full();
         bool changed = true;
         bool ok = frame.valid() && (full || compare(assets_, frame, *displayed, changed));
         if (ok && changed) {
-            std::printf("PANEL start %s bound=%d valid_time=%d sky=%u birds=%zu\n",
+            std::printf("PANEL start %s bound=%d valid_time=%d sky=%u birds=%zu power_prompt=%d\n",
                         full ? "full" : "partial", view.bound, view.clock.valid,
-                        static_cast<unsigned>(view.sky), view.birds.count);
+                        static_cast<unsigned>(view.sky), frame.birds().count, view.show_power_prompt);
             PanelBus bus;
             ok = bus.open_device() && bus.refresh(assets_, frame, displayed ? &*displayed : nullptr, full);
             if (!ok) bus.recover();
@@ -291,9 +294,10 @@ void BoardPanel::run() {
                     changed ? (full ? "full" : "partial") : "unchanged", ok,
                     static_cast<long long>(duration_cast<milliseconds>(steady_clock::now() - start).count()));
         if (ok) displayed = frame;
-        else displayed.reset();
+        needs_recovery = !ok;
         {
             std::lock_guard<std::mutex> lock(mutex_);
+            if (ok) displayed_birds_ = frame.birds();
             result_ = ok;
         }
     }

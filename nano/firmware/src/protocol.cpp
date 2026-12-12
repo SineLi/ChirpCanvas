@@ -100,6 +100,7 @@ bool decode_device_info(const std::uint8_t* body, std::size_t size, DeviceInfoBo
     if (size != kDeviceNameBytes + kFirmwareVersionBytes + 8) return false;
     Reader reader{body, size};
     reader.blob(info.device_name, kDeviceNameBytes);
+    info.device_name[kDeviceNameBytes] = '\0';
     reader.blob(info.firmware_version, kFirmwareVersionBytes);
     info.protocol_version = reader.u16();
     info.catalog_version = reader.u16();

@@ -48,7 +48,7 @@ enum class MsgStatus : std::uint8_t {
 };
 
 struct DeviceInfoBody {
-    char device_name[kDeviceNameBytes]{};  // draft: read-back only; rename 待确认
+    char device_name[kDeviceNameBytes + 1]{};  // 16 wire bytes plus a local terminator
     char firmware_version[kFirmwareVersionBytes]{};
     std::uint16_t protocol_version = 1;    // draft schema version
     std::uint16_t catalog_version = 1;

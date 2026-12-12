@@ -83,7 +83,11 @@ start() {
         if [ -d "$base/$version" ]; then display_dir=$base/$version; fi
     done
     if [ -d "$display_dir" ]; then
-        set -- "$@" --panel-assets "$display_dir" --ble-address "$(cat "$base/ble-address")"
+        test -s "$base/ble-address"
+        set -- "$@" --panel-assets "$display_dir"
+    fi
+    if [ -s "$base/ble-address" ]; then
+        set -- "$@" --ble-address "$(cat "$base/ble-address")"
     fi
 
     # 200 ms of stereo S24_LE at 32 kHz needs 51,200 DMA bytes (32-bit slots).

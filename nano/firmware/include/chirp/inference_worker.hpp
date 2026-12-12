@@ -47,6 +47,7 @@ const char* inference_error_text(InferenceError error) noexcept;
 // Local artifact paths. Binaries never live in Git; hosts without them keep
 // using the mock adapter. Boot-time validation reads size, optionally hash.
 struct InferenceArtifacts {
+    std::string field_overlay_path;        // Optional verified field-trial pages.
     std::string model_path;                 // empty = skip file checks (host tests)
     std::uint64_t model_bytes = 33010756;   // frozen model size
     bool verify_model_hash = false;         // boot-time SHA-256 over the file
@@ -58,6 +59,7 @@ InferenceError validate_artifacts(const InferenceArtifacts& artifacts) noexcept;
 
 struct InferenceWindowResult {
     std::uint64_t sequence = 0;
+    std::uint64_t audio_epoch = 0;  // Assigned by DeviceRuntime before policy evaluation.
     MonotonicMs submitted_ms = 0;    // caller-supplied monotonic stamp
     std::uint32_t duration_ms = 0;   // adapter-measured execution time
     std::array<std::int8_t, kModelOutputs> logits{};   // raw INT8 codes

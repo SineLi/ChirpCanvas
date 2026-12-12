@@ -10,6 +10,8 @@
 #include "rknn_api.h"
 
 #include <chirp/rknn_layout.hpp>
+#include <chirp/sha256.hpp>
+#include <fstream>
 
 #include <algorithm>
 #include <array>
@@ -101,11 +103,44 @@ private:
         // The archived runner maps the file instead of copying 31 MiB into RAM.
         // Keep it mapped until the RKNN context is destroyed.
         const auto bytes = static_cast<std::size_t>(artifacts.model_bytes);
-        void* mapped = mmap(nullptr, bytes, PROT_READ, MAP_PRIVATE, fd, 0);
+        const bool overlay = !artifacts.field_overlay_path.empty();
+        void* mapped = mmap(nullptr, bytes, PROT_READ | (overlay ? PROT_WRITE : 0), MAP_PRIVATE, fd, 0);
         close(fd);
         if (mapped == MAP_FAILED) return false;
+        if (overlay && !apply_field_overlay(mapped, bytes, artifacts.field_overlay_path)) {
+            munmap(mapped, bytes);
+            return false;
+        }
         model_ = mapped;
         model_bytes_ = bytes;
+        return true;
+    }
+
+    static bool apply_field_overlay(void* mapped, std::size_t bytes, const std::string& path) {
+        constexpr std::size_t kPage = 4096;
+        constexpr unsigned kPages = 196;
+        constexpr char kExpected[] = "8185333743ef3ea27c3e6d518e35ea40d7e395027c35bfc2fc5ee92f41df9b06";
+        std::ifstream input(path, std::ios::binary);
+        std::array<std::uint8_t, 4> address{};
+        std::size_t prev = 0;
+        if (bytes < kPage) return false;
+        for (unsigned i = 0; i < kPages; ++i) {
+            if (!input.read(reinterpret_cast<char*>(address.data()), address.size())) return false;
+            const std::size_t offset = address[0] | (static_cast<std::uint32_t>(address[1]) << 8) |
+                (static_cast<std::uint32_t>(address[2]) << 16) | (static_cast<std::uint32_t>(address[3]) << 24);
+            if (offset % kPage || offset > bytes - kPage || (i && offset <= prev)) return false;
+            if (!input.read(static_cast<char*>(mapped) + offset, kPage)) return false;
+            prev = offset;
+        }
+        if (input.peek() != std::char_traits<char>::eof()) return false;
+        std::array<std::uint8_t, 32> digest{};
+        char hex[65];
+        Sha256 hash;
+        hash.update(mapped, bytes);
+        hash.finish(digest);
+        hex_digest(digest, hex);
+        if (std::strcmp(hex, kExpected) || mprotect(mapped, bytes, PROT_READ) != 0) return false;
+        std::printf("FIELD OVERLAY verified effective_sha256=%s pages=%u\n", hex, kPages);
         return true;
     }
 

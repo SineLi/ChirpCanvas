@@ -61,13 +61,14 @@ public:
     std::optional<RefreshRequest> tick(MonotonicMs now);
     // Forwards to the scheduler; on a successful Scene refresh the displayed
     // selection is committed so later ticks compare against what is shown.
-    bool refresh_complete(MonotonicMs now, bool success);
+    bool refresh_complete(MonotonicMs now, bool success, const Selection* shown = nullptr);
     void clear_recent_detections() noexcept;
 
     // --- views for the display adapter ---
     ClockText clock_text() const { return clock_text_; }
     CivilTime local_civil_time() const { return civil_; }
     DayPeriod background_period() const { return background_; }
+    PanelSky background_sky() const { return sky_; }
     SunTimes today_sun() const { return sun_; }
     Selection displayed_scene() const { return displayed_selection_; }
     Selection pending_scene() const { return pending_selection_; }
@@ -110,6 +111,14 @@ private:
     CivilTime civil_{};
     SunTimes sun_{};
     DayPeriod background_ = DayPeriod::Night;
+    PanelSky sky_ = PanelSky::Night;
+    struct BirdRotation {
+        std::size_t slot;
+        UtcSeconds local_day;
+    };
+    std::array<std::optional<UtcSeconds>, 2> last_bird_rotation_day_{};
+    std::optional<BirdRotation> pending_bird_rotation_;
+    std::optional<BirdRotation> due_bird_rotation() const;
     Selection displayed_selection_{};
     Selection pending_selection_{};
     std::uint16_t last_clock_minute_ = 0xFFFF;

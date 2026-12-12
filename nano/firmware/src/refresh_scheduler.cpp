@@ -1,7 +1,7 @@
 #include "chirp/refresh_scheduler.hpp"
 
 namespace chirp {
-std::optional<RefreshRequest> RefreshScheduler::next(MonotonicMs now, ViewRevision desired) noexcept {
+std::optional<RefreshRequest> RefreshScheduler::next(MonotonicMs now, ViewRevision desired, bool rotate_birds) noexcept {
     if (now < last_time_ms_) return std::nullopt;
     last_time_ms_ = now;
     if (busy_ || (retry_ && now - failed_ms_ < kRetryDelayMs)) return std::nullopt;
@@ -16,6 +16,9 @@ std::optional<RefreshRequest> RefreshScheduler::next(MonotonicMs now, ViewRevisi
         if (desired.display != displayed_.display) request.reasons |= DisplayChanged;
     }
     if (request.reasons == 0) return std::nullopt;
+    if (rotate_birds && displayed_valid_ && desired.clock != displayed_.clock) {
+        request.reasons |= BirdRotationDue;
+    }
     request.purpose = request.reasons == ClockChanged ? RefreshPurpose::ClockRegion : RefreshPurpose::Scene;
     in_flight_ = request;
     busy_ = true;

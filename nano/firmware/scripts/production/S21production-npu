@@ -1,0 +1,13 @@
+#!/bin/sh
+set -eu
+test "$1" = start || exit 0
+
+test "$(uname -r)" = 5.10.160
+test "$(awk '/^CmaTotal:/ { print $2 }' /proc/meminfo)" = 36864
+if test -r /oem/usr/ko/rga3.ko && ! test -d /sys/module/rga3; then
+    insmod /oem/usr/ko/rga3.ko
+fi
+if ! test -r /sys/module/rknpu/version; then
+    insmod /lib/modules/5.10.160/extra/rknpu.ko
+fi
+test "$(cat /sys/module/rknpu/version)" = 0.9.8

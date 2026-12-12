@@ -7,6 +7,7 @@
 #include "board_capture.hpp"
 #include "board_panel.hpp"
 #include "board_rtc.hpp"
+#include "field_rolling.hpp"
 #include "species_catalog.hpp"
 #endif
 
@@ -14,7 +15,7 @@
 #include <array>
 #include <cerrno>
 #include <chrono>
-#include <cmath>
+#include <cctype>
 #include <csignal>
 #include <cstdio>
 #include <cstdlib>
@@ -43,16 +44,22 @@ constexpr unsigned kLinkLine = 2;  // GPIO1_A2, low when E104 connects.
 constexpr std::size_t kCodeLength = 6;
 constexpr std::uint16_t kFixtureRulesVersion = UINT16_MAX;
 #if defined(CHIRP_RV1103_RESIDENT)
-constexpr char kVersion[] = "panel-d7";
-constexpr std::uint16_t kResidentRulesVersion = 1;
+#ifndef CHIRP_RESIDENT_VERSION
+#define CHIRP_RESIDENT_VERSION "w121201"
+#endif
+constexpr char kVersion[] = CHIRP_RESIDENT_VERSION;
+constexpr unsigned kFieldModelVersion = 2;
+constexpr char kFieldModelSha[] =
+    "8185333743ef3ea27c3e6d518e35ea40d7e395027c35bfc2fc5ee92f41df9b06";
 
 struct ResidentOptions {
     bool fixture = false;
     std::string panel_assets;
     std::string ble_address;
     std::string nand_log;
-    double threshold_logit = 0;
-    int threshold_q = kOutputZeroPoint;
+    std::string field_log;
+    std::string field_overlay;
+    std::string update_health{};
 };
 
 bool valid_ble_address(std::string_view address) {
@@ -79,17 +86,18 @@ bool read_options(int argc, char** argv, ResidentOptions& options) {
             options.ble_address = value;
         } else if (option == "--nand-log") {
             options.nand_log = value;
-        } else if (option == "--threshold-logit") {
-            char* end = nullptr;
-            options.threshold_logit = std::strtod(value, &end);
-            const auto q = kOutputZeroPoint + std::ceil(options.threshold_logit / kOutputScale);
-            if (end == value || *end || !std::isfinite(q) || q < INT8_MIN || q > INT8_MAX) return false;
-            options.threshold_q = static_cast<int>(q);
+        } else if (option == "--field-log") {
+            options.field_log = value;
+        } else if (option == "--field-overlay") {
+            options.field_overlay = value;
+        } else if (option == "--update-health") {
+            options.update_health = value;
         } else {
             return false;
         }
     }
-    return options.panel_assets.empty() ? options.ble_address.empty() : valid_ble_address(options.ble_address);
+    if (!options.ble_address.empty()) return valid_ble_address(options.ble_address);
+    return options.panel_assets.empty();
 }
 #else
 constexpr char kVersion[] = "ble-d1";
@@ -248,6 +256,66 @@ bool clear_link_events(int fd, bool& disconnected) {
     }
 }
 
+#if defined(CHIRP_RV1103_RESIDENT)
+std::string device_name_for(std::string_view address) {
+    std::string name = "ChirpCanvas";
+    if (address.empty()) return name;
+    name += '-';
+    for (const auto c : address.substr(12)) {
+        if (c != ':') name += static_cast<char>(std::toupper(static_cast<unsigned char>(c)));
+    }
+    return name;
+}
+
+std::string e104_command(int uart, int link, std::string_view command) {
+    bool connected = false;
+    if (!read_active_low(link, connected) || connected || tcflush(uart, TCIFLUSH) != 0) return {};
+    if (write(uart, command.data(), command.size()) != static_cast<ssize_t>(command.size())) return {};
+
+    // Configuration replies can contain raw bytes and need not end in CRLF.
+    const auto deadline = steady_clock::now() + milliseconds(150);
+    std::string reply;
+    while (steady_clock::now() < deadline && reply.size() < 80) {
+        if (!read_active_low(link, connected) || connected) return {};
+        pollfd readable{uart, POLLIN, 0};
+        const int ready = poll(&readable, 1, reply.empty() ? 20 : 12);
+        if (ready == 0 && !reply.empty()) break;
+        if (ready < 0 || (ready > 0 && !(readable.revents & POLLIN))) break;
+        if (ready == 0) continue;
+        std::array<char, 32> data{};
+        const auto count = read(uart, data.data(), data.size());
+        if (count > 0) reply.append(data.data(), static_cast<std::size_t>(count));
+    }
+    return reply;
+}
+
+bool configure_broadcast_name(int uart, int link, std::string_view address, std::string_view name) {
+    const auto mac = e104_command(uart, link, "AT+MAC?");
+    const auto payload = mac.find("+OK=");
+    if (payload == mac.npos || mac.size() - payload - 4 < 6) return false;
+    const auto* bytes = reinterpret_cast<const unsigned char*>(mac.data() + payload + 4);
+    // E104 sends the least significant MAC byte first over UART.
+    char actual[18]{};
+    std::snprintf(actual, sizeof(actual), "%02X:%02X:%02X:%02X:%02X:%02X",
+                  unsigned(bytes[5]), unsigned(bytes[4]), unsigned(bytes[3]),
+                  unsigned(bytes[2]), unsigned(bytes[1]), unsigned(bytes[0]));
+    if (!std::equal(address.begin(), address.end(), actual, [](char a, char b) {
+        return std::toupper(static_cast<unsigned char>(a)) == b;
+    })) return false;
+
+    const auto matches = [name](std::string_view reply) {
+        const auto start = reply.find("+OK=");
+        if (start == reply.npos) return false;
+        auto value = reply.substr(start + 4);
+        const auto end = value.find_first_of("\r\n");
+        return value.substr(0, end) == name;
+    };
+    if (matches(e104_command(uart, link, "AT+NAME?"))) return true;
+    const auto result = e104_command(uart, link, "AT+NAME=" + std::string(name));
+    return result.find("+OK") != result.npos && matches(e104_command(uart, link, "AT+NAME?"));
+}
+#endif
+
 bool send_frame(int uart, std::uint16_t sequence, const Message& message) {
     std::vector<std::uint8_t> bytes;
     std::vector<std::uint8_t> frame;
@@ -286,29 +354,31 @@ struct BoardService {
     BoardCapturePump& capture;
     int reset_fd;
     BoardPanel* panel;
+    std::string_view ble_address;
     MonotonicMs last_pcm = monotonic_ms();
     MonotonicMs next_stats = last_pcm + 30000;
     bool last_pressed = false;
     std::optional<RefreshRequest> refresh_request{};
-    std::optional<PanelSky> requested_sky{};
+    std::string update_health{};
+    unsigned trial_periods = 0;
 
     void refresh(bool bound, std::string_view code) {
         if (!panel) return;
-        const auto clock = core.clock_text();
-        const auto civil = core.local_civil_time();
-        const auto sun = core.today_sun();
-        const auto sky = panel_sky(clock.valid, civil.minute_of_day, sun);
-        if (requested_sky && *requested_sky != sky && !refresh_request) core.request_display_update();
-        requested_sky = sky;
         if (!refresh_request) return;
         PanelSnapshot view;
         view.bound = bound;
+        view.show_power_prompt = runtime.reset_display_active();
+        view.device_name = session.device_name();
         std::copy_n(code.begin(), kCodeLength, view.code.begin());
-        view.sky = sky;
-        view.clock = clock;
-        view.civil = civil;
-        view.sun = sun;
-        view.birds = refresh_request->purpose == RefreshPurpose::Scene ? core.pending_scene() : core.displayed_scene();
+        view.sky = core.background_sky();
+        view.clock = core.clock_text();
+        view.civil = core.local_civil_time();
+        view.sun = core.today_sun();
+        view.birds = core.pending_scene();
+        view.allow_bird_additions = refresh_request->purpose == RefreshPurpose::Scene;
+        view.rotate_full_bird_grids = (refresh_request->reasons & BirdRotationDue) != 0;
+        view.bird_outline_px = 4;
+        view.bird_low_contrast = true;
         panel->submit(view, (refresh_request->reasons & Recovery) != 0);
         refresh_request.reset();
     }
@@ -338,12 +408,6 @@ struct BoardService {
         BoardCapturePump::Status capture_status;
         const auto result = capture.next(period, capture_status);
         const auto now = monotonic_ms();
-        if (panel) {
-            if (const auto done = panel->collect()) runtime.refresh_complete(now, *done);
-            refresh_request = runtime.poll(now);
-        } else if (runtime.poll(now)) {
-            runtime.refresh_complete(now, true);
-        }
         bool pressed = false;
         bool ignored = false;
         if (!clear_link_events(reset_fd, ignored) || !read_active_low(reset_fd, pressed)) return false;
@@ -352,10 +416,29 @@ struct BoardService {
             last_pressed = pressed;
         }
         runtime.feed_reset_button(now, pressed);
-        if (capture_status.gap) runtime.audio_gap();
+        if (panel) {
+            Selection shown;
+            if (const auto done = panel->collect(&shown)) runtime.refresh_complete(now, *done, &shown);
+            refresh_request = runtime.poll(now);
+        } else if (runtime.poll(now)) {
+            runtime.refresh_complete(now, true);
+        }
+        if (capture_status.gap) {
+            runtime.audio_gap();
+            trial_periods = 0;
+        }
         if (result == BoardCapture::Result::Data) {
             runtime.push_audio(period.pcm.data(), period.frames, period.end_ms);
             last_pcm = now;
+            // The NPU self-test ran before capture. Verify a second of real PCM
+            // here, even if the saved recognition schedule is currently paused.
+            if (!update_health.empty() && ++trial_periods == 100) {
+                std::ofstream marker(update_health);
+                marker << "npu=ok live_pcm_periods=" << trial_periods << '\n';
+                marker.close();
+                if (!marker) return false;
+                update_health.clear();
+            }
         } else if (result == BoardCapture::Result::Error || now - last_pcm >= 1000) {
             return false;
         }
@@ -425,21 +508,24 @@ bool serve(int uart, int link, BoardService& service, BindingService& binding,
     FrameParser parser;
     bool connected = false;
     if (!read_active_low(link, connected)) return false;
-    bool was_bound = binding.bound();
+#if defined(CHIRP_RV1103_RESIDENT)
+    bool name_ready = service.ble_address.empty();
+    auto next_name_check = monotonic_ms();
+#endif
     std::printf("READY %s UART4 115200 8N1 link=%s bound=%d\n",
-                kVersion, connected ? "connected" : "advertising", was_bound);
+                kVersion, connected ? "connected" : "advertising", binding.bound());
 
     while (!stopping) {
 #if defined(CHIRP_RV1103_RESIDENT)
         if (!service.tick()) return false;
-        if (was_bound && !binding.bound()) {
-            code = generate_code();
-            if (!write_pairing_code(dir, code)) return false;
-            was_bound = false;
-            service.core.request_display_update();
-            std::puts("FACTORY_RESET complete, device unbound");
-        }
         service.refresh(binding.bound(), code);
+        const auto name_check_time = monotonic_ms();
+        if (!connected && !name_ready && name_check_time >= next_name_check) {
+            name_ready = configure_broadcast_name(uart, link, service.ble_address, service.session.device_name());
+            next_name_check = name_check_time + 5000;
+            std::printf("BLE broadcast name %s: %s\n", name_ready ? "verified" : "not verified",
+                        service.session.device_name());
+        }
         const auto ready = poll(ports, 2, 0);
 #else
         const auto ready = poll(ports, 2, 500);
@@ -483,7 +569,6 @@ bool serve(int uart, int link, BoardService& service, BindingService& binding,
             }
             const auto now = monotonic_ms();
             const auto response = handle_request(now, std::move(request), service, binding, code);
-            if (response.type == MsgType::Bind && response.status == MsgStatus::Ok) was_bound = true;
             if (response.type == MsgType::SyncTime && response.status == MsgStatus::Ok) {
                 std::printf("UTC synced count=%u\n", service.core.time().sync_count());
 #if defined(CHIRP_RV1103_RESIDENT)
@@ -508,10 +593,17 @@ bool serve(int uart, int link, BoardService& service, BindingService& binding,
 
 int main(int argc, char** argv) {
 #if defined(CHIRP_RV1103_RESIDENT)
+    if (argc == 2 && std::string_view(argv[1]) == "--release-info") {
+        std::printf("%s %u %u %u %s\n", kVersion, kFieldModelVersion,
+                    static_cast<unsigned>(FieldRolling::kCatalog), static_cast<unsigned>(FieldRolling::kRules),
+                    kFieldModelSha);
+        return 0;
+    }
     ResidentOptions options;
     if (argc < 3 || !read_options(argc, argv, options)) {
         std::fputs("Usage: chirpcanvas_rv1103_resident PRIVATE_STATE_DIR MODEL [--fixture] "
-                   "[--threshold-logit VALUE] [--panel-assets DIR --ble-address ADDRESS] [--nand-log PATH]\n", stderr);
+                   "[--panel-assets DIR --ble-address ADDRESS] [--nand-log PATH] "
+                   "[--field-overlay PATH] [--update-health PATH] [--field-log PATH]\n", stderr);
         return 2;
     }
     const bool with_fixture = options.fixture;
@@ -554,19 +646,44 @@ int main(int argc, char** argv) {
     auto inference = create_rknn_worker();
     InferenceArtifacts artifacts;
     artifacts.model_path = argv[2];
+    artifacts.verify_model_hash = true;
+    artifacts.field_overlay_path = options.field_overlay;
+    constexpr char kFrozenBaseSha[] = "6eee826456560c5fa6e6fdfb48123b396382634aaf7d9839053eacf6bc90c79e";
+    const char* base_sha = options.field_overlay.empty() ? kFieldModelSha : kFrozenBaseSha;
+    std::copy_n(base_sha, artifacts.model_sha256.size(), artifacts.model_sha256.begin());
     const auto status = inference->init(artifacts);
     if (status != InferenceError::Ok) {
         std::fprintf(stderr, "RKNN: %s\n", inference_error_text(status));
         return 1;
+    }
+    if (!options.update_health.empty()) {
+        const auto silence = std::make_unique<std::int32_t[]>(kPcmWindowSamples);
+        InferenceWindowResult result;
+        if (inference->submit(1, monotonic_ms(), silence.get(), result) != InferenceError::Ok ||
+            result.ready_outputs != kModelOutputs) {
+            std::fputs("UPDATE NPU self-test failed\n", stderr);
+            return 1;
+        }
+        std::printf("UPDATE NPU self-test outputs=%u duration_ms=%u\n",
+                    static_cast<unsigned>(result.ready_outputs), result.duration_ms);
     }
     Fd reset_button(open_gpio_events("gpio3", 1, "chirp-reset-button"));
     if (reset_button.value < 0) {
         std::perror("SW2 GPIO3_A1");
         return 1;
     }
-    const auto rules = options.threshold_q == kOutputZeroPoint ? kResidentRulesVersion :
-        static_cast<std::uint16_t>(256 + options.threshold_q - INT8_MIN);
-    const HitLogFormat format{3000, 3000, 1, 1, rules};
+    FieldRolling policy;
+    std::unique_ptr<FieldLog> field_log;
+    if (!options.field_log.empty()) {
+        field_log = std::make_unique<FieldLog>(options.field_log);
+        if (!field_log->ready()) {
+            std::fputs("FIELD LOG open failed\n", stderr);
+            return 1;
+        }
+    }
+    const HitLogFormat format{3000, 1000, kFieldModelVersion, FieldRolling::kCatalog, FieldRolling::kRules};
+    std::printf("MODEL ready model_sha256=%s catalog=2 rules=%u field_log=%s\n",
+                kFieldModelSha, FieldRolling::kRules, field_log ? "enabled" : "disabled");
     constexpr char kHitDatabase[] = "/hits.db";
 #else
     constexpr HitLogFormat format{};
@@ -582,8 +699,19 @@ int main(int argc, char** argv) {
     MemoryEventStorage summaries;
     DeviceCore core(config, summaries, {}, {}, &recorder, format);
     BindingService binding(config);
-    FactoryResetService reset(config, core, binding);
-    DeviceSession session(binding, core, reset, "ChirpCanvas", kVersion);
+    std::string boot_id;
+#if defined(CHIRP_RV1103_RESIDENT)
+    if (!(std::ifstream("/proc/sys/kernel/random/boot_id") >> boot_id) || boot_id.size() != 36) {
+        std::fputs("Could not read system boot ID\n", stderr);
+        return 1;
+    }
+#endif
+    FactoryResetService reset(config, core, binding, {}, boot_id);
+    std::string device_name = "ChirpCanvas";
+#if defined(CHIRP_RV1103_RESIDENT)
+    device_name = device_name_for(options.ble_address);
+#endif
+    DeviceSession session(binding, core, reset, device_name.c_str(), kVersion);
 #if defined(CHIRP_RV1103_RESIDENT)
     std::array<AssetInfo, kSpeciesCount> assets{};
     for (const auto& species : kSpeciesCatalog) assets[species.id] = species.asset;
@@ -596,19 +724,29 @@ int main(int argc, char** argv) {
             return 1;
         }
     }
+    apply_field_bird_assets(assets, panel && panel->field_bird_catalog());
     auto runtime = std::make_unique<DeviceRuntime>(core, reset, session, *inference,
-        [threshold = options.threshold_q](const auto& result, auto& ids) {
+        [&](const auto& result, auto& ids) {
+            const auto decision = policy.evaluate(result);
+            if (field_log) {
+                const auto utc = core.time().utc_ms_at(result.submitted_ms);
+                field_log->write_window(result, decision, monotonic_ms(), utc.value_or(0));
+            }
             std::size_t count = 0;
-            for (std::size_t index = 0; index < result.logits.size(); ++index) {
-                if (result.logits[index] >= threshold) ids[count++] = static_cast<SpeciesId>(index);
+            for (SpeciesId id = 0; id < kModelOutputs; ++id) {
+                if (decision.emitted[id / 8] & (1u << (id % 8))) ids[count++] = id;
+            }
+            if (result.sequence % 30 == 0 || count != 0) {
+                std::printf("FIELD seq=%llu audio_epoch=%llu alerts=%zu log_errors=%u\n",
+                            static_cast<unsigned long long>(result.sequence),
+                            static_cast<unsigned long long>(result.audio_epoch), count, field_log ? field_log->errors() : 0);
             }
             return count;
         }, panel != nullptr);
     const auto rtc = read_board_rtc();
-    std::printf("BOOT RTC valid=%d utc=%lld threshold_q=%d threshold_logit=%.3f hop_ms=%u rules=%u\n",
+    std::printf("BOOT RTC valid=%d utc=%lld field_base_q=70 high_q=100 hop_ms=%u rules=%u\n",
                 rtc.validity == TimeValidity::Valid, static_cast<long long>(rtc.utc),
-                options.threshold_q, options.threshold_logit, static_cast<unsigned>(format.hop_ms),
-                static_cast<unsigned>(format.rules_version));
+                static_cast<unsigned>(format.hop_ms), static_cast<unsigned>(format.rules_version));
     auto pump = std::make_unique<BoardCapturePump>(capture, !options.nand_log.empty());
     if (!runtime->start(monotonic_ms(), assets, rtc) || !pump->start()) {
         std::perror("Could not start resident capture");
@@ -616,7 +754,8 @@ int main(int argc, char** argv) {
     }
     std::printf("CAPTURE ready format=S24_LE period_frames=%zu buffer_frames=%u queue_periods=%zu\n",
                 BoardCapture::kPeriodFrames, capture.buffer_frames(), BoardCapturePump::kQueuePeriods);
-    BoardService service{core, session, *runtime, *pump, reset_button.value, panel.get()};
+    BoardService service{core, session, *runtime, *pump, reset_button.value, panel.get(), options.ble_address};
+    service.update_health = options.update_health;
 #else
     core.boot(monotonic_ms(), {});
     if (!reset.run_pending_reset(monotonic_ms())) return 1;
