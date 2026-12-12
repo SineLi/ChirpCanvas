@@ -111,6 +111,30 @@ bool check_bird_grid(const PanelAssets& assets, PanelSnapshot view, const std::s
     const PanelFrame filled(assets, view, address, &held);
     return !filled.full() && filled.birds().count == 4 && filled.birds().contains(178);
 }
+
+bool check_field_birds(const PanelAssets& assets, PanelSnapshot view, const std::string& address,
+                      const std::string& directory, const PanelFrame& base) {
+    constexpr std::array<SceneBird, 5> birds{{
+        {52, SizeClass::Medium}, {54, SizeClass::Small}, {186, SizeClass::Medium},
+        {191, SizeClass::Small}, {221, SizeClass::Small},
+    }};
+    std::array<AssetInfo, kSpeciesCount> catalog{};
+    catalog.fill({true, SizeClass::Large});
+    const bool matching_pack = assets.field_bird_catalog();
+    apply_field_bird_assets(catalog, matching_pack);
+    if (catalog[205].available || !catalog[40].available || catalog[40].size != SizeClass::Large) return false;
+    for (const auto& bird : birds) {
+        const auto& asset = catalog[bird.species];
+        if (asset.available != matching_pack || asset.size != bird.size) return false;
+        if (asset.available) view.birds.birds[view.birds.count++] = bird;
+    }
+    // Even a direct render request cannot allocate a blank slot for the alias.
+    if (matching_pack) view.birds.birds[view.birds.count++] = {205, SizeClass::Small};
+    const PanelFrame frame(assets, view, address, &base);
+    if (!frame.valid() || frame.full() || frame.birds().count != (matching_pack ? birds.size() : 0) ||
+        frame.birds().contains(205) || same_rows(assets, base, frame) == matching_pack) return false;
+    return write_rows(assets, frame, (directory + "/field-grid.idx").c_str());
+}
 }  // namespace
 
 int main(int argc, char** argv) {
@@ -156,7 +180,8 @@ int main(int argc, char** argv) {
     if (!zero.full() || zero.birds().count != 0 || latched.full() || !same_rows(assets, zero, latched) ||
         !next_boot.full() || !same_rows(assets, pair, next_boot) ||
         !write_rows(assets, zero, (directory + "/power-prompt.idx").c_str())) return 1;
-    if (!check_bird_grid(assets, view, address, directory, base)) return 1;
+    if (!check_bird_grid(assets, view, address, directory, base) ||
+        !check_field_birds(assets, view, address, directory, base)) return 1;
     view.birds.birds[view.birds.count++] = {0, SizeClass::Large};
     const PanelFrame only_bird(assets, view, address, &base);
     if (only_bird.full() || !write_rows(assets, only_bird, (directory + "/only-bird.idx").c_str(), &base)) return 1;

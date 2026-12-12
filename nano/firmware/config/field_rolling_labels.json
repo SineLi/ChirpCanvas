@@ -685,7 +685,9 @@
       "scientific_name": "Pica serica",
       "common_name_zh": "喜鹊",
       "model_common_name": "Oriental Magpie",
-      "artwork_available": null
+      "artwork_available": true,
+      "size_class": "medium",
+      "artwork_source_relative": "panel_assets/field-portraits/052-pica-serica.webp"
     },
     {
       "deployment_index": 53,
@@ -707,7 +709,9 @@
       "scientific_name": "Aegithalos concinnus",
       "common_name_zh": "红头长尾山雀",
       "model_common_name": "Black-throated Bushtit",
-      "artwork_available": null
+      "artwork_available": true,
+      "size_class": "small",
+      "artwork_source_relative": "panel_assets/field-portraits/054-aegithalos-concinnus.webp"
     },
     {
       "deployment_index": 55,
@@ -2419,7 +2423,9 @@
       "scientific_name": "Copsychus saularis",
       "common_name_zh": "鹊鸲",
       "model_common_name": "Oriental Magpie-Robin",
-      "artwork_available": null
+      "artwork_available": true,
+      "size_class": "medium",
+      "artwork_source_relative": "panel_assets/field-portraits/186-copsychus-saularis.webp"
     },
     {
       "deployment_index": 187,
@@ -2480,7 +2486,9 @@
       "scientific_name": "Sinosuthora webbiana",
       "common_name_zh": "棕头鸦雀",
       "model_common_name": "Sinosuthora webbiana",
-      "artwork_available": null
+      "artwork_available": true,
+      "size_class": "small",
+      "artwork_source_relative": "panel_assets/field-portraits/191-suthora-webbiana.webp"
     },
     {
       "deployment_index": 192,
@@ -2658,7 +2666,7 @@
       "scientific_name": "Suthora webbiana",
       "common_name_zh": "棕头鸦雀",
       "model_common_name": "Vinous-throated Parrotbill",
-      "artwork_available": null
+      "artwork_available": false
     },
     {
       "deployment_index": 206,
@@ -2862,7 +2870,9 @@
       "scientific_name": "Yungipicus canicapillus",
       "common_name_zh": "星头啄木鸟",
       "model_common_name": "Grey-capped Pygmy Woodpecker",
-      "artwork_available": null
+      "artwork_available": true,
+      "size_class": "small",
+      "artwork_source_relative": "panel_assets/field-portraits/221-yungipicus-canicapillus.webp"
     },
     {
       "deployment_index": 222,

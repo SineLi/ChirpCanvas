@@ -54,6 +54,9 @@ struct PanelSprite {
     std::uint16_t height = 0;
 };
 
+// Apply the current model's replacements to the original panel catalog.
+void apply_field_bird_assets(std::array<AssetInfo, kSpeciesCount>& catalog, bool matching_pack);
+
 class PanelAssets {
 public:
     explicit PanelAssets(const std::string& path);
@@ -61,6 +64,7 @@ public:
     PanelAssets(const PanelAssets&) = delete;
     PanelAssets& operator=(const PanelAssets&) = delete;
     bool valid() const { return valid_; }
+    bool field_bird_catalog() const { return field_bird_catalog_; }
     std::string path;
     int backgrounds = -1;
     int power_prompt = -1;
@@ -79,6 +83,7 @@ private:
     std::array<std::uint8_t, kPanelSkyCount * 2 * 64> light_{};
     unsigned glyph_count_ = 0;
     bool valid_ = false;
+    bool field_bird_catalog_ = false;
 };
 
 class PanelFrame {

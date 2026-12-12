@@ -12,6 +12,7 @@ public:
     BoardPanel(const std::string& assets, std::string address);
     ~BoardPanel();
     bool ready() const { return worker_.joinable(); }
+    bool field_bird_catalog() const { return assets_.field_bird_catalog(); }
     void submit(const PanelSnapshot& view, bool recovery);
     std::optional<bool> collect(Selection* birds = nullptr);
 

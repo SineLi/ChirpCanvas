@@ -24,6 +24,8 @@ constexpr auto kFrameBytes = kPanelRows * kPanelWidth;
 constexpr std::uint8_t kBlack = 1;
 constexpr std::uint8_t kWhite = 11;
 constexpr std::uint8_t kTransparent = 0xff;
+constexpr SpeciesId kParrotbillAlias = 205;
+constexpr std::array<std::uint8_t, 8> kFieldSpriteHeader{'C', 'H', 'I', 'R', 'P', 'B', 2, 0};
 
 // Perceived brightness of the first-board calibrated palette (BT.709 weights).
 // Unused recipe IDs are zero. Recipe 9 supplies a muted blue-gray highlight.
@@ -284,6 +286,15 @@ constexpr std::array<Slot, kBirdGridCapacity[static_cast<unsigned>(SizeClass::Me
 constexpr std::array<Slot, kBirdGridCapacity[static_cast<unsigned>(SizeClass::Small)]> kSmall{{{50, 2}, {30, 10}, {70, 8}, {11, 14}, {89, 12}}};
 }  // namespace
 
+void apply_field_bird_assets(std::array<AssetInfo, kSpeciesCount>& catalog, bool matching_pack) {
+    catalog[52] = {matching_pack, SizeClass::Medium};
+    catalog[54] = {matching_pack, SizeClass::Small};
+    catalog[186] = {matching_pack, SizeClass::Medium};
+    catalog[191] = {matching_pack, SizeClass::Small};
+    catalog[kParrotbillAlias] = {};
+    catalog[221] = {matching_pack, SizeClass::Small};
+}
+
 PanelAssets::PanelAssets(const std::string& directory)
     : path(directory),
       backgrounds(open((path + "/backgrounds.bin").c_str(), O_RDONLY | O_CLOEXEC)),
@@ -314,6 +325,9 @@ PanelAssets::PanelAssets(const std::string& directory)
             std::uint64_t(sprite.offset) + std::uint64_t(sprite.width) * sprite.height >
                 static_cast<std::uint64_t>(sprite_bytes)) return;
     }
+    std::array<std::uint8_t, kFieldSpriteHeader.size()> header{};
+    field_bird_catalog_ = sprites.front().offset == header.size() &&
+        read_at(birds, header.data(), header.size(), 0) && header == kFieldSpriteHeader;
     valid_ = true;
 }
 
@@ -366,6 +380,7 @@ void PanelFrame::place_birds(const PanelAssets& assets, const PanelSnapshot& vie
             auto newest_end = newest.begin();
             for (auto bird = view.birds.birds.begin(); bird != candidates_end; ++bird) {
                 if (bird->size != size || bird->species >= assets.sprites.size() ||
+                    (assets.field_bird_catalog() && bird->species == kParrotbillAlias) ||
                     std::any_of(first, end, [&](const auto& slot) { return slot.species == bird->species; }) ||
                     std::any_of(newest.begin(), newest_end, [&](const auto* chosen) {
                         return chosen->species == bird->species;

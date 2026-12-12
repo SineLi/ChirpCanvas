@@ -715,8 +715,6 @@ int main(int argc, char** argv) {
 #if defined(CHIRP_RV1103_RESIDENT)
     std::array<AssetInfo, kSpeciesCount> assets{};
     for (const auto& species : kSpeciesCatalog) assets[species.id] = species.asset;
-    // The field run uses the existing panel asset pack. A reused ID must never select old artwork.
-    for (const auto id : {52, 54, 186, 191, 205, 221}) assets[id].available = false;
     static_assert(kModelOutputs == kSpeciesCount);
     std::unique_ptr<BoardPanel> panel;
     if (!options.panel_assets.empty()) {
@@ -726,6 +724,7 @@ int main(int argc, char** argv) {
             return 1;
         }
     }
+    apply_field_bird_assets(assets, panel && panel->field_bird_catalog());
     auto runtime = std::make_unique<DeviceRuntime>(core, reset, session, *inference,
         [&](const auto& result, auto& ids) {
             const auto decision = policy.evaluate(result);
