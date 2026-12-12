@@ -31,6 +31,8 @@ class BleLink {
     );
   }
 
+  static const _requestTimeout = Duration(seconds: 10);
+
   final BleGattTransport transport;
   final VoidCallback onDisconnected;
   final _decoder = BleSerialFrameDecoder();
@@ -94,7 +96,11 @@ class BleLink {
     await transport.disconnect();
   }
 
-  Future<Uint8List> request(int type, [Uint8List? body]) async {
+  Future<Uint8List> request(
+    int type, {
+    Uint8List? body,
+    Duration timeout = _requestTimeout,
+  }) async {
     _requestId = (_requestId + 1) & 0xffff;
     final request = Uint8List.fromList([
       _requestId & 0xff,
@@ -103,22 +109,29 @@ class BleLink {
       0,
       if (body != null) ...body,
     ]);
-    final reply = await exchange(request);
+    final reply = await exchange(request, timeout: timeout);
     if (reply[3] != 0) throw BleDeviceFailure(reply[3]);
     return Uint8List.sublistView(reply, 4);
   }
 
-  Future<Uint8List> exchange(Uint8List request) {
+  Future<Uint8List> exchange(
+    Uint8List request, {
+    Duration timeout = _requestTimeout,
+  }) {
     final session = _linkId;
     if (session == null || request.length < 4) {
       return Future.error(FramePairingFailure.connectionFailed);
     }
-    final next = _queue.then((_) => _exchangeOnLink(session, request));
+    final next = _queue.then((_) => _exchangeOnLink(session, request, timeout));
     _queue = next.then<void>((_) {}, onError: (Object _, StackTrace _) {});
     return next;
   }
 
-  Future<Uint8List> _exchangeOnLink(int session, Uint8List request) async {
+  Future<Uint8List> _exchangeOnLink(
+    int session,
+    Uint8List request,
+    Duration timeout,
+  ) async {
     if (_linkId != session) throw FramePairingFailure.connectionFailed;
     _sequence = (_sequence + 1) & 0xffff;
     final serialized = BleSerialFrame(_sequence, request).encode();
@@ -126,9 +139,9 @@ class BleLink {
     _flight = (sequence: _sequence, reply: ack);
     try {
       final results = await Future.wait<Uint8List?>([
-        ack.future.timeout(const Duration(seconds: 10)),
+        ack.future,
         transport.write(serialized).then((_) => null),
-      ], eagerError: true);
+      ], eagerError: true).timeout(timeout);
       if (_linkId != session) throw FramePairingFailure.connectionFailed;
       final response = results.first!;
       if (response.length < 4 ||

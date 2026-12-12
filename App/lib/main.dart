@@ -175,7 +175,8 @@ class ChirpCanvasApp extends StatefulWidget {
   State<ChirpCanvasApp> createState() => _ChirpCanvasAppState();
 }
 
-class _ChirpCanvasAppState extends State<ChirpCanvasApp> {
+class _ChirpCanvasAppState extends State<ChirpCanvasApp>
+    with WidgetsBindingObserver {
   late ThemeMode _themeMode = widget.preferences?.getBool(_darkModeKey) == true
       ? ThemeMode.dark
       : ThemeMode.light;
@@ -203,6 +204,30 @@ class _ChirpCanvasAppState extends State<ChirpCanvasApp> {
   bool _savingOnboardingLocation = false;
   bool _savingNetworkSetting = false;
   bool _networkSaveFailed = false;
+
+  @override
+  void initState() {
+    super.initState();
+    final binding = WidgetsBinding.instance;
+    binding.addObserver(this);
+    _updateForegroundRefresh(_frame, binding.lifecycleState);
+  }
+
+  @override
+  void didChangeAppLifecycleState(AppLifecycleState state) {
+    _updateForegroundRefresh(_frame, state);
+  }
+
+  void _updateForegroundRefresh(
+    FrameController frame,
+    AppLifecycleState? state,
+  ) {
+    if (frame is BleFrame) {
+      frame.setForegroundRefreshActive(
+        state == null || state == AppLifecycleState.resumed,
+      );
+    }
+  }
 
   void _retireFrame(FrameController oldFrame) {
     _retiredFrames.add(oldFrame);
@@ -236,6 +261,7 @@ class _ChirpCanvasAppState extends State<ChirpCanvasApp> {
       initiallyPaired: _locationPending || _startupPaired == true,
       savedLocation: _savedLocation,
     );
+    _updateForegroundRefresh(next, WidgetsBinding.instance.lifecycleState);
     setState(() {
       _frame = next;
       _inVirtualDebugMode = false;
@@ -245,6 +271,7 @@ class _ChirpCanvasAppState extends State<ChirpCanvasApp> {
 
   @override
   void dispose() {
+    WidgetsBinding.instance.removeObserver(this);
     _frame.dispose();
     for (final retired in _retiredFrames) {
       retired.dispose();

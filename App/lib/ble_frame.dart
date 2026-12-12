@@ -15,7 +15,7 @@ import 'hit_log_protocol.dart';
 import 'hit_log_store.dart';
 import 'hit_log_sync.dart';
 
-/// BLE debug controller for the first-board UART protocol.
+/// Controller for the frame's BLE UART protocol.
 class BleFrame extends FrameController {
   BleFrame({
     required this.transport,
@@ -39,6 +39,9 @@ class BleFrame extends FrameController {
   static const _getPlan = 9;
   static const _setPlan = 10;
   static const _planLimit = 16;
+  static const _statusRefreshInterval = Duration(seconds: 5);
+  static const _statusPollsPerHistoryRefresh = 3;
+  static const _connectionCheckTimeout = Duration(seconds: 4);
 
   final HitLogStore? _historyStore;
   final BleGattTransport transport;
@@ -53,10 +56,15 @@ class BleFrame extends FrameController {
   String _firmwareVersion = '';
   HitLogSynchronizer? _history;
   Future<void>? _historyRequest;
+  bool _historyProjectionPending = false;
   DateTime? _lastSynced;
   bool _syncInterrupted = false;
   bool _opening = false;
   bool _disposed = false;
+  bool _foregroundRefreshActive = true;
+  bool _refreshingStatus = false;
+  bool _historyRefreshRequested = false;
+  Timer? _refreshTimer;
   int _revision = 0;
 
   @override
@@ -146,7 +154,7 @@ class BleFrame extends FrameController {
       await _ble.connect(address, allowDeviceChooser: allowDeviceChooser);
       await _ble.request(
         _bind,
-        Uint8List.fromList([
+        body: Uint8List.fromList([
           ...owner,
           if (confirmationCode != null) ...ascii.encode(confirmationCode),
         ]),
@@ -158,10 +166,11 @@ class BleFrame extends FrameController {
           log = DetectionLog.empty;
           _lastSynced = null;
           _syncInterrupted = false;
+          _historyProjectionPending = false;
         }
         _boundAddress = address;
       }
-      await _ble.request(_syncTime, encodeBleUtc(DateTime.now()));
+      await _ble.request(_syncTime, body: encodeBleUtc(DateTime.now()));
       final info = await _ble.request(_getDeviceInfo);
       if (info.length != 32) throw const FormatException('设备信息长度无效');
       final fields = ByteData.sublistView(info);
@@ -195,6 +204,7 @@ class BleFrame extends FrameController {
           : null;
       _revision++;
       _connection = FrameConnection.connected;
+      _startForegroundRefresh();
       _changed();
       unawaited(_restoreLog(address));
     } catch (error) {
@@ -230,11 +240,70 @@ class BleFrame extends FrameController {
   }
 
   void _onDisconnected() {
+    _stopForegroundRefresh();
     _revision++;
     _history = null;
     if (isConnected) {
       _connection = FrameConnection.disconnected;
       _changed();
+    }
+  }
+
+  void setForegroundRefreshActive(bool active) {
+    if (_foregroundRefreshActive == active) return;
+    _foregroundRefreshActive = active;
+    if (active && isConnected) {
+      _startForegroundRefresh();
+      unawaited(_refreshFrame(refreshHistory: true));
+    } else {
+      _stopForegroundRefresh();
+    }
+  }
+
+  void _startForegroundRefresh() {
+    if (!_foregroundRefreshActive) return;
+    _refreshTimer ??= Timer.periodic(_statusRefreshInterval, (timer) {
+      final refreshHistory = timer.tick % _statusPollsPerHistoryRefresh == 0;
+      unawaited(_refreshFrame(refreshHistory: refreshHistory));
+    });
+  }
+
+  void _stopForegroundRefresh() {
+    _refreshTimer?.cancel();
+    _refreshTimer = null;
+    _historyRefreshRequested = false;
+  }
+
+  Future<void> _refreshFrame({required bool refreshHistory}) async {
+    if (!isConnected) return;
+    _historyRefreshRequested |= refreshHistory;
+    if (_refreshingStatus) return;
+    _refreshingStatus = true;
+    final revision = _revision;
+    bool current() => !_disposed && revision == _revision && isConnected;
+    try {
+      final status = await _ble.request(
+        _getStatus,
+        timeout: _connectionCheckTimeout,
+      );
+      if (status.length != 12 || status[3] != 1) {
+        throw const FormatException('相框未返回有效的绑定状态');
+      }
+      if (!current()) return;
+      final recognition = _decodeRecognition(status[0]);
+      if (recognition != _recognition) {
+        _recognition = recognition;
+        _changed();
+      }
+      final syncHistory = _historyRefreshRequested;
+      _historyRefreshRequested = false;
+      if (syncHistory && _foregroundRefreshActive && canSyncHistory) {
+        unawaited(_startHistorySync(refreshCacheWhenUnchanged: false));
+      }
+    } catch (_) {
+      if (current()) await _dropLink();
+    } finally {
+      _refreshingStatus = false;
     }
   }
 
@@ -286,19 +355,15 @@ class BleFrame extends FrameController {
         if (value == null) {
           await _ble.request(_clearLocation);
         } else {
-          await _ble.request(
-            _setTimezone,
-            (ByteData(4)..setInt32(0, value.utcOffset.inSeconds, Endian.little))
-                .buffer
-                .asUint8List(),
-          );
+          final timezone = ByteData(4)
+            ..setInt32(0, value.utcOffset.inSeconds, Endian.little);
+          await _ble.request(_setTimezone, body: timezone.buffer.asUint8List());
+          final coordinates = ByteData(8)
+            ..setInt32(0, (value.latitude * 1e7).round(), Endian.little)
+            ..setInt32(4, (value.longitude * 1e7).round(), Endian.little);
           await _ble.request(
             _setLocation,
-            (ByteData(8)
-                  ..setInt32(0, (value.latitude * 1e7).round(), Endian.little)
-                  ..setInt32(4, (value.longitude * 1e7).round(), Endian.little))
-                .buffer
-                .asUint8List(),
+            body: coordinates.buffer.asUint8List(),
           );
         }
       } on BleDeviceFailure catch (error) {
@@ -380,7 +445,7 @@ class BleFrame extends FrameController {
     }
     try {
       try {
-        await _ble.request(_setPlan, data.buffer.asUint8List());
+        await _ble.request(_setPlan, body: data.buffer.asUint8List());
       } on BleDeviceFailure catch (error) {
         try {
           _plan = await _readPlan();
@@ -425,6 +490,7 @@ class BleFrame extends FrameController {
       final saved = await store.readLog(address);
       if (_boundAddress != address || _disposed) return;
       log = projectHitLog(saved);
+      _historyProjectionPending = false;
       _changed();
     } catch (error) {
       debugPrint('ChirpBLE: cache read failed (${error.runtimeType})');
@@ -432,23 +498,38 @@ class BleFrame extends FrameController {
   }
 
   @override
-  Future<void> syncHistory() async {
+  Future<void> syncHistory() =>
+      _startHistorySync(refreshCacheWhenUnchanged: true);
+
+  Future<void> _startHistorySync({
+    required bool refreshCacheWhenUnchanged,
+  }) async {
     final sync = _history;
     if (!isConnected || sync == null) return;
     if (_historyRequest case final active?) return active;
     _syncInterrupted = false;
-    final request = _historyRequest = _syncHistory(sync, _revision);
+    final request = _historyRequest = _syncHistory(
+      sync,
+      _revision,
+      refreshCacheWhenUnchanged: refreshCacheWhenUnchanged,
+    );
     _changed();
     return request;
   }
 
-  Future<void> _syncHistory(HitLogSynchronizer sync, int revision) async {
+  Future<void> _syncHistory(
+    HitLogSynchronizer sync,
+    int revision, {
+    required bool refreshCacheWhenUnchanged,
+  }) async {
     bool current() => isConnected && revision == _revision && !_disposed;
     BigInt? visibleGeneration;
     try {
       await sync.sync(
         sessionIsCurrent: current,
         onPageCommitted: (generation) async {
+          if (!current()) return;
+          _historyProjectionPending = true;
           if (visibleGeneration == generation) return;
           visibleGeneration = generation;
           await _restoreLog(sync.deviceId);
@@ -459,7 +540,10 @@ class BleFrame extends FrameController {
       _syncInterrupted = true;
       debugPrint('ChirpBLE: history sync interrupted (${error.runtimeType})');
     } finally {
-      await _restoreLog(sync.deviceId);
+      if (_boundAddress == sync.deviceId &&
+          (refreshCacheWhenUnchanged || _historyProjectionPending)) {
+        await _restoreLog(sync.deviceId);
+      }
       _historyRequest = null;
       _changed();
     }
@@ -468,6 +552,7 @@ class BleFrame extends FrameController {
   @override
   void dispose() {
     _disposed = true;
+    _stopForegroundRefresh();
     _ble.dispose();
     super.dispose();
   }
