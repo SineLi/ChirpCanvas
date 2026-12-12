@@ -240,21 +240,19 @@ class BleFrame extends FrameController {
           }
         }
       }
-      if (browserRepair) {
-        // A bound board may accept the original owner and ignore the code.
-        // Check before prompting and again on the link that will send Bind.
-        final status = await _readBindingStatus();
-        checkAttempt();
-        if (status.bound) throw FramePairingFailure.browserFrameStillBound;
-        if (resumeOnly) throw FramePairingFailure.confirmationRequired;
-      } else if (transport.canRediscover && pairing) {
+      if (browserRepair) frameIdentity = address;
+      if (browserRepair || (transport.canRediscover && pairing)) {
         final status = await _readBindingStatus();
         checkAttempt();
         if (status.bound) {
           final pending = await transport.pendingPairing(frameIdentity);
+          if (browserRepair && pending != address) {
+            throw FramePairingFailure.browserFrameStillBound;
+          }
           if (pending == null) throw FramePairingFailure.boundElsewhere;
           bindingAddress = pending;
           codeToSend = null;
+          staged = browserRepair;
         } else if (resumeOnly) {
           throw FramePairingFailure.confirmationRequired;
         } else {
@@ -345,8 +343,8 @@ class BleFrame extends FrameController {
       if (staged &&
           !authorized &&
           error is BleDeviceFailure &&
-          error.status == 2) {
-        // A definite code rejection cannot have committed the binding.
+          (error.status == 2 || (browserRepair && error.status == 3))) {
+        // A definite rejection cannot have committed the binding.
         // Preserve the intent for lost replies and uncertain storage errors.
         try {
           await transport.discardPairing(frameIdentity);

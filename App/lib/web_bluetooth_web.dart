@@ -110,6 +110,7 @@ class _WebBleTransport extends BleGattTransport {
 
   static const _ownerKey = 'web_ble_owner';
   static const _addressKey = 'web_ble_device';
+  static const _pendingKey = 'web_ble_pending_device';
   static const _connectionTimeout = Duration(seconds: 12);
   static const _disconnected = 'gattserverdisconnected';
   static const _valueChanged = 'characteristicvaluechanged';
@@ -199,11 +200,42 @@ class _WebBleTransport extends BleGattTransport {
   Future<String?> boundAddress() async => _preferences?.getString(_addressKey);
 
   @override
-  Future<void> rememberAddress(String address) async {
+  Future<String> stagePairing(String? identity) async {
+    if (identity == null || identity.isEmpty) {
+      throw FramePairingFailure.connectionFailed;
+    }
+    await _save(_pendingKey, identity);
+    return identity;
+  }
+
+  @override
+  Future<String?> pendingPairing(String? identity) async =>
+      _preferences?.getString(_pendingKey) == identity ? identity : null;
+
+  @override
+  Future<void> discardPairing(String? identity) async {
+    if (identity != null && await pendingPairing(identity) != null) {
+      await _preferences!.remove(_pendingKey);
+    }
+  }
+
+  @override
+  Future<void> commitPairing(String address, String? identity) async {
+    await rememberAddress(address);
+    // The saved address is authoritative even if cleanup fails.
+    try {
+      await discardPairing(identity);
+    } catch (_) {}
+  }
+
+  @override
+  Future<void> rememberAddress(String address) => _save(_addressKey, address);
+
+  Future<void> _save(String key, String value) async {
     final prefs = _preferences;
     if (prefs == null) throw FramePairingFailure.connectionFailed;
     try {
-      if (await prefs.setString(_addressKey, address)) return;
+      if (await prefs.setString(key, value)) return;
     } catch (_) {
       // setString updates the in-memory cache before writing browser storage.
     }

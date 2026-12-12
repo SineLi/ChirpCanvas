@@ -53,6 +53,27 @@ class _FakeBleTransport extends BleGattTransport {
   @override
   Future<String?> boundAddress() async => savedAddress;
 
+  String? pendingDevice;
+
+  @override
+  Future<String> stagePairing(String? identity) async =>
+      pendingDevice = identity!;
+
+  @override
+  Future<String?> pendingPairing(String? identity) async =>
+      pendingDevice == identity ? identity : null;
+
+  @override
+  Future<void> discardPairing(String? identity) async {
+    if (pendingDevice == identity) pendingDevice = null;
+  }
+
+  @override
+  Future<void> commitPairing(String address, String? identity) async {
+    await rememberAddress(address);
+    await discardPairing(identity);
+  }
+
   @override
   Future<void> rememberAddress(String address) async {
     if (beforeRememberAddress case final handler?) await handler();
@@ -1062,9 +1083,14 @@ void main() {
                 ..[3] = bound ? 1 : 0,
             );
           case 1:
-            expect(bound, isFalse);
+            if (bound) {
+              expect(request.message.skip(4), transport.ownerBytes);
+              transport.reply(link, request, 0);
+              return;
+            }
             expect(request.message.length, 26);
             bound = String.fromCharCodes(request.message.skip(20)) == '123456';
+            if (bound) throw StateError('lost Bind reply');
             transport.reply(link, request, bound ? 0 : 2);
           case 4:
             transport.reply(link, request, 0);
@@ -1115,6 +1141,7 @@ void main() {
         submit('000000'),
         throwsA(FramePairingFailure.invalidConfirmationCode),
       );
+      expect(transport.pendingDevice, isNull);
       timeValid = false;
       await expectLater(
         submit('123456'),
@@ -1123,9 +1150,21 @@ void main() {
       expect(transport.savedAddress, 'old');
       expect(frame.log, same(originalLog));
       expect(frame.isConnected, isFalse);
-      bound = false;
+      expect(bound, isTrue);
+      await expectLater(
+        pairing.resumePairing(
+          const PairingCandidate('other', 'ChirpCanvas'),
+          pageIsCurrent: () => true,
+        ),
+        throwsA(FramePairingFailure.browserFrameStillBound),
+      );
+      expect(transport.pendingDevice, 'new');
+      await expectLater(check(), throwsA(FramePairingFailure.connectionFailed));
+      expect(transport.savedAddress, 'old');
+      expect(frame.log, same(originalLog));
       timeValid = true;
-      await submit('123456');
+      expect(await check(), isTrue);
+      expect(transport.pendingDevice, isNull);
       expect(frame.isConnected, isTrue);
       expect(transport.savedAddress, 'new');
       await frame.syncHistory();
@@ -1209,6 +1248,7 @@ void main() {
         throwsA(FramePairingFailure.boundElsewhere),
       );
       expect(transport.requests.map((r) => r.type), [3, 3, 1]);
+      expect(transport.pendingDevice, isNull);
       expect(frame.connection, FrameConnection.disconnected);
       expect(transport.savedAddress, 'old');
       expect(frame.log, same(oldLog));
@@ -1224,7 +1264,7 @@ void main() {
       expect(transport.savedAddress, 'old');
       expect(frame.log, same(oldLog));
 
-      bound = false;
+      expect(bound, isTrue);
       final newHistory = Completer<void>();
       final published = <FrameConnection>[];
       frame.addListener(() {
