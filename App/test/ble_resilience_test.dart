@@ -36,6 +36,7 @@ class _FakeBleTransport extends BleGattTransport {
 
   Future<int> Function(String address, bool allowDeviceChooser)? onConnect;
   Future<void> Function(int link, BleSerialFrame frame)? onWrite;
+  Future<void> Function()? beforeRememberAddress;
 
   @override
   bool get usesDeviceChooser => chooser;
@@ -54,6 +55,7 @@ class _FakeBleTransport extends BleGattTransport {
 
   @override
   Future<void> rememberAddress(String address) async {
+    if (beforeRememberAddress case final handler?) await handler();
     savedAddress = address;
   }
 
@@ -105,6 +107,77 @@ class _FakeBleTransport extends BleGattTransport {
   Future<void> close() => controller.close();
 }
 
+class _RecoveryTransport extends _FakeBleTransport {
+  String? savedIdentity;
+  final pending = <String?, String>{};
+  late String selectedAddress;
+  bool failCommit = false;
+  bool directRediscovery = false;
+  List<PairingCandidate> nearby = [];
+  final remapped = <String>[];
+
+  @override
+  bool get canRediscover => true;
+
+  @override
+  Future<List<PairingCandidate>> scan() async => nearby;
+
+  @override
+  Future<int> connect(String address, {bool allowDeviceChooser = false}) {
+    selectedAddress = address;
+    return super.connect(address, allowDeviceChooser: allowDeviceChooser);
+  }
+
+  @override
+  Future<String?> bindingIdentity(String address) async => savedIdentity;
+
+  @override
+  Future<String> stagePairing(String? identity) async {
+    return pending[identity] = identity == savedIdentity && savedAddress != null
+        ? savedAddress!
+        : selectedAddress;
+  }
+
+  @override
+  Future<void> discardPairing(String? identity) async {
+    pending.remove(identity);
+  }
+
+  @override
+  Future<bool> hasPendingPairing() async =>
+      pending.isNotEmpty || savedAddress != null;
+
+  @override
+  Future<String?> pendingPairing(String? identity) async =>
+      pending[identity] ?? (identity == savedIdentity ? savedAddress : null);
+
+  @override
+  Future<void> commitPairing(String address, String? identity) async {
+    if (failCommit) {
+      failCommit = false;
+      throw FramePairingFailure.connectionFailed;
+    }
+    savedAddress = address;
+    savedIdentity = identity;
+    pending.remove(identity);
+  }
+
+  @override
+  Future<int> rediscover(String address) async {
+    if (directRediscovery) return connect(address);
+    throw FramePairingFailure.boundFrameNotVerified;
+  }
+
+  @override
+  Future<void> rememberConnectionMapping(
+    String address,
+    String? identity,
+  ) async {
+    expect((address, identity), (savedAddress, savedIdentity));
+    remapped.add(selectedAddress);
+  }
+}
+
 List<int> _deviceInfoPayload({bool supportsHistory = false}) {
   final bytes = Uint8List(32);
   bytes.setRange(0, 11, 'ChirpCanvas'.codeUnits);
@@ -137,6 +210,396 @@ List<int> _statusPayload([int recognition = 2]) => [
 ];
 
 void main() {
+  const original = '11:22:33:44:55:66';
+  const replacement = '22:33:44:55:66:77';
+  const neighbor = '33:44:55:66:77:88';
+  const target = PairingCandidate(replacement, 'ChirpCanvas');
+  const other = PairingCandidate(neighbor, 'ChirpCanvas');
+
+  test(
+    'OHOS checks the seventh peer and repairs its RTC only after owner authorization',
+    () async {
+      final transport = _RecoveryTransport()
+        ..savedAddress = original
+        ..savedIdentity = '0b' * 16
+        ..nearby = [
+          for (var i = 0; i < 6; i++)
+            PairingCandidate('33:44:55:66:77:0$i', 'ChirpCanvas'),
+          target,
+        ];
+      addTearDown(transport.close);
+      transport.onConnect = (_, _) async =>
+          throw FramePairingFailure.boundFrameNotVerified;
+      final frame = BleFrame(
+        transport: transport,
+        historyStore: null,
+        readPhoneLocation: null,
+      );
+      addTearDown(frame.dispose);
+      await Future<void>.delayed(Duration.zero);
+      transport.onConnect = null;
+      var ownerAccepted = false;
+      var syncAccepted = false;
+      var timeValid = false;
+      var acceptClock = false;
+      transport.onWrite = (link, request) async {
+        final matched = transport.selectedAddress == replacement;
+        if (!matched) expect(request.message[2], 14);
+        switch (request.message[2]) {
+          case 14:
+            transport.reply(
+              link,
+              request,
+              0,
+              List.filled(16, matched ? 11 : 22),
+            );
+          case 3:
+            transport.reply(
+              link,
+              request,
+              0,
+              _statusPayload()..[1] = timeValid ? 1 : 0,
+            );
+          case 1:
+            expect(request.message.skip(4), transport.ownerBytes);
+            transport.reply(link, request, ownerAccepted ? 0 : 2);
+          case 4:
+            expect(request.message.length, 12);
+            if (syncAccepted && acceptClock) timeValid = true;
+            transport.reply(link, request, syncAccepted ? 0 : 5);
+          case 2:
+            transport.reply(link, request, 0, _deviceInfoPayload());
+          case 5:
+            transport.reply(link, request, 0, _locationPayload());
+          case 9:
+            transport.reply(link, request, 0, _planPayload());
+        }
+      };
+      Future<void> rejected(
+        FramePairingFailure reason,
+        List<int> commands,
+      ) async {
+        transport.requests.clear();
+        await expectLater(frame.rediscover(), throwsA(reason));
+        expect(transport.requests.map((r) => r.type), [
+          ...List.filled(7, 14),
+          ...commands,
+        ]);
+        expect(frame.connection, FrameConnection.disconnected);
+        expect(transport.remapped, isEmpty);
+      }
+
+      await rejected(FramePairingFailure.boundFrameNotVerified, [3, 1]);
+      ownerAccepted = true;
+      await rejected(FramePairingFailure.connectionFailed, [3, 1, 4]);
+      syncAccepted = true;
+      await rejected(FramePairingFailure.connectionFailed, [
+        3,
+        1,
+        4,
+        2,
+        5,
+        9,
+        3,
+      ]);
+      acceptClock = true;
+      transport.requests.clear();
+      await frame.rediscover();
+      expect(transport.requests.map((r) => r.type), [
+        ...List.filled(7, 14),
+        3,
+        1,
+        4,
+        2,
+        5,
+        9,
+        3,
+      ]);
+      expect(transport.remapped, [replacement]);
+      expect(frame.isConnected, isTrue);
+    },
+  );
+
+  test(
+    'OHOS skips silent or malformed peers but stops on cancellation',
+    () async {
+      final transport = _RecoveryTransport()
+        ..savedAddress = original
+        ..savedIdentity = '0b' * 16
+        ..directRediscovery = true
+        ..nearby = [other, target];
+      addTearDown(transport.close);
+      transport.onConnect = (_, _) async =>
+          throw FramePairingFailure.boundFrameNotVerified;
+      final frame = BleFrame(
+        transport: transport,
+        historyStore: null,
+        readPhoneLocation: null,
+      );
+      addTearDown(frame.dispose);
+      await Future<void>.delayed(Duration.zero);
+      transport.onConnect = null;
+      transport.onWrite = (link, request) async {
+        if (transport.selectedAddress != replacement) {
+          expect(request.message[2], 14);
+          if (transport.selectedAddress == neighbor) {
+            final invalid = BleSerialFrame(
+              request.sequence,
+              Uint8List.fromList([0, 0, 14, 0]),
+            );
+            transport.controller.add((link: link, bytes: invalid.encode()));
+          }
+          return;
+        }
+        final body = switch (request.message[2]) {
+          14 => List.filled(16, 11),
+          3 => _statusPayload(),
+          1 => <int>[],
+          2 => _deviceInfoPayload(),
+          5 => _locationPayload(),
+          9 => _planPayload(),
+          _ => fail('Unexpected write during recovery'),
+        };
+        transport.reply(link, request, 0, body);
+      };
+      final cancelled = expectLater(
+        frame.rediscover(),
+        throwsA(FramePairingFailure.selectionCanceled),
+      );
+      await Future<void>.delayed(Duration.zero);
+      await frame.cancelRediscovery();
+      await cancelled;
+      expect(transport.requests.map((r) => r.type), [14]);
+      transport.requests.clear();
+      await frame.rediscover();
+      expect(transport.requests.map((r) => r.type), [
+        14,
+        14,
+        14,
+        3,
+        1,
+        2,
+        5,
+        9,
+        3,
+      ]);
+      expect(transport.remapped, [replacement]);
+      expect(frame.connection, FrameConnection.connected);
+    },
+  );
+
+  test(
+    'OHOS reset with a changed alias requires the same identity and a fresh code',
+    () async {
+      final transport = _RecoveryTransport()
+        ..savedAddress = original
+        ..savedIdentity = '0b' * 16
+        ..nearby = [target];
+      addTearDown(transport.close);
+      transport.onConnect = (_, _) async =>
+          throw FramePairingFailure.boundFrameNotVerified;
+      final frame = BleFrame(
+        transport: transport,
+        historyStore: null,
+        readPhoneLocation: null,
+      );
+      addTearDown(frame.dispose);
+      await Future<void>.delayed(Duration.zero);
+      transport.onConnect = null;
+      var bound = false;
+      transport.onWrite = (link, request) async {
+        final isTarget = transport.selectedAddress == replacement;
+        if (!isTarget) expect(request.message[2], 14);
+        switch (request.message[2]) {
+          case 14:
+            transport.reply(
+              link,
+              request,
+              0,
+              List.filled(16, isTarget ? 11 : 22),
+            );
+          case 3:
+            transport.reply(
+              link,
+              request,
+              0,
+              _statusPayload()..[3] = bound ? 1 : 0,
+            );
+          case 1:
+            expect(request.message.length, 26);
+            bound = String.fromCharCodes(request.message.skip(20)) == '123456';
+            transport.reply(link, request, bound ? 0 : 2);
+          case 4:
+            transport.reply(link, request, 0);
+          case 2:
+            transport.reply(link, request, 0, _deviceInfoPayload());
+          case 5:
+            transport.reply(link, request, 0, _locationPayload());
+          case 9:
+            transport.reply(link, request, 0, _planPayload());
+        }
+      };
+      await expectLater(
+        frame.rediscover(),
+        throwsA(FramePairingFailure.pairingReset),
+      );
+      expect(frame.connection, FrameConnection.pairingError);
+      expect(transport.requests.map((r) => r.type), [14, 3]);
+      expect(transport.remapped, isEmpty);
+      final pairing = frame.pairingTransport;
+      await expectLater(
+        pairing.resumePairing(other, pageIsCurrent: () => true),
+        throwsA(FramePairingFailure.boundFrameNotVerified),
+      );
+      expect(frame.connection, FrameConnection.pairingError);
+      expect(
+        await pairing.resumePairing(target, pageIsCurrent: () => true),
+        isFalse,
+      );
+      Future<void> submit(String code) => pairing.pair(
+        PairingCandidate(target.id, target.name, confirmationCode: code),
+      );
+      await expectLater(
+        submit('000000'),
+        throwsA(FramePairingFailure.invalidConfirmationCode),
+      );
+      expect(frame.connection, FrameConnection.pairingError);
+      expect(transport.pending, isEmpty);
+      await submit('123456');
+      expect(frame.connection, FrameConnection.connected);
+      expect(transport.savedAddress, original);
+      expect(transport.savedIdentity, '0b' * 16);
+    },
+  );
+
+  for (final loseBindReply in [true, false]) {
+    test(
+      'OHOS resumes a persisted bind after ${loseBindReply ? 'lost reply' : 'local save failure'}',
+      () async {
+        final transport = _RecoveryTransport()..failCommit = !loseBindReply;
+        addTearDown(transport.close);
+        var bound = false;
+        var tryingNeighbor = false;
+        final ownerPayloadLengths = <int>[];
+        transport.onWrite = (link, request) async {
+          final address = transport.selectedAddress;
+          final type = request.message[2];
+          if (address == neighbor && !tryingNeighbor) expect(type, 14);
+          switch (type) {
+            case 14:
+              transport.reply(
+                link,
+                request,
+                0,
+                List<int>.filled(16, address == neighbor ? 22 : 11),
+              );
+            case 3:
+              transport.reply(link, request, 0, [
+                2,
+                1,
+                0,
+                bound && address != neighbor ? 1 : 0,
+                ...List<int>.filled(8, 0),
+              ]);
+            case 1:
+              if (address == neighbor) {
+                expect(request.message.length, 26);
+                transport.reply(link, request, 2);
+                return;
+              }
+              ownerPayloadLengths.add(request.message.length - 4);
+              final firstBind = !bound;
+              bound = true;
+              if (firstBind && loseBindReply) {
+                transport.controller.add((link: link, bytes: null));
+              } else {
+                transport.reply(link, request, 0);
+              }
+            case 4:
+              transport.reply(link, request, 0);
+            case 2:
+              transport.reply(link, request, 0, _deviceInfoPayload());
+            case 5:
+              transport.reply(link, request, 0, _locationPayload());
+            case 9:
+              transport.reply(link, request, 0, _planPayload());
+          }
+        };
+        final frame = BleFrame(
+          transport: transport,
+          historyStore: null,
+          readPhoneLocation: null,
+        );
+        addTearDown(frame.dispose);
+        await expectLater(
+          frame.pairingTransport.pair(
+            const PairingCandidate(
+              original,
+              'ChirpCanvas',
+              confirmationCode: '000000',
+            ),
+          ),
+          throwsA(FramePairingFailure.connectionFailed),
+        );
+        expect(transport.savedAddress, isNull);
+        expect(transport.pending.values, [original]);
+        tryingNeighbor = true;
+        expect(
+          await frame.pairingTransport.resumePairing(
+            other,
+            pageIsCurrent: () => true,
+          ),
+          isFalse,
+        );
+        await expectLater(
+          frame.pairingTransport.pair(
+            const PairingCandidate(
+              neighbor,
+              'ChirpCanvas',
+              confirmationCode: '111111',
+            ),
+          ),
+          throwsA(FramePairingFailure.invalidConfirmationCode),
+        );
+        tryingNeighbor = false;
+        expect(transport.pending.values, [original]);
+
+        expect(
+          await frame.pairingTransport.resumePairing(
+            const PairingCandidate(replacement, 'ChirpCanvas'),
+            pageIsCurrent: () => true,
+          ),
+          isTrue,
+        );
+        expect(transport.savedAddress, original);
+        expect(ownerPayloadLengths, [22, 16]);
+        expect(frame.connection, FrameConnection.connected);
+
+        transport.controller.add((link: transport._activeLink, bytes: null));
+        await Future<void>.delayed(Duration.zero);
+        transport.nearby = const [
+          PairingCandidate(neighbor, 'ChirpCanvas'),
+          PairingCandidate(replacement, 'ChirpCanvas'),
+        ];
+        transport.requests.clear();
+        await frame.rediscover();
+        expect(transport.remapped, [replacement]);
+        expect(transport.savedAddress, original);
+        expect(ownerPayloadLengths, [22, 16, 16]);
+        expect(transport.requests.map((request) => request.type), [
+          14,
+          14,
+          3,
+          1,
+          2,
+          5,
+          9,
+          3,
+        ]);
+      },
+    );
+  }
+
   testWidgets('connection badges react to BLE events and a silent frame', (
     tester,
   ) async {
@@ -256,7 +719,14 @@ void main() {
       final transport = _FakeBleTransport(savedAddress: 'AA:BB:CC:DD:EE:FF');
       addTearDown(transport.close);
       final day = DateTime(2026, 12, 1, 12);
-      final hitLog = SimulatedHitLog(generation: BigInt.one, blocks: []);
+      var historyAuthorized = true;
+      Completer<void>? delayPage;
+      final hitLog = SimulatedHitLog(
+        generation: BigInt.one,
+        blocks: [],
+        maxBlocksPerPage: 1,
+        isAuthorized: () => historyAuthorized,
+      );
       void addBlock(int sequence) {
         hitLog.blocks.add(
           makeSimulatedBlock(
@@ -298,6 +768,7 @@ void main() {
               pageStarts.add(
                 HitLogWire.decodePageRequest(message.body).fromSequence,
               );
+              if (delayPage case final pending?) await pending.future;
             }
             final response = HitLogWire.decodeMessage(
               await hitLog.exchange(request.message),
@@ -356,6 +827,31 @@ void main() {
         expect(boundsRequests, 4);
         expect(pageStarts, [1, 2, 3]);
         expect(visibleBlocks(), [3, 2, 1]);
+
+        addBlock(4);
+        addBlock(5);
+        delayPage = Completer<void>();
+        await tester.pump(const Duration(seconds: 15));
+        expect(pageStarts, [1, 2, 3, 4]);
+        frame.setForegroundRefreshActive(false);
+        delayPage.complete();
+        delayPage = null;
+        await tester.pump(const Duration(seconds: 30));
+        expect(pageStarts, [1, 2, 3, 4]);
+        expect(visibleBlocks(), [3, 2, 1]);
+
+        frame.setForegroundRefreshActive(true);
+        await tester.idle();
+        expect(pageStarts, [1, 2, 3, 4, 4, 5]);
+        expect(visibleBlocks(), [5, 4, 3, 2, 1]);
+
+        historyAuthorized = false;
+        await tester.pump(const Duration(seconds: 15));
+        expect(frame.connection, FrameConnection.pairingError);
+        final requestsAtRevocation = transport.requests.length;
+        await tester.pump(const Duration(seconds: 30));
+        expect(transport.requests, hasLength(requestsAtRevocation));
+        expect(visibleBlocks(), [5, 4, 3, 2, 1]);
       } finally {
         frame.dispose();
         await tester.idle();
@@ -463,6 +959,307 @@ void main() {
       expect(transport.connectCalls.last.allowDeviceChooser, isTrue);
       final bindRequest = transport.requests.firstWhere((req) => req.type == 1);
       expect(bindRequest.body, transport.ownerBytes);
+    },
+  );
+
+  testWidgets(
+    'Web settings offer explicit re-pairing independent of reconnect',
+    (tester) async {
+      tester.view.physicalSize = const Size(390, 740);
+      tester.view.devicePixelRatio = 1;
+      addTearDown(tester.view.resetPhysicalSize);
+      addTearDown(tester.view.resetDevicePixelRatio);
+      SharedPreferences.setMockInitialValues({
+        'accepted_privacy_policy_version': privacyPolicyVersion,
+        'first_launch_device_paired': true,
+      });
+      final preferences = await SharedPreferences.getInstance();
+      final transport = _FakeBleTransport(chooser: true, savedAddress: 'old')
+        ..onConnect = (_, _) async => throw FramePairingFailure.noRadioDevices;
+      addTearDown(transport.close);
+      await tester.pumpWidget(
+        ChirpCanvasApp(
+          preferences: preferences,
+          createFrame: ({required initiallyPaired, required savedLocation}) =>
+              BleFrame(
+                transport: transport,
+                historyStore: null,
+                readPhoneLocation: null,
+              ),
+        ),
+      );
+      await tester.pumpAndSettle();
+      await tester.tap(find.widgetWithText(NavigationDestination, '相框设置'));
+      await tester.pumpAndSettle();
+      expect(find.widgetWithText(TextButton, '重新连接'), findsOneWidget);
+      await tester.tap(find.widgetWithText(TextButton, '重新配对'));
+      await tester.pumpAndSettle();
+      expect(find.text('搜索附近相框'), findsOneWidget);
+      expect(find.text('扫码'), findsNothing);
+      await tester.binding.handlePopRoute();
+      await tester.pumpAndSettle();
+      expect(transport.savedAddress, 'old');
+      expect(transport.connectCalls, hasLength(1));
+      expect(transport.requests, isEmpty);
+      await tester.pumpWidget(const SizedBox.shrink());
+      await tester.pump();
+    },
+  );
+
+  test(
+    'Web re-pairing checks unbound status and switches history only on success',
+    () async {
+      sqfliteFfiInit();
+      final store = await HitLogStore.open(
+        databaseFactoryFfiNoIsolate,
+        inMemoryDatabasePath,
+      );
+      addTearDown(store.close);
+      final day = DateTime(2026, 12, 1, 12);
+      final old = makeSimulatedBlock(sequence: 1, baseUtc: day, species: 14);
+      final fresh = makeSimulatedBlock(sequence: 1, baseUtc: day, species: 23);
+      final history = SimulatedHitLog(generation: BigInt.one, blocks: [fresh]);
+      await store.commitPage(
+        deviceId: 'old',
+        generation: BigInt.one,
+        blocks: [old],
+        expectedCurrentGeneration: null,
+        expectedCursor: null,
+        cursor: (latestSequence: 1, nextBackfillSequence: 0),
+      );
+      final transport = _FakeBleTransport(chooser: true, savedAddress: 'old');
+      addTearDown(transport.close);
+      final restored = Completer<void>();
+      transport.onConnect = (address, _) async {
+        if (address == 'old') {
+          restored.complete();
+          throw FramePairingFailure.noRadioDevices;
+        }
+        return ++transport._nextLink;
+      };
+      final frame = BleFrame(
+        transport: transport,
+        historyStore: store,
+        readPhoneLocation: null,
+      );
+      addTearDown(frame.dispose);
+      await restored.future;
+      await Future<void>.delayed(Duration.zero);
+      final originalLog = frame.log;
+      final pairing = frame.pairingTransport;
+      const candidate = PairingCandidate('new', 'ChirpCanvas');
+      var bound = true;
+      var timeValid = true;
+      transport.onWrite = (link, request) async {
+        switch (request.message[2]) {
+          case 3:
+            transport.reply(
+              link,
+              request,
+              0,
+              _statusPayload()
+                ..[1] = timeValid ? 1 : 0
+                ..[3] = bound ? 1 : 0,
+            );
+          case 1:
+            expect(bound, isFalse);
+            expect(request.message.length, 26);
+            bound = String.fromCharCodes(request.message.skip(20)) == '123456';
+            transport.reply(link, request, bound ? 0 : 2);
+          case 4:
+            transport.reply(link, request, 0);
+          case 2:
+            transport.reply(
+              link,
+              request,
+              0,
+              _deviceInfoPayload(supportsHistory: true),
+            );
+          case 5:
+            transport.reply(link, request, 0, _locationPayload());
+          case 9:
+            transport.reply(link, request, 0, _planPayload());
+          case 12:
+          case 13:
+            final response = HitLogWire.decodeMessage(
+              await history.exchange(request.message),
+            );
+            transport.reply(
+              link,
+              request,
+              response.status.wireCode,
+              response.body,
+            );
+        }
+      };
+      Future<bool> check() =>
+          pairing.resumePairing(candidate, pageIsCurrent: () => true);
+      Future<void> submit(String code) => pairing.pair(
+        PairingCandidate(candidate.id, candidate.name, confirmationCode: code),
+      );
+      await expectLater(
+        check(),
+        throwsA(FramePairingFailure.browserFrameStillBound),
+      );
+      bound = false;
+      expect(await check(), isFalse);
+      // The board may be bound by another client while the dialog is open.
+      bound = true;
+      await expectLater(
+        submit('123456'),
+        throwsA(FramePairingFailure.browserFrameStillBound),
+      );
+      expect(transport.requests.map((r) => r.type), [3, 3, 3]);
+      bound = false;
+      await expectLater(
+        submit('000000'),
+        throwsA(FramePairingFailure.invalidConfirmationCode),
+      );
+      timeValid = false;
+      await expectLater(
+        submit('123456'),
+        throwsA(FramePairingFailure.connectionFailed),
+      );
+      expect(transport.savedAddress, 'old');
+      expect(frame.log, same(originalLog));
+      expect(frame.isConnected, isFalse);
+      bound = false;
+      timeValid = true;
+      await submit('123456');
+      expect(frame.isConnected, isTrue);
+      expect(transport.savedAddress, 'new');
+      await frame.syncHistory();
+      expect((await store.readLog('old')).blocks.single.block.bytes, old.bytes);
+      expect(
+        (await store.readLog('new')).blocks.single.block.bytes,
+        fresh.bytes,
+      );
+    },
+  );
+
+  test(
+    'Web re-pairing commits on successful storage even if GATT closes during save',
+    () async {
+      sqfliteFfiInit();
+      final store = await HitLogStore.open(
+        databaseFactoryFfiNoIsolate,
+        inMemoryDatabasePath,
+      );
+      addTearDown(store.close);
+      final day = DateTime(2026, 12, 1, 12);
+      for (final (id, species) in [('old', 14), ('new', 23)]) {
+        await store.commitPage(
+          deviceId: id,
+          generation: BigInt.one,
+          blocks: [
+            makeSimulatedBlock(sequence: 1, baseUtc: day, species: species),
+          ],
+          expectedCurrentGeneration: null,
+          expectedCursor: null,
+          cursor: (latestSequence: 1, nextBackfillSequence: 0),
+        );
+      }
+      final transport = _FakeBleTransport(chooser: true, savedAddress: 'old');
+      addTearDown(transport.close);
+      final restored = Completer<void>();
+      transport.onConnect = (_, _) async {
+        restored.complete();
+        throw FramePairingFailure.noRadioDevices;
+      };
+      final frame = BleFrame(
+        transport: transport,
+        historyStore: store,
+        readPhoneLocation: null,
+      );
+      addTearDown(frame.dispose);
+      await restored.future;
+      await Future<void>.delayed(Duration.zero);
+      transport.onConnect = null;
+      final oldLog = frame.log;
+      var bindStatus = 3;
+      var bound = false;
+      transport.onWrite = (link, request) async {
+        if (request.message[2] == 1) {
+          bound = bindStatus == 0;
+          transport.reply(link, request, bindStatus);
+          return;
+        }
+        final payload = switch (request.message[2]) {
+          3 => _statusPayload()..[3] = bound ? 1 : 0,
+          4 => <int>[],
+          2 => _deviceInfoPayload(supportsHistory: true),
+          5 => _locationPayload(),
+          9 => _planPayload(),
+          _ => fail('Unexpected request'),
+        };
+        transport.reply(link, request, 0, payload);
+      };
+      const device = PairingCandidate(
+        'new',
+        'ChirpCanvas',
+        confirmationCode: '123456',
+      );
+      final pairing = frame.pairingTransport;
+      expect(
+        await pairing.resumePairing(device, pageIsCurrent: () => true),
+        isFalse,
+      );
+      await expectLater(
+        pairing.pair(device),
+        throwsA(FramePairingFailure.boundElsewhere),
+      );
+      expect(transport.requests.map((r) => r.type), [3, 3, 1]);
+      expect(frame.connection, FrameConnection.disconnected);
+      expect(transport.savedAddress, 'old');
+      expect(frame.log, same(oldLog));
+
+      bindStatus = 0;
+      transport.beforeRememberAddress = () async =>
+          throw StateError('storage full');
+      await expectLater(
+        pairing.pair(device),
+        throwsA(FramePairingFailure.connectionFailed),
+      );
+      expect(frame.connection, FrameConnection.disconnected);
+      expect(transport.savedAddress, 'old');
+      expect(frame.log, same(oldLog));
+
+      bound = false;
+      final newHistory = Completer<void>();
+      final published = <FrameConnection>[];
+      frame.addListener(() {
+        published.add(frame.connection);
+        if (!newHistory.isCompleted &&
+            frame.log.firstBySpecies.keys.any(
+              (bird) => bird.deploymentIndex == 23,
+            )) {
+          newHistory.complete();
+        }
+      });
+      transport.beforeRememberAddress = () async {
+        transport.controller.add((link: transport._activeLink, bytes: null));
+        await Future<void>.delayed(Duration.zero);
+        expect(transport.savedAddress, 'old');
+        expect(frame.log, same(oldLog));
+      };
+      await pairing.pair(device);
+      expect(transport.savedAddress, 'new');
+      expect(frame.connection, FrameConnection.disconnected);
+      expect(frame.canSyncHistory, isFalse);
+      await frame.syncHistory();
+      await newHistory.future.timeout(const Duration(seconds: 2));
+      expect(published, everyElement(FrameConnection.disconnected));
+      expect(
+        frame.log.firstBySpecies.keys.map((bird) => bird.deploymentIndex),
+        isNot(contains(14)),
+      );
+      expect(
+        transport.requests.map((r) => r.type),
+        isNot(anyElement(isIn([12, 13]))),
+      );
+      await frame.reconnect();
+      expect(transport.connectCalls.last.address, 'new');
+      expect(frame.canSyncHistory, isTrue);
     },
   );
 

@@ -13,6 +13,13 @@ enum FramePairingFailure implements Exception {
   permissionDenied('请允许蓝牙权限后重试。'),
   noDevices('没有找到相框。请确认相框已通电、在附近并显示配对二维码。'),
   noRadioDevices('没有找到相框。请确认相框已通电并在附近。'),
+  qrAddressUnavailable('无法通过二维码确认蓝牙地址。请在附近列表选择相框，并核对屏幕上的六位配对码。'),
+  confirmationRequired('请核对相框屏幕并输入六位配对码。'),
+  boundFrameNotVerified('无法确认附近设备是原来绑定的相框。已保留原绑定与识别记录。'),
+  pairingReset('原相框已解除绑定。请点“重新配对”，核对相框屏幕上的六位配对码。'),
+  differentBrowserDevice('浏览器返回了不同的设备标识。请重新选择原相框，或点“重新配对”。'),
+  browserFrameStillBound('此相框已有绑定。请先在相框端解除绑定，待屏幕显示六位配对码后再重试。'),
+  scanStopFailed('蓝牙扫描尚未停止。请重试，若仍然失败，请关闭蓝牙后重新开启。'),
   boundElsewhere('此相框已与其他客户端配对。'),
   authorizationFailed('相框授权校验失败，请重新配对。'),
   invalidConfirmationCode('相框未接受配对码，请核对六位数字后重试。'),
@@ -32,12 +39,14 @@ class PairingCandidate {
     this.name, {
     this.subtitle,
     this.confirmationCode,
+    this.fromQrCode = false,
   });
 
   final String id;
   final String name;
   final String? subtitle;
   final String? confirmationCode;
+  final bool fromQrCode;
 }
 
 /// 首次引导与设置共用的配对接口。搜索和扫码应把同一相框交给同一个绑定操作。
@@ -46,15 +55,22 @@ abstract class FramePairingTransport {
 
   bool get needsConfirmationCode => false;
   bool get usesDeviceChooser => false;
+  bool get offersQrFallback => false;
 
   /// 仅在独立预览中从点击直接打开浏览器选择器，展示名称后即结束。
   Future<String?> Function()? get previewBrowserChooser => null;
 
   Future<List<PairingCandidate>> scan();
+  Future<void> cancelScan() async {}
   PairingCandidate? fromCode(String value);
 
   /// 绑定成功后更新同一相框控制器的会话状态，再通知页面继续。
   Future<void> pair(PairingCandidate candidate);
+  Future<bool> resumePairing(
+    PairingCandidate candidate, {
+    required bool Function() pageIsCurrent,
+  }) async => false;
+  Future<void> cancelPairing() async {}
 }
 
 enum _SearchPhase { scanning, ready, connecting }
@@ -79,6 +95,14 @@ class _NearbyFramesCardState extends State<NearbyFramesCard> {
   List<PairingCandidate> _candidates = const [];
   String? _message;
   bool _scanning = false;
+
+  @override
+  void dispose() {
+    if (_scanning && !widget.transport.usesDeviceChooser) {
+      unawaited(widget.transport.cancelScan());
+    }
+    super.dispose();
+  }
 
   @override
   void initState() {
@@ -198,6 +222,10 @@ class _NearbyFramesCardState extends State<NearbyFramesCard> {
             if (_message == null || previewChooser != null)
               for (final candidate in _candidates)
                 _candidateTile(candidate, canSelect),
+            if (widget.transport.offersQrFallback &&
+                _candidates.map((candidate) => candidate.name).toSet().length <
+                    _candidates.length)
+              const ListTile(title: Text('若无法区分附近相框，请只保留目标相框通电并靠近，再重新搜索。')),
           ],
         ],
       ),

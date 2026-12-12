@@ -200,9 +200,15 @@ class _WebBleTransport extends BleGattTransport {
 
   @override
   Future<void> rememberAddress(String address) async {
-    if (await _preferences?.setString(_addressKey, address) != true) {
-      throw FramePairingFailure.connectionFailed;
+    final prefs = _preferences;
+    if (prefs == null) throw FramePairingFailure.connectionFailed;
+    try {
+      if (await prefs.setString(_addressKey, address)) return;
+    } catch (_) {
+      // setString updates the in-memory cache before writing browser storage.
     }
+    await prefs.reload();
+    throw FramePairingFailure.connectionFailed;
   }
 
   Future<_Device> _findDevice(
@@ -227,9 +233,12 @@ class _WebBleTransport extends BleGattTransport {
     if (allowDeviceChooser) {
       try {
         final device = await _requestDevice(bluetooth);
-        _devices[address] = device;
-        _devices[device.id] = device;
-        return device;
+        if (device.id != address) {
+          throw FramePairingFailure.differentBrowserDevice;
+        }
+        return _devices[address] = device;
+      } on FramePairingFailure {
+        rethrow;
       } catch (error) {
         if (_isError(error, 'NotFoundError')) {
           throw FramePairingFailure.selectionCanceled;

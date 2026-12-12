@@ -38,6 +38,7 @@ class BleFrame extends FrameController {
   static const _setTimezone = 8;
   static const _getPlan = 9;
   static const _setPlan = 10;
+  static const _getFrameIdentity = 14;
   static const _planLimit = 16;
   static const _statusRefreshInterval = Duration(seconds: 5);
   static const _statusPollsPerHistoryRefresh = 3;
@@ -52,6 +53,7 @@ class BleFrame extends FrameController {
   DeviceRecognition _recognition = DeviceRecognition.unavailable;
   FrameConnection _connection = FrameConnection.unpaired;
   String? _boundAddress;
+  String? _resetIdentity;
   String _name = 'ChirpCanvas';
   String _firmwareVersion = '';
   HitLogSynchronizer? _history;
@@ -62,6 +64,9 @@ class BleFrame extends FrameController {
   DateTime? _lastSynced;
   bool _syncInterrupted = false;
   bool _opening = false;
+  bool _rediscovering = false;
+  bool _canCancelPairing = false;
+  int _connectionAttempt = 0;
   bool _disposed = false;
   bool _foregroundRefreshActive = true;
   bool _refreshingStatus = false;
@@ -145,38 +150,141 @@ class BleFrame extends FrameController {
     await _connect(address, allowDeviceChooser: transport.usesDeviceChooser);
   }
 
+  @override
+  bool get canRediscover => transport.canRediscover && _boundAddress != null;
+
+  bool get _hasBrowserBinding =>
+      transport.usesDeviceChooser && _boundAddress != null;
+
+  @override
+  Future<void> rediscover() async {
+    final address = _boundAddress;
+    if (address == null || !transport.canRediscover) {
+      throw FramePairingFailure.boundFrameNotVerified;
+    }
+    if (!isConnected) await _connect(address, mode: BleConnectMode.rediscover);
+  }
+
+  @override
+  Future<void> cancelRediscovery() async {
+    if (!_rediscovering) return;
+    _connectionAttempt++;
+    await _dropLink();
+  }
+
+  Future<void> _cancelPairing() async {
+    if (!_canCancelPairing) return;
+    _connectionAttempt++;
+    await _dropLink();
+  }
+
   Future<void> _connect(
     String address, {
     String? confirmationCode,
     bool allowDeviceChooser = false,
+    BleConnectMode mode = BleConnectMode.reconnect,
+    bool resumeOnly = false,
   }) async {
     if (_opening) throw FramePairingFailure.connectionFailed;
     _opening = true;
+    final attempt = ++_connectionAttempt;
+    final rediscovering = _rediscovering = mode == BleConnectMode.rediscover;
+    final pairing = confirmationCode != null || resumeOnly;
+    final browserRepair = _hasBrowserBinding && pairing;
+    _canCancelPairing = (transport.canRediscover && pairing) || browserRepair;
+    void checkAttempt() {
+      if (_disposed || attempt != _connectionAttempt) {
+        throw FramePairingFailure.selectionCanceled;
+      }
+    }
+
     var authorized = false;
+    var staged = false;
+    var syncTime = !rediscovering;
+    var requireValidTime = !rediscovering;
+    var bindingAddress = address;
+    var codeToSend = confirmationCode;
+    String? frameIdentity;
     try {
       final owner = await _ble.owner();
-      await _ble.connect(address, allowDeviceChooser: allowDeviceChooser);
+      checkAttempt();
+      if (rediscovering) {
+        final expected = await transport.bindingIdentity(address);
+        frameIdentity = await _findBoundFrame(address, expected, checkAttempt);
+        checkAttempt();
+        final status = await _readBindingStatus();
+        checkAttempt();
+        if (!status.bound) {
+          if (expected == null) throw FramePairingFailure.boundFrameNotVerified;
+          // Only a verified match may open the reset recovery path. No
+          // owner, clock or configuration is sent until the code is entered.
+          _resetIdentity = expected;
+          throw FramePairingFailure.pairingReset;
+        }
+        // Legacy addresses alone are insufficient to authorize a clock write.
+        requireValidTime = expected != null;
+        syncTime = requireValidTime && !status.timeValid;
+      } else {
+        await _ble.connect(
+          address,
+          allowDeviceChooser: allowDeviceChooser,
+          mode: mode,
+        );
+        if (transport.canRediscover) {
+          frameIdentity = await _readFrameIdentity();
+          final expected = pairing
+              ? _resetIdentity
+              : await transport.bindingIdentity(address);
+          if (expected != null && frameIdentity != expected) {
+            throw FramePairingFailure.boundFrameNotVerified;
+          }
+        }
+      }
+      if (browserRepair) {
+        // A bound board may accept the original owner and ignore the code.
+        // Check before prompting and again on the link that will send Bind.
+        final status = await _readBindingStatus();
+        checkAttempt();
+        if (status.bound) throw FramePairingFailure.browserFrameStillBound;
+        if (resumeOnly) throw FramePairingFailure.confirmationRequired;
+      } else if (transport.canRediscover && pairing) {
+        final status = await _readBindingStatus();
+        checkAttempt();
+        if (status.bound) {
+          final pending = await transport.pendingPairing(frameIdentity);
+          if (pending == null) throw FramePairingFailure.boundElsewhere;
+          bindingAddress = pending;
+          codeToSend = null;
+        } else if (resumeOnly) {
+          throw FramePairingFailure.confirmationRequired;
+        } else {
+          // Record the verified target before the board can commit its side.
+          bindingAddress = await transport.stagePairing(frameIdentity);
+          staged = true;
+        }
+      }
+      checkAttempt();
+      // Once the code is sent, the board may persist the binding before replying.
+      _canCancelPairing = false;
       await _ble.request(
         _bind,
         body: Uint8List.fromList([
           ...owner,
-          if (confirmationCode != null) ...ascii.encode(confirmationCode),
+          if (codeToSend != null) ...ascii.encode(codeToSend),
         ]),
       );
+      checkAttempt();
       authorized = true;
-      if (confirmationCode != null) {
-        await _ble.rememberAddress(address);
-        if (_boundAddress != address) {
-          log = DetectionLog.empty;
-          _lastSynced = null;
-          _syncInterrupted = false;
-          _historyProjectionPending = false;
-        }
-        _boundAddress = address;
+      if (pairing && !browserRepair) {
+        await _commitPairing(bindingAddress, frameIdentity);
       }
-      await _ble.request(_syncTime, body: encodeBleUtc(DateTime.now()));
+      if (syncTime) {
+        await _ble.request(_syncTime, body: encodeBleUtc(DateTime.now()));
+      }
       final info = await _ble.request(_getDeviceInfo);
       if (info.length != 32) throw const FormatException('设备信息长度无效');
+      final name = _readText(info, 0, 16);
+      final firmware = _readText(info, 16, 24);
       final fields = ByteData.sublistView(info);
       final supportsHistory =
           frameLogSupport(
@@ -187,52 +295,191 @@ class BleFrame extends FrameController {
       final position = await _readPosition(_position.location);
       final plan = await _readPlan();
       final status = await _ble.request(_getStatus);
-      if (status.length != 12 || status[1] != 1 || status[3] != 1) {
+      if (status.length != 12 ||
+          (requireValidTime && status[1] != 1) ||
+          status[3] != 1) {
         throw const FormatException('相框未确认已校时或绑定');
       }
       if (_disposed || !_ble.isConnected) {
         throw FramePairingFailure.connectionFailed;
       }
-      _name = _readText(info, 0, 16);
-      _firmwareVersion = _readText(info, 16, 24);
+      checkAttempt();
+      if (browserRepair) {
+        // Only replace the old device and history key after the new
+        // session has passed all checks, including the final status read.
+        await _commitPairing(bindingAddress, frameIdentity);
+        checkAttempt();
+      } else if (transport.canRediscover && !pairing) {
+        await transport.rememberConnectionMapping(
+          bindingAddress,
+          frameIdentity,
+        );
+        checkAttempt();
+        if (!_ble.isConnected) throw FramePairingFailure.connectionFailed;
+      }
+      _name = name;
+      _firmwareVersion = firmware;
       _position = position;
       _plan = plan;
       _recognition = _decodeRecognition(status[0]);
+      // A browser binding survives a GATT close during the successful save.
+      // Publish that frame's cache even when it needs a new link to sync.
+      final connected = _ble.isConnected;
       final store = _historyStore;
-      _history = supportsHistory && store != null
+      _history = connected && supportsHistory && store != null
           ? HitLogSynchronizer(
-              deviceId: address,
+              deviceId: bindingAddress,
               client: HitLogProtocolClient(_ble.exchange),
               store: store,
             )
           : null;
       _revision++;
-      _connection = FrameConnection.connected;
-      _startForegroundRefresh();
+      _resetIdentity = null;
+      _connection = connected
+          ? FrameConnection.connected
+          : FrameConnection.disconnected;
+      if (connected) _startForegroundRefresh();
       _changed();
-      unawaited(_restoreLog(address));
+      unawaited(_restoreLog(bindingAddress));
     } catch (error) {
+      if (staged &&
+          !authorized &&
+          error is BleDeviceFailure &&
+          error.status == 2) {
+        // A definite code rejection cannot have committed the binding.
+        // Preserve the intent for lost replies and uncertain storage errors.
+        try {
+          await transport.discardPairing(frameIdentity);
+        } catch (_) {
+          // Cleanup must not obscure the rejection or keep the link open.
+        }
+      }
       await _dropLink();
+      if (attempt != _connectionAttempt) {
+        throw FramePairingFailure.selectionCanceled;
+      }
       final failure = switch (error) {
         BleDeviceFailure(status: 2) =>
-          confirmationCode == null || authorized
+          codeToSend == null || authorized
               ? FramePairingFailure.authorizationFailed
               : FramePairingFailure.invalidConfirmationCode,
         BleDeviceFailure(status: 3) => FramePairingFailure.boundElsewhere,
         FramePairingFailure failure => failure,
         _ => FramePairingFailure.connectionFailed,
       };
+      // An uncommitted browser candidate cannot invalidate the saved frame.
+      if (browserRepair ||
+          failure == FramePairingFailure.confirmationRequired) {
+        throw failure;
+      }
+      if (rediscovering &&
+          (failure == FramePairingFailure.authorizationFailed ||
+              failure == FramePairingFailure.boundElsewhere)) {
+        throw FramePairingFailure.boundFrameNotVerified;
+      }
+      if (rediscovering && failure != FramePairingFailure.pairingReset) {
+        throw failure;
+      }
       _connection = _boundAddress == null
           ? FrameConnection.unpaired
-          : failure == FramePairingFailure.authorizationFailed ||
+          : _resetIdentity != null ||
+                failure == FramePairingFailure.authorizationFailed ||
                 failure == FramePairingFailure.boundElsewhere
           ? FrameConnection.pairingError
           : FrameConnection.disconnected;
       _changed();
       throw failure;
     } finally {
+      _canCancelPairing = false;
+      _rediscovering = false;
       _opening = false;
     }
+  }
+
+  Future<void> _commitPairing(String address, String? identity) async {
+    await transport.commitPairing(address, identity);
+    if (_boundAddress != address) {
+      log = DetectionLog.empty;
+      _lastSynced = null;
+      _syncInterrupted = false;
+      _historyProjectionPending = false;
+    }
+    _boundAddress = address;
+    _resetIdentity = null;
+  }
+
+  Future<({bool bound, bool timeValid})> _readBindingStatus() async {
+    final status = await _ble.request(_getStatus);
+    if (status.length != 12 || status[1] > 1 || status[3] > 1) {
+      throw FramePairingFailure.connectionFailed;
+    }
+    return (bound: status[3] == 1, timeValid: status[1] == 1);
+  }
+
+  Future<String?> _readFrameIdentity() async {
+    try {
+      final bytes = await _ble.request(
+        _getFrameIdentity,
+        timeout: const Duration(seconds: 3),
+      );
+      if (bytes.length != 16 || !bytes.any((byte) => byte != 0)) {
+        throw FramePairingFailure.boundFrameNotVerified;
+      }
+      return bytes.map((byte) => byte.toRadixString(16).padLeft(2, '0')).join();
+    } on BleDeviceFailure catch (error) {
+      if (error.status == 1) {
+        return null; // Older firmware has no identity message.
+      }
+      throw FramePairingFailure.boundFrameNotVerified;
+    }
+  }
+
+  Future<String?> _findBoundFrame(
+    String address,
+    String? expected,
+    VoidCallback checkAttempt,
+  ) async {
+    Future<bool> matches(String id, BleConnectMode mode) async {
+      checkAttempt();
+      try {
+        await _ble.connect(id, mode: mode);
+        checkAttempt();
+        final actual = await _readFrameIdentity();
+        checkAttempt();
+        if (actual == expected) return true;
+      } on FramePairingFailure catch (failure) {
+        if (failure == FramePairingFailure.permissionDenied ||
+            failure == FramePairingFailure.bluetoothOff ||
+            failure == FramePairingFailure.scanStopFailed ||
+            failure == FramePairingFailure.selectionCanceled) {
+          rethrow;
+        }
+      } on TimeoutException {
+        // A silent peer does not invalidate the rest of the scan.
+      } on FormatException {
+        // A malformed reply belongs to this link only.
+      }
+      await _dropLink();
+      checkAttempt();
+      return false;
+    }
+
+    checkAttempt();
+    if (expected == null) {
+      // Legacy bindings may upgrade on an exact address match only.
+      await _ble.connect(address, mode: BleConnectMode.rediscover);
+      checkAttempt();
+      return _readFrameIdentity();
+    }
+    if (await matches(address, BleConnectMode.rediscover)) return expected;
+    checkAttempt();
+    final candidates = await transport.scan();
+    for (final id in candidates.map((candidate) => candidate.id).toSet()) {
+      if (await matches(id, BleConnectMode.nearbyPairing)) {
+        return expected;
+      }
+    }
+    throw FramePairingFailure.boundFrameNotVerified;
   }
 
   Future<void> _dropLink() async {
@@ -302,7 +549,7 @@ class BleFrame extends FrameController {
       final syncHistory = _historyRefreshRequested;
       _historyRefreshRequested = false;
       if (syncHistory && _foregroundRefreshActive && canSyncHistory) {
-        unawaited(_startHistorySync(refreshCacheWhenUnchanged: false));
+        unawaited(_startHistorySync(automatic: true));
       }
     } catch (_) {
       if (current()) await _dropLink();
@@ -526,12 +773,9 @@ class BleFrame extends FrameController {
   }
 
   @override
-  Future<void> syncHistory() =>
-      _startHistorySync(refreshCacheWhenUnchanged: true);
+  Future<void> syncHistory() => _startHistorySync(automatic: false);
 
-  Future<void> _startHistorySync({
-    required bool refreshCacheWhenUnchanged,
-  }) async {
+  Future<void> _startHistorySync({required bool automatic}) async {
     final sync = _history;
     if (!isConnected || sync == null || _clearingLocalHistory) return;
     if (_historyRequest case final active?) return active;
@@ -539,7 +783,7 @@ class BleFrame extends FrameController {
     final request = _historyRequest = _syncHistory(
       sync,
       _revision,
-      refreshCacheWhenUnchanged: refreshCacheWhenUnchanged,
+      automatic: automatic,
     );
     _changed();
     return request;
@@ -548,28 +792,43 @@ class BleFrame extends FrameController {
   Future<void> _syncHistory(
     HitLogSynchronizer sync,
     int revision, {
-    required bool refreshCacheWhenUnchanged,
+    required bool automatic,
   }) async {
     final historyRevision = _localHistoryRevision;
+    bool connected() => isConnected && revision == _revision && !_disposed;
     bool current() =>
-        isConnected &&
-        revision == _revision &&
-        !_disposed &&
+        connected() &&
         historyRevision == _localHistoryRevision &&
-        !_clearingLocalHistory;
+        !_clearingLocalHistory &&
+        (!automatic || _foregroundRefreshActive);
     BigInt? visibleGeneration;
     try {
       await sync.sync(
         sessionIsCurrent: current,
         onPageCommitted: (generation) async {
-          if (!current()) return;
+          if (historyRevision != _localHistoryRevision) return;
           _historyProjectionPending = true;
+          if (!current()) return;
           if (visibleGeneration == generation) return;
           visibleGeneration = generation;
           await _restoreLog(sync.deviceId);
         },
       );
       if (current()) _lastSynced = DateTime.now();
+    } on HitLogSessionEnded {
+      if (historyRevision == _localHistoryRevision) {
+        _syncInterrupted = !connected();
+      }
+    } on HitLogProtocolFailure catch (failure) {
+      if (_clearingLocalHistory || historyRevision != _localHistoryRevision) {
+        return;
+      }
+      _syncInterrupted = true;
+      if (failure.status == HitLogStatus.unauthorized && connected()) {
+        _connection = FrameConnection.pairingError;
+        _changed();
+        await _dropLink();
+      }
     } catch (error) {
       if (_clearingLocalHistory || historyRevision != _localHistoryRevision) {
         return;
@@ -578,7 +837,7 @@ class BleFrame extends FrameController {
       debugPrint('ChirpBLE: history sync interrupted (${error.runtimeType})');
     } finally {
       if (_boundAddress == sync.deviceId &&
-          (refreshCacheWhenUnchanged || _historyProjectionPending)) {
+          (!automatic || _historyProjectionPending)) {
         await _restoreLog(sync.deviceId);
       }
       _historyRequest = null;
@@ -607,6 +866,9 @@ class _BlePairing extends FramePairingTransport {
   bool get usesDeviceChooser => frame.transport.usesDeviceChooser;
 
   @override
+  bool get offersQrFallback => frame.transport.canRediscover;
+
+  @override
   PairingCandidate? fromCode(String value) {
     if (usesDeviceChooser) return null;
     final pairing = parseAndroidBlePairingQr(value);
@@ -616,6 +878,7 @@ class _BlePairing extends FramePairingTransport {
             pairing.address,
             'ChirpCanvas',
             confirmationCode: pairing.code,
+            fromQrCode: true,
           );
   }
 
@@ -623,11 +886,46 @@ class _BlePairing extends FramePairingTransport {
   Future<List<PairingCandidate>> scan() => frame._ble.scan();
 
   @override
+  Future<void> cancelScan() => frame.transport.cancelScan();
+
+  @override
+  Future<void> cancelPairing() => frame._cancelPairing();
+
+  @override
+  Future<bool> resumePairing(
+    PairingCandidate candidate, {
+    required bool Function() pageIsCurrent,
+  }) async {
+    if ((!frame._hasBrowserBinding &&
+            !await frame.transport.hasPendingPairing()) ||
+        !pageIsCurrent()) {
+      return false;
+    }
+    try {
+      await frame._connect(
+        candidate.id,
+        mode: BleConnectMode.nearbyPairing,
+        resumeOnly: true,
+      );
+      return true;
+    } on FramePairingFailure catch (failure) {
+      if (failure == FramePairingFailure.confirmationRequired) return false;
+      rethrow;
+    }
+  }
+
+  @override
   Future<void> pair(PairingCandidate candidate) {
     final code = candidate.confirmationCode;
     if (code == null || !RegExp(r'^[0-9]{6}$').hasMatch(code)) {
       throw FramePairingFailure.invalidConfirmationCode;
     }
-    return frame._connect(candidate.id, confirmationCode: code);
+    return frame._connect(
+      candidate.id,
+      confirmationCode: code,
+      mode: candidate.fromQrCode
+          ? BleConnectMode.qrPairing
+          : BleConnectMode.nearbyPairing,
+    );
   }
 }

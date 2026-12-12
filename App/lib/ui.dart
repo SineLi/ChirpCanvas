@@ -67,9 +67,7 @@ class PageSliver extends StatelessWidget {
 void showFeedback(BuildContext context, String message) {
   ScaffoldMessenger.of(context)
     ..hideCurrentSnackBar()
-    ..showSnackBar(
-      SnackBar(content: Text(message), behavior: SnackBarBehavior.floating),
-    );
+    ..showSnackBar(SnackBar(content: Text(message)));
 }
 
 /// 设置页和首次引导共用保存反馈。写入未确认时保留设备读回的值。

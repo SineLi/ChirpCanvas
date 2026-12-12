@@ -126,6 +126,31 @@ class _ScannedCodeTransport extends _Transport {
   }
 }
 
+class _OhosFallbackTransport extends _ScannedCodeTransport {
+  @override
+  bool get offersQrFallback => true;
+
+  @override
+  Future<List<PairingCandidate>> scan() async => const [
+    PairingCandidate('target', 'ChirpCanvas-AAAA'),
+    PairingCandidate('neighbor', 'ChirpCanvas-AAAA'),
+  ];
+
+  @override
+  PairingCandidate fromCode(String value) => const PairingCandidate(
+    '11:22:33:44:55:66',
+    'ChirpCanvas',
+    confirmationCode: '012345',
+    fromQrCode: true,
+  );
+
+  @override
+  Future<void> pair(PairingCandidate candidate) async {
+    if (candidate.fromQrCode) throw FramePairingFailure.qrAddressUnavailable;
+    await super.pair(candidate);
+  }
+}
+
 void main() {
   late _Camera camera;
   late MobileScannerPlatform original;
@@ -346,6 +371,55 @@ void main() {
       await tester.tap(skip);
       expect(skipped, isTrue);
       expect(transport.attempts, 0);
+    },
+    variant: const TargetPlatformVariant({TargetPlatform.ohos}),
+  );
+
+  testWidgets(
+    'OHOS QR address failure switches to nearby search and asks for a fresh code',
+    (tester) async {
+      final messenger = tester.binding.defaultBinaryMessenger;
+      messenger.setMockMethodCallHandler(
+        ohosCapabilities,
+        (_) async => DemoFrame.pairingCode,
+      );
+      addTearDown(
+        () => messenger.setMockMethodCallHandler(ohosCapabilities, null),
+      );
+      final transport = _OhosFallbackTransport()..binding.complete();
+      var paired = 0;
+      await tester.pumpWidget(
+        MaterialApp(
+          home: DevicePairingPage(
+            transport: transport,
+            onPaired: () => paired++,
+          ),
+        ),
+      );
+      await tester.pumpAndSettle();
+      await tester.tap(find.text('扫码'));
+      await tester.pumpAndSettle();
+      await tester.tap(find.text('打开系统扫码'));
+      await tester.pumpAndSettle();
+
+      expect(
+        find.text(FramePairingFailure.qrAddressUnavailable.message),
+        findsOneWidget,
+      );
+      expect(find.text('附近设备'), findsOneWidget);
+      expect(find.text('若无法区分附近相框，请只保留目标相框通电并靠近，再重新搜索。'), findsOneWidget);
+      expect(paired, 0);
+      final target = find.text('ChirpCanvas-AAAA').first;
+      await tester.ensureVisible(target);
+      await tester.tap(target);
+      await tester.pump();
+      await tester.pump(const Duration(milliseconds: 350));
+      await tester.enterText(find.byType(TextField), '654321');
+      await tester.testTextInput.receiveAction(TextInputAction.done);
+      await tester.pump();
+      expect(transport.received?.id, 'target');
+      expect(transport.received?.confirmationCode, '654321');
+      expect(paired, 1);
     },
     variant: const TargetPlatformVariant({TargetPlatform.ohos}),
   );

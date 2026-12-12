@@ -8,6 +8,9 @@ const ohosBleEvents = EventChannel('chirpcanvas/ohos_ble_events');
 
 class OhosBleTransport extends BleGattTransport {
   @override
+  bool get canRediscover => true;
+
+  @override
   Stream<BleLinkEvent> get events async* {
     await for (final event in ohosBleEvents.receiveBroadcastStream()) {
       if (event case [final int link, final Uint8List? bytes]) {
@@ -53,6 +56,57 @@ class OhosBleTransport extends BleGattTransport {
       (throw FramePairingFailure.connectionFailed);
 
   @override
+  Future<int> connectForPairing(
+    String address, {
+    required bool fromQrCode,
+  }) async =>
+      await _call<int>(fromQrCode ? 'connectQr' : 'connectNearby', address) ??
+      (throw FramePairingFailure.connectionFailed);
+
+  @override
+  Future<int> rediscover(String address) async =>
+      await _call<int>('rediscover', address) ??
+      (throw FramePairingFailure.boundFrameNotVerified);
+
+  @override
+  Future<String?> bindingIdentity(String address) =>
+      _call<String>('bindingIdentity', address);
+
+  @override
+  Future<String> stagePairing(String? identity) async =>
+      await _call<String>('stagePairing', identity) ??
+      (throw FramePairingFailure.connectionFailed);
+
+  @override
+  Future<void> discardPairing(String? identity) =>
+      _call<void>('discardPairing', identity);
+
+  @override
+  Future<bool> hasPendingPairing() async =>
+      await _call<bool>('hasPendingPairing') ?? false;
+
+  @override
+  Future<String?> pendingPairing(String? identity) =>
+      _call<String>('pendingPairing', identity);
+
+  @override
+  Future<void> commitPairing(String address, String? identity) =>
+      _call<void>('commitPairing', [address, identity]);
+
+  @override
+  Future<void> rememberConnectionMapping(String address, String? identity) =>
+      _call<void>('rememberConnectionMapping', [address, identity]);
+
+  @override
+  Future<void> cancelScan() async {
+    try {
+      await _call<void>('cancelScan');
+    } on FramePairingFailure {
+      // Native discovery also expires if the bridge has been torn down.
+    }
+  }
+
+  @override
   Future<void> disconnect() => _call<void>('disconnect');
 
   @override
@@ -66,6 +120,10 @@ class OhosBleTransport extends BleGattTransport {
         'permissionDenied' => FramePairingFailure.permissionDenied,
         'bluetoothOff' => FramePairingFailure.bluetoothOff,
         'notFound' => FramePairingFailure.noRadioDevices,
+        'qrAddressUnavailable' => FramePairingFailure.qrAddressUnavailable,
+        'identityUnverified' => FramePairingFailure.boundFrameNotVerified,
+        'stopFailed' => FramePairingFailure.scanStopFailed,
+        'cancelled' => FramePairingFailure.selectionCanceled,
         _ => FramePairingFailure.connectionFailed,
       };
     } on MissingPluginException {

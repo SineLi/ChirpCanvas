@@ -1,11 +1,17 @@
 import 'dart:async';
 
 import 'package:chirpcanvas/android_ble_wire.dart';
+import 'package:chirpcanvas/ble_frame.dart';
 import 'package:chirpcanvas/ble_link.dart';
+import 'package:chirpcanvas/frame_controller.dart';
 import 'package:chirpcanvas/frame_pairing.dart';
+import 'package:chirpcanvas/hit_log_protocol.dart';
+import 'package:chirpcanvas/hit_log_store.dart';
 import 'package:chirpcanvas/ohos_ble_transport.dart';
+import 'package:chirpcanvas/simulated_hit_log.dart';
 import 'package:flutter/services.dart';
 import 'package:flutter_test/flutter_test.dart';
+import 'package:sqflite_common_ffi/sqflite_ffi.dart';
 
 void main() {
   TestWidgetsFlutterBinding.ensureInitialized();
@@ -51,6 +57,9 @@ void main() {
       'permissionDenied': FramePairingFailure.permissionDenied,
       'bluetoothOff': FramePairingFailure.bluetoothOff,
       'notFound': FramePairingFailure.noRadioDevices,
+      'qrAddressUnavailable': FramePairingFailure.qrAddressUnavailable,
+      'identityUnverified': FramePairingFailure.boundFrameNotVerified,
+      'cancelled': FramePairingFailure.selectionCanceled,
       'busy': FramePairingFailure.connectionFailed,
       'writeFailed': FramePairingFailure.connectionFailed,
     };
@@ -68,6 +77,225 @@ void main() {
       throwsA(FramePairingFailure.connectionFailed),
     );
   });
+
+  test(
+    'OHOS rediscovery protects the original binding and cancels late results',
+    () async {
+      const binding = 'E4:41:6B:4B:FE:02';
+      sqfliteFfiInit();
+      final store = await HitLogStore.open(
+        databaseFactoryFfiNoIsolate,
+        inMemoryDatabasePath,
+      );
+      addTearDown(store.close);
+      final day = DateTime(2026, 12, 1, 12);
+      final oldBlock = makeSimulatedBlock(
+        sequence: 1,
+        baseUtc: day,
+        species: 14,
+      );
+      final newBlock = makeSimulatedBlock(
+        sequence: 2,
+        baseUtc: day.add(const Duration(hours: 1)),
+        species: 14,
+      );
+      final deviceLog = SimulatedHitLog(
+        generation: BigInt.one,
+        blocks: [oldBlock, newBlock],
+      );
+      await store.commitPage(
+        deviceId: binding,
+        generation: deviceLog.generation,
+        blocks: [oldBlock],
+        expectedCurrentGeneration: null,
+        expectedCursor: null,
+        cursor: (latestSequence: 1, nextBackfillSequence: 0),
+      );
+      final owner = Uint8List.fromList(List<int>.filled(16, 1));
+      final requests = <int>[];
+      var bound = true;
+      var verifiedAddress = false;
+      var ownerAccepted = true;
+      var mappingWrites = 0;
+      final bootConnect = Completer<void>();
+      Completer<int>? pendingScan;
+      Completer<void>? scanning;
+      var linkId = 0;
+      messenger.setMockMessageHandler(
+        ohosBleEvents.name,
+        (_) async => codec.encodeSuccessEnvelope(null),
+      );
+      messenger.setMockMethodCallHandler(ohosBleMethods, (call) async {
+        switch (call.method) {
+          case 'owner':
+            return owner;
+          case 'boundAddress':
+            return binding;
+          case 'bindingIdentity':
+            return null;
+          case 'connect':
+            bootConnect.complete();
+            throw PlatformException(code: 'identityUnverified');
+          case 'rediscover':
+            expect(call.arguments, binding);
+            if (pendingScan case final scan?) {
+              scanning!.complete();
+              return scan.future;
+            }
+            if (!verifiedAddress) {
+              throw PlatformException(code: 'identityUnverified');
+            }
+            return ++linkId;
+          case 'connectNearby':
+            expect(call.arguments, '11:22:33:44:55:66');
+            scanning!.complete();
+            return pendingScan!.future;
+          case 'rememberConnectionMapping':
+            expect(call.arguments, [binding, null]);
+            mappingWrites++;
+            return null;
+          case 'disconnect':
+            return null;
+          case 'write':
+            final request = BleSerialFrameDecoder()
+                .add(call.arguments as Uint8List)
+                .single;
+            final command = request.message[2];
+            requests.add(command);
+            if (command == 1) expect(request.message.sublist(4), owner);
+            final Uint8List reply;
+            if (command == HitLogMessageType.getBounds.wireCode ||
+                command == HitLogMessageType.readPage.wireCode) {
+              reply = await deviceLog.exchange(request.message);
+            } else {
+              final info = Uint8List(32)
+                ..[24] = SimulatedHitLog.protocolVersion
+                ..[28] = SimulatedHitLog.capabilities;
+              final body = switch (command) {
+                1 || 14 => <int>[],
+                2 => info,
+                3 => [2, 0, 0, if (bound) 1 else 0, ...List<int>.filled(8, 0)],
+                5 => List<int>.filled(14, 0),
+                9 => [1, 0, 0],
+                _ => fail('Unexpected command $command'),
+              };
+              reply = Uint8List.fromList([
+                ...request.message.take(3),
+                if (command == 14)
+                  1
+                else if (command == 1 && !ownerAccepted)
+                  2
+                else
+                  0,
+                ...body,
+              ]);
+            }
+            final framed = BleSerialFrame(request.sequence, reply).encode();
+            scheduleMicrotask(
+              () => messenger.handlePlatformMessage(
+                ohosBleEvents.name,
+                codec.encodeSuccessEnvelope(<Object?>[linkId, framed]),
+                (_) {},
+              ),
+            );
+            return null;
+          default:
+            fail('Unexpected method ${call.method}');
+        }
+      });
+      final frame = BleFrame(
+        transport: OhosBleTransport(),
+        historyStore: store,
+        readPhoneLocation: null,
+      );
+      addTearDown(frame.dispose);
+      await bootConnect.future;
+      await Future<void>.delayed(Duration.zero);
+      expect(frame.canRediscover, isTrue);
+      expect(frame.connection, FrameConnection.disconnected);
+      expect(frame.log.forDay(day), isNotEmpty);
+
+      await expectLater(
+        frame.rediscover(),
+        throwsA(FramePairingFailure.boundFrameNotVerified),
+      );
+      expect(requests, isEmpty);
+      expect(mappingWrites, 0);
+
+      pendingScan = Completer<int>();
+      scanning = Completer<void>();
+      final abandonedPairing = expectLater(
+        frame.pairingTransport.pair(
+          const PairingCandidate(
+            '11:22:33:44:55:66',
+            'ChirpCanvas-AAAA',
+            confirmationCode: '000000',
+          ),
+        ),
+        throwsA(FramePairingFailure.selectionCanceled),
+      );
+      await scanning.future;
+      await frame.pairingTransport.cancelPairing();
+      pendingScan.complete(++linkId);
+      await abandonedPairing;
+      pendingScan = null;
+      expect(requests, isEmpty);
+      expect(mappingWrites, 0);
+
+      pendingScan = Completer<int>();
+      scanning = Completer<void>();
+      final cancelled = expectLater(
+        frame.rediscover(),
+        throwsA(FramePairingFailure.selectionCanceled),
+      );
+      await scanning.future;
+      await frame.cancelRediscovery();
+      pendingScan.complete(++linkId);
+      await cancelled;
+      pendingScan = null;
+      expect(requests, isEmpty);
+      expect(mappingWrites, 0);
+
+      verifiedAddress = true;
+      bound = false;
+      await expectLater(
+        frame.rediscover(),
+        throwsA(FramePairingFailure.boundFrameNotVerified),
+      );
+      expect(requests, [14, 3]);
+      expect(mappingWrites, 0);
+
+      requests.clear();
+      bound = true;
+      ownerAccepted = false;
+      await expectLater(
+        frame.rediscover(),
+        throwsA(FramePairingFailure.boundFrameNotVerified),
+      );
+      expect(requests, [14, 3, 1]);
+      expect(mappingWrites, 0);
+
+      requests.clear();
+      ownerAccepted = true;
+      await frame.rediscover();
+      expect(requests, [14, 3, 1, 2, 5, 9, 3]);
+      expect(mappingWrites, 1);
+      expect(frame.connection, FrameConnection.connected);
+      await frame.syncHistory();
+      await frame.syncHistory();
+      expect(requests.skip(7), [12, 13, 12]);
+      expect(
+        (await store.readLog(
+          binding,
+        )).blocks.map((record) => record.block.sequence),
+        [1, 2],
+      );
+      expect(await store.readCursor(binding, deviceLog.generation), (
+        latestSequence: 2,
+        nextBackfillSequence: 0,
+      ));
+    },
+  );
 
   test(
     'forwards owner, address persistence, connect, write, and events',

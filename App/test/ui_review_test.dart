@@ -10,11 +10,67 @@ import 'package:chirpcanvas/frame_dates.dart';
 import 'package:chirpcanvas/frame_pairing.dart';
 import 'package:chirpcanvas/main.dart';
 import 'package:chirpcanvas/privacy_policy.dart';
+import 'package:chirpcanvas/ui.dart';
 import 'package:flutter/material.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:shared_preferences/shared_preferences.dart';
 
 void main() {
+  for (final withNavigation in [false, true]) {
+    testWidgets(
+      'feedback uses default placement with navigation: $withNavigation',
+      (tester) async {
+        late BuildContext bodyContext;
+        await tester.pumpWidget(
+          MaterialApp(
+            home: Scaffold(
+              body: Builder(
+                builder: (context) {
+                  bodyContext = context;
+                  return const SizedBox.expand();
+                },
+              ),
+              bottomNavigationBar: withNavigation
+                  ? NavigationBar(
+                      destinations: const [
+                        NavigationDestination(
+                          icon: Icon(Icons.home),
+                          label: '首页',
+                        ),
+                        NavigationDestination(
+                          icon: Icon(Icons.settings),
+                          label: '设置',
+                        ),
+                      ],
+                    )
+                  : null,
+            ),
+          ),
+        );
+        showFeedback(bodyContext, '上一条提示');
+        await tester.pumpAndSettle();
+        showFeedback(bodyContext, '最新提示');
+        await tester.pumpAndSettle();
+        final snack = find.byType(SnackBar);
+        expect(find.text('上一条提示'), findsNothing);
+        expect(find.text('最新提示'), findsOneWidget);
+        expect(tester.widget<SnackBar>(snack).behavior, isNull);
+        expect(
+          tester.getSize(snack).width,
+          tester.getSize(find.byType(Scaffold)).width,
+        );
+        final lowerEdge = withNavigation
+            ? find.byType(NavigationBar)
+            : find.byType(Scaffold);
+        final bottom = withNavigation
+            ? tester.getTopLeft(lowerEdge).dy
+            : tester.getBottomLeft(lowerEdge).dy;
+        expect(tester.getBottomLeft(snack).dy, moreOrLessEquals(bottom));
+        await tester.pumpWidget(const SizedBox.shrink());
+      },
+    );
+  }
+
   testWidgets('settings can cancel or confirm clearing history offline', (
     tester,
   ) async {

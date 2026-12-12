@@ -599,6 +599,12 @@ class _DevicePairingPageState extends State<DevicePairingPage> {
 
   bool get _busy => _connecting || _scanningQr;
 
+  @override
+  void dispose() {
+    if (_connecting) unawaited(widget.transport.cancelPairing());
+    super.dispose();
+  }
+
   Future<void> _pair(PairingCandidate candidate) async {
     if (_busy || widget.onPaired == null) return;
     setState(() {
@@ -609,6 +615,14 @@ class _DevicePairingPageState extends State<DevicePairingPage> {
     try {
       if (widget.transport.needsConfirmationCode &&
           candidate.confirmationCode == null) {
+        if (await widget.transport.resumePairing(
+          candidate,
+          pageIsCurrent: () => mounted,
+        )) {
+          if (mounted) widget.onPaired?.call();
+          return;
+        }
+        if (!mounted) return;
         final code = await _requestConfirmationCode();
         if (!mounted) return;
         if (code == null) {
@@ -621,6 +635,7 @@ class _DevicePairingPageState extends State<DevicePairingPage> {
           candidate.name,
           subtitle: candidate.subtitle,
           confirmationCode: code,
+          fromQrCode: candidate.fromQrCode,
         );
       }
       await widget.transport.pair(candidate);
@@ -631,6 +646,9 @@ class _DevicePairingPageState extends State<DevicePairingPage> {
         _failure = failure is FramePairingFailure
             ? failure.message
             : FramePairingFailure.connectionFailed.message;
+        if (candidate.fromQrCode && widget.transport.offersQrFallback) {
+          _method = _PairingMethod.nearby;
+        }
       });
       widget.onBusyChanged?.call(false);
       return;
@@ -687,6 +705,9 @@ class _DevicePairingPageState extends State<DevicePairingPage> {
           _failure = failure;
         });
         if (code == null || !_acceptCode(code)) {
+          if (widget.transport.offersQrFallback) {
+            setState(() => _method = _PairingMethod.nearby);
+          }
           widget.onBusyChanged?.call(false);
         }
       }
@@ -776,6 +797,11 @@ class _DevicePairingPageState extends State<DevicePairingPage> {
             onCandidate: widget.onPaired == null ? null : _pair,
             connecting: _connecting,
           ),
+          if (widget.transport.offersQrFallback)
+            const Padding(
+              padding: EdgeInsets.only(top: 12),
+              child: Text('选择相框后，请核对相框屏幕并输入六位配对码。'),
+            ),
         ],
       ];
 

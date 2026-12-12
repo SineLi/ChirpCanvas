@@ -24,12 +24,31 @@ const WRITE_UUID = '0000FFF2-0000-1000-8000-00805F9B34FB';
 const DEFAULT_ATT_PAYLOAD = 20;
 const MAX_FRAME_BYTES = 1032;
 const PERMISSION_DENIED_CODE = 201;
-const INVALID_PARAMETER_CODE = 401;
-const CAPABILITY_NOT_SUPPORTED_CODE = 801;
 const BLUETOOTH_DISABLED_CODE = 2900003;
 const REAL_ADDRESS_FILTER_MIN_API = 23;
 const MAC_ADDRESS_RE = /^([0-9A-F]{2}:){5}[0-9A-F]{2}$/;
+const FRAME_IDENTITY_RE = /^[0-9a-f]{32}$/;
 const UTF8_DECODER = util.TextDecoder.create('utf-8', { ignoreBOM: true });
+
+enum PeerPersistence { Unavailable = 'unavailable', Failed = 'failed', Persistent = 'persistent' }
+
+interface PeerMapping {
+  deviceId: string;
+  realAddress: string | null;
+  persistence: PeerPersistence;
+  identity: string | null;
+}
+
+interface StoredBinding extends PeerMapping {
+  address: string;
+}
+
+interface ScanTarget {
+  binding: string;
+  deviceId: string | null;
+  realAddress: string | null;
+  failure: string;
+}
 
 export class OhosBleBridge implements MethodCallHandler, StreamHandler {
   private readonly context: common.UIAbilityContext;
@@ -38,19 +57,28 @@ export class OhosBleBridge implements MethodCallHandler, StreamHandler {
   private readonly ownerPath: string;
   private readonly addressPath: string;
   private readonly peerPath: string;
+  private readonly bindingPath: string;
+  private readonly pendingPath: string;
   private events?: EventSink;
   private pending?: MethodResult;
   private deadline?: number;
   private requestingPermission = false;
   private permissionResult?: MethodResult;
+  private permissionMethod?: string;
+  private radioEpoch = 0;
+  private adapterStateCallback?: (state: access.BluetoothState) => void;
   private scanner?: ble.BleScanner;
   private scanCallback?: (report: ble.ScanReport) => void;
-  private finishDiscovery?: () => void;
+  private scanStarted?: Promise<void>;
+  private stoppingScanner?: ble.BleScanner;
+  private stoppingStart?: Promise<void>;
+  private scanStopped: Promise<boolean> = Promise.resolve(true);
+  private finishDiscovery?: (error?: string) => Promise<boolean>;
   private gatt?: ble.GattClientDevice;
   private connectedAddress?: string;
   private connectedDeviceId?: string;
   private connectedRawDeviceId?: string;
-  private readonly seenScanDevices = new Set<string>();
+  private connectedRealAddress?: string;
   private connectionCallback?: (state: ble.BLEConnectionChangeState) => void;
   private characteristicCallback?: (characteristic: ble.BLECharacteristic) => void;
   private input?: ble.BLECharacteristic;
@@ -66,6 +94,8 @@ export class OhosBleBridge implements MethodCallHandler, StreamHandler {
     this.ownerPath = `${context.filesDir}/ble_owner`;
     this.addressPath = `${context.filesDir}/ble_address`;
     this.peerPath = `${context.filesDir}/ble_peer`;
+    this.bindingPath = `${context.filesDir}/ble_binding`;
+    this.pendingPath = `${context.filesDir}/ble_pending_binding`;
     this.methods = new MethodChannel(messenger, 'chirpcanvas/ohos_ble');
     this.eventChannel = new EventChannel(messenger, 'chirpcanvas/ohos_ble_events');
     this.methods.setMethodCallHandler(this);
@@ -95,21 +125,65 @@ export class OhosBleBridge implements MethodCallHandler, StreamHandler {
         case 'boundAddress':
           result.success(this.readSavedAddress());
           break;
+        case 'bindingIdentity': {
+          const address = normalizeAddress(call.args);
+          result.success(address === null ? null : this.readPeerMapping(address)?.identity ?? null);
+          break;
+        }
+        case 'stagePairing':
+          this.stagePairing(normalizeIdentity(call.args), result);
+          break;
+        case 'discardPairing':
+          if (this.ready) this.removePendingPairing(normalizeIdentity(call.args));
+          result.success(null);
+          break;
+        case 'hasPendingPairing':
+          result.success(this.readPendingPairings().length > 0 || this.readSavedAddress() !== null);
+          break;
+        case 'pendingPairing':
+          result.success(this.matchPendingPairing(normalizeIdentity(call.args))?.address ?? null);
+          break;
         case 'rememberAddress': {
           const address = normalizeAddress(call.args);
-          if (address === null) {
+          if (address === null) result.error('badAddress', '', null);
+          else this.rememberAddress(address, null, true, result);
+          break;
+        }
+        case 'commitPairing':
+        case 'rememberConnectionMapping': {
+          const args: Any = call.args;
+          if (!Array.isArray(args)) {
             result.error('badAddress', '', null);
-          } else {
-            this.rememberAddress(address, result);
+            break;
           }
+          const address = normalizeAddress(args[0]);
+          if (address === null) result.error('badAddress', '', null);
+          else this.rememberAddress(address, normalizeIdentity(args[1]), call.method === 'commitPairing', result);
           break;
         }
         case 'disconnect':
+          this.radioEpoch++;
+          this.cancelPermission();
           this.failLink('disconnected');
           result.success(null);
           break;
+        case 'cancelScan': {
+          if (this.permissionMethod === 'scan') {
+            this.cancelPermission();
+          }
+          const finishDiscovery = this.finishDiscovery;
+          if (finishDiscovery) {
+            finishDiscovery('cancelled').then(() => result.success(null));
+          } else {
+            result.success(null);
+          }
+          break;
+        }
         case 'scan':
         case 'connect':
+        case 'connectNearby':
+        case 'connectQr':
+        case 'rediscover':
         case 'write':
           this.handleRadioCall(call, result);
           break;
@@ -135,7 +209,17 @@ export class OhosBleBridge implements MethodCallHandler, StreamHandler {
     // A pairing sheet can restart passive discovery while the already-bound
     // link is sending configuration. Prioritize active GATT operations.
     if (call.method !== 'scan' && this.finishDiscovery) {
-      this.finishDiscovery();
+      const epoch = this.radioEpoch;
+      this.finishDiscovery().then((stopped) => {
+        if (this.closed || this.radioEpoch !== epoch) {
+          result.error('cancelled', '', null);
+        } else if (!stopped) {
+          result.error('stopFailed', '', null);
+        } else {
+          this.handleRadioCall(call, result);
+        }
+      });
+      return;
     }
     if (this.pending || this.requestingPermission) {
       result.error('busy', '', null);
@@ -151,6 +235,7 @@ export class OhosBleBridge implements MethodCallHandler, StreamHandler {
     }
     this.requestingPermission = true;
     this.permissionResult = result;
+    this.permissionMethod = call.method;
     abilityAccessCtrl.createAtManager()
       .requestPermissionsFromUser(this.context, [BLUETOOTH_PERMISSION])
       .then((response) => {
@@ -159,6 +244,7 @@ export class OhosBleBridge implements MethodCallHandler, StreamHandler {
         }
         this.requestingPermission = false;
         this.permissionResult = undefined;
+        this.permissionMethod = undefined;
         if (this.closed) {
           result.error('disconnected', '', null);
           return;
@@ -176,8 +262,17 @@ export class OhosBleBridge implements MethodCallHandler, StreamHandler {
         }
         this.requestingPermission = false;
         this.permissionResult = undefined;
+        this.permissionMethod = undefined;
         result.error('permissionDenied', '', null);
       });
+  }
+
+  private cancelPermission(): void {
+    const result = this.permissionResult;
+    this.requestingPermission = false;
+    this.permissionResult = undefined;
+    this.permissionMethod = undefined;
+    result?.error('cancelled', '', null);
   }
 
   private hasBluetoothPermission(): boolean {
@@ -199,74 +294,161 @@ export class OhosBleBridge implements MethodCallHandler, StreamHandler {
     }
   }
 
-  private async rememberAddress(address: string, result: MethodResult): Promise<void> {
+  private stagePairing(identity: string | null, result: MethodResult): void {
+    if (!this.ready || !this.connectedAddress || !this.connectedDeviceId) {
+      result.error('disconnected', '', null);
+      return;
+    }
+    // Keep an intent per peer. A failed attempt on a second frame must
+    // never replace the only evidence of a lost Bind acknowledgement.
+    const intents = this.readPendingPairings();
+    const saved = this.readBindingRecord(this.bindingPath);
+    const prior = saved && this.matchesConnectedPeer(saved, identity) ? saved :
+      intents.find((entry) => this.matchesConnectedPeer(entry, identity));
+    const address = prior?.address ?? this.connectedAddress;
+    const others = intents.filter((entry) => !this.matchesConnectedPeer(entry, identity));
+    if ((saved && saved.address === address && saved !== prior) ||
+      others.some((entry) => entry.address === address)) {
+      // The OS can reassign a virtual address. Do not reuse another
+      // frame's history key even when the new pairing code is correct.
+      result.error('identityUnverified', '', null);
+      return;
+    }
+    const pending: StoredBinding = {
+      address,
+      deviceId: this.connectedDeviceId,
+      realAddress: this.connectedRealAddress ?? null,
+      persistence: PeerPersistence.Unavailable,
+      identity
+    };
+    others.push(pending);
+    this.writePendingPairings(others);
+    result.success(address);
+  }
+
+  private matchPendingPairing(identity: string | null): StoredBinding | null {
+    if (!this.ready) return null;
+    const pending = this.readPendingPairings().find((entry) => this.matchesConnectedPeer(entry, identity));
+    if (pending) return pending;
+    const saved = this.readBindingRecord(this.bindingPath);
+    return saved && this.matchesConnectedPeer(saved, identity) ? saved : null;
+  }
+
+  private matchesConnectedPeer(record: StoredBinding, identity: string | null): boolean {
+    if (record.identity !== null) {
+      return identity === record.identity;
+    }
+    if (record.realAddress !== null && this.connectedRealAddress !== undefined) {
+      return record.realAddress === this.connectedRealAddress;
+    }
+    return record.deviceId === this.connectedDeviceId && this.isValidRandomDeviceId(record.deviceId);
+  }
+
+  private async rememberAddress(address: string, identity: string | null, newBinding: boolean,
+    result: MethodResult): Promise<void> {
     try {
       const previousAddress = this.readSavedAddress();
-      const previousPeer = this.readSavedPeerId();
-      const peerId = this.connectedAddress === address && this.connectedDeviceId !== undefined
-        ? this.connectedDeviceId
-        : address;
-      const rawPeerId = this.connectedAddress === address && this.connectedRawDeviceId !== undefined
-        ? this.connectedRawDeviceId
-        : peerId;
-      this.writeAtomic(this.addressPath, encodeAscii(address));
-      if (peerId !== address) {
-        this.writeAtomic(this.peerPath, encodeAscii(`${address}\n${peerId}`));
-      } else {
-        this.removeFileIfExists(this.peerPath);
-      }
-      await this.persistPeerDeviceId(peerId, rawPeerId, previousPeer ?? previousAddress);
-      if (this.closed) {
-        result.error('disconnected', '', null);
+      const previousPeer = previousAddress === null ? null : this.readPeerMapping(previousAddress);
+      const pending = newBinding ? this.matchPendingPairing(identity) : null;
+      const peerId = this.connectedDeviceId;
+      const checkedIdentity = identity !== null && previousPeer?.identity === identity;
+      if (!this.ready || !peerId ||
+        (newBinding && this.connectedAddress !== address && pending?.address !== address) ||
+        (!newBinding && (previousAddress !== address ||
+          (previousPeer?.identity != null && !checkedIdentity) ||
+          (this.connectedAddress !== address && !checkedIdentity)))) {
+        result.error('identityUnverified', '', null);
         return;
       }
+      const record: StoredBinding = {
+        address,
+        deviceId: peerId,
+        realAddress: this.connectedRealAddress ?? (previousAddress === address ? previousPeer?.realAddress : null) ?? null,
+        persistence: previousPeer?.deviceId === peerId ? previousPeer.persistence : PeerPersistence.Unavailable,
+        identity
+      };
+      const saved = this.readBindingRecord(this.bindingPath);
+      if (!saved || saved.address !== address || saved.deviceId !== peerId ||
+        saved.realAddress !== record.realAddress || saved.identity !== identity) {
+        this.writeBindingRecord(this.bindingPath, record);
+      }
+      if (newBinding) this.removePendingPairing(identity);
+
+      // The recoverable App record is already durable. The platform call may
+      // fail or outlive this link, and must not hold up the pairing response.
+      this.updatePersistence(record, this.connectedRawDeviceId ?? peerId, previousPeer?.deviceId);
       result.success(null);
     } catch (_) {
-      if (!this.closed) {
-        result.error('storageUnavailable', '', null);
-      }
+      result.error('storageUnavailable', '', null);
     }
   }
 
-  private async persistPeerDeviceId(
-    peerId: string,
-    rawPeerId: string,
-    previousPeerId: string | null
-  ): Promise<void> {
-    if (!this.hasPermission(BLUETOOTH_PERMISSION) ||
-      !this.hasPermission(PERSISTENT_MAC_PERMISSION) ||
-      !this.isBluetoothEnabled()) {
+  private readPendingPairings(): StoredBinding[] {
+    const bytes = this.readFileBytes(this.pendingPath);
+    // The original single five-line record is a one-element journal.
+    return bytes === null ? [] : decodeAscii(bytes).split('|').map((entry) => this.parseBindingRecord(entry));
+  }
+
+  private writePendingPairings(records: StoredBinding[]): void {
+    if (records.length === 0) {
+      if (fileIo.accessSync(this.pendingPath)) fileIo.unlinkSync(this.pendingPath);
       return;
     }
-    let existing = new Map<string, string>();
+    this.writeAtomic(this.pendingPath, encodeAscii(records.map((entry) => this.bindingText(entry)).join('|')));
+  }
+
+  private removePendingPairing(identity: string | null): void {
     try {
-      for (const id of access.getPersistentDeviceIds()) {
-        const normalized = normalizeAddress(id);
-        if (normalized !== null) {
-          existing.set(normalized, id);
-        }
-      }
+      const intents = this.readPendingPairings();
+      // This is still the connection that just received the Bind reply.
+      // Legacy peers may lack both a stable identity and a persistent alias.
+      const others = intents.filter((entry) =>
+        !this.matchesConnectedPeer(entry, identity) &&
+        !(identity === null && entry.identity === null &&
+          entry.address === this.connectedAddress && entry.deviceId === this.connectedDeviceId));
+      if (others.length !== intents.length) this.writePendingPairings(others);
     } catch (_) {
-      existing = new Map<string, string>();
+      // A leftover intent can only reauthorize the same verified frame.
     }
-    if (previousPeerId !== null && previousPeerId !== peerId) {
-      const stale = existing.get(previousPeerId);
-      if (stale !== undefined) {
-        try {
-          await access.deletePersistentDeviceId(stale);
-        } catch (_) {
-          // Best-effort cleanup of the previous persistent virtual MAC.
-        }
+  }
+
+  private async updatePersistence(record: StoredBinding, rawDeviceId: string, previousPeer?: string): Promise<void> {
+    try {
+      const persistence = await this.persistPeerDeviceId(record.deviceId, rawDeviceId);
+      const current = this.readBindingRecord(this.bindingPath);
+      if (!current || current.address !== record.address || current.deviceId !== record.deviceId ||
+        current.realAddress !== record.realAddress || current.identity !== record.identity) {
+        return;
       }
+      if (persistence !== current.persistence) {
+        current.persistence = persistence;
+        this.writeBindingRecord(this.bindingPath, current);
+      }
+      if (persistence === PeerPersistence.Persistent && previousPeer && previousPeer !== record.deviceId) {
+        await access.deletePersistentDeviceId(previousPeer);
+      }
+    } catch (error) {
+      console.warn(`ChirpBLE update persist result failed: ${(error as BusinessError).code}`);
     }
-    if (!existing.has(peerId)) {
-      try {
+  }
+
+  private async persistPeerDeviceId(peerId: string, rawPeerId: string): Promise<PeerPersistence> {
+    if (!this.hasPermission(BLUETOOTH_PERMISSION) ||
+      !this.hasPermission(PERSISTENT_MAC_PERMISSION)) {
+      return PeerPersistence.Unavailable;
+    }
+    try {
+      if (access.getPersistentDeviceIds().some((id) => normalizeAddress(id) === peerId)) {
+        return PeerPersistence.Persistent;
+      }
+      if (this.isValidRandomDeviceId(rawPeerId)) {
         await access.addPersistentDeviceId(rawPeerId);
-      } catch (_) {
-        // Ignore if the system does not recognize peerId as a random device ID
-        // or the profile was signed without ACL in a local debug build.
+        return PeerPersistence.Persistent;
       }
+    } catch (error) {
+      console.warn(`ChirpBLE persist peer failed: ${(error as BusinessError).code}`);
     }
+    return PeerPersistence.Failed;
   }
 
   private isValidRandomDeviceId(address: string): boolean {
@@ -287,23 +469,52 @@ export class OhosBleBridge implements MethodCallHandler, StreamHandler {
     }
   }
 
+  private watchAdapter(): void {
+    if (this.adapterStateCallback) return;
+    const callback = (state: access.BluetoothState): void => {
+      if (this.closed || state !== access.BluetoothState.STATE_OFF) return;
+      this.radioEpoch++;
+      this.cancelPermission();
+      this.failLink('bluetoothOff');
+      // Once the radio is off, the system no longer owns the previous scan.
+      this.stoppingScanner = undefined;
+      this.stoppingStart = undefined;
+      this.scanStopped = Promise.resolve(true);
+    };
+    try {
+      access.on('stateChange', callback);
+      this.adapterStateCallback = callback;
+    } catch (_) {
+      // Explicit stop and request deadlines still apply without this observer.
+    }
+  }
+
   private radio(call: MethodCall, result: MethodResult): void {
     if (!this.isBluetoothEnabled()) {
       result.error('bluetoothOff', '', null);
       return;
     }
+    this.watchAdapter();
     switch (call.method) {
       case 'scan':
         this.startScan(null, result);
         break;
-      case 'connect': {
+      case 'connect':
+      case 'connectNearby':
+      case 'connectQr':
+      case 'rediscover': {
         const address = normalizeAddress(call.args);
         if (address === null) {
           result.error('badAddress', '', null);
           return;
         }
+        const target = this.scanTarget(call.method, address);
+        if (target === null) {
+          result.error(call.method === 'connectQr' ? 'qrAddressUnavailable' : 'identityUnverified', '', null);
+          return;
+        }
         this.releaseLink();
-        this.startScan(address, result);
+        this.startScan(target, result);
         break;
       }
       case 'write': {
@@ -327,99 +538,134 @@ export class OhosBleBridge implements MethodCallHandler, StreamHandler {
     }
   }
 
-  private startScan(
-    targetAddress: string | null,
-    result: MethodResult,
-    useRealAddressFilter = true
-  ): void {
+  private scanTarget(method: string, binding: string): ScanTarget | null {
+    const exactAddressAvailable = deviceInfo.sdkApiVersion >= REAL_ADDRESS_FILTER_MIN_API;
+    if (method === 'connectQr') {
+      return exactAddressAvailable
+        ? { binding, deviceId: null, realAddress: binding, failure: 'qrAddressUnavailable' }
+        : null;
+    }
+    if (method === 'connectNearby') {
+      return { binding, deviceId: binding, realAddress: null, failure: 'notFound' };
+    }
+    if (this.readSavedAddress() !== binding) {
+      return null;
+    }
+    const mapping = this.readPeerMapping(binding);
+    const peerId = mapping?.deviceId ?? binding;
+    const realAddress = mapping?.realAddress ?? null;
+    const validPeer = this.isValidRandomDeviceId(peerId);
+    if (exactAddressAvailable && realAddress !== null && (method === 'rediscover' || !validPeer)) {
+      return { binding, deviceId: null, realAddress, failure: 'identityUnverified' };
+    }
+    return validPeer ? { binding, deviceId: peerId, realAddress, failure: 'identityUnverified' } : null;
+  }
+
+  private async startScan(target: ScanTarget | null, result: MethodResult): Promise<void> {
     const found = new Map<string, Map<string, string>>();
+    const finishDiscovery = async (error?: string): Promise<boolean> => {
+      this.finishDiscovery = undefined;
+      const stopping = this.stopScan();
+      if (error !== undefined && this.pending === result) {
+        this.finish(undefined, error);
+      }
+      const stopped = await stopping;
+      if (this.pending === result) {
+        this.finish(Array.from(found.values()), error ?? (stopped ? undefined : 'stopFailed'));
+      }
+      return stopped;
+    };
+    this.begin(result, target === null ? 3500 : 8000, () => {
+      if (target === null) {
+        finishDiscovery();
+      } else {
+        this.failLink(target.failure);
+      }
+    });
+    if (target === null) {
+      this.finishDiscovery = finishDiscovery;
+    }
+
+    const stopped = await this.waitForScanStop();
+    if (this.closed || this.pending !== result ||
+      (target === null && this.finishDiscovery !== finishDiscovery)) {
+      return;
+    }
+    if (!stopped) {
+      this.failLink('stopFailed');
+      return;
+    }
+
     let scanner: ble.BleScanner;
     try {
       scanner = ble.createBleScanner();
     } catch (error) {
-      result.error(mapBleError(error, 'scanFailed'), '', null);
+      this.failLink(mapBleError(error, target?.failure ?? 'scanFailed'));
       return;
     }
-
-    const mappedPeerId = targetAddress === null ? null : this.readMappedPeerId(targetAddress);
-    const validMappedPeer = mappedPeerId !== null && this.isValidRandomDeviceId(mappedPeerId)
-      ? mappedPeerId
-      : null;
-    const knownVirtualTarget = targetAddress !== null &&
-      (validMappedPeer !== null ||
-        this.seenScanDevices.has(targetAddress) ||
-        this.isValidRandomDeviceId(targetAddress));
-    const filteringByRealAddress = targetAddress !== null &&
-      !knownVirtualTarget &&
-      useRealAddressFilter &&
-      deviceInfo.sdkApiVersion >= REAL_ADDRESS_FILTER_MIN_API;
-
+    const filteringByRealAddress = target !== null && target.deviceId === null;
+    const matches = new Map<string, ble.ScanResult>();
+    let matchScheduled = false;
     const callback = (report: ble.ScanReport): void => {
       if (this.scanner !== scanner || this.scanCallback !== callback) {
         return;
       }
       for (const item of report.scanResult) {
         const deviceId = normalizeAddress(item.deviceId);
-        if (deviceId === null) {
+        if (deviceId === null || item.connectable === false) {
           continue;
         }
-        const name = resolveDeviceName(item);
-        if (name === null || (name !== 'E104-BT5005A' && !name.startsWith('ChirpCanvas'))) {
-          continue;
-        }
-        if (targetAddress === null) {
-          this.seenScanDevices.add(deviceId);
+        if (target === null) {
+          const name = resolveDeviceName(item);
+          if (name === null || (name !== 'E104-BT5005A' && !name.startsWith('ChirpCanvas'))) {
+            continue;
+          }
           const entry = new Map<string, string>();
           entry.set('address', deviceId);
           entry.set('name', name);
           found.set(deviceId, entry);
-        } else {
-          const reportedAddress = item.address ? normalizeAddress(item.address.address) : null;
-          const matched = filteringByRealAddress ||
-            deviceId === targetAddress ||
-            (validMappedPeer !== null && deviceId === validMappedPeer) ||
-            (reportedAddress !== null && reportedAddress === targetAddress);
-          if (matched) {
-            this.stopScan();
-            this.connectedAddress = targetAddress;
-            this.connectedDeviceId = deviceId;
-            this.connectedRawDeviceId = item.deviceId.trim();
-            this.connectGatt(item.deviceId);
-            return;
-          }
+          continue;
+        }
+        const realAddress = reportedRealAddress(item);
+        const couldMatch = filteringByRealAddress || deviceId === target.deviceId;
+        if (couldMatch && target.realAddress !== null && realAddress !== null &&
+          realAddress !== target.realAddress) {
+          this.failLink(target.failure);
+          return;
+        }
+        if (filteringByRealAddress || deviceId === target.deviceId) {
+          matches.set(deviceId, item);
+        }
+      }
+      if (target !== null && matches.size > 0) {
+        if (matches.size !== 1) {
+          this.failLink(target.failure);
+          return;
+        }
+        const connectMatch = (): void => {
+          if (this.scanner !== scanner || this.scanCallback !== callback) return;
+          matches.forEach((item, deviceId) => this.connectAfterScan(result, target, item, deviceId));
+        };
+        if (!filteringByRealAddress) {
+          connectMatch();
+        } else if (!matchScheduled) {
+          // API 26 can report virtual IDs even with an exact real-address filter.
+          // Reject conflicting results across adjacent reports before connecting.
+          matchScheduled = true;
+          setTimeout(connectMatch, 500);
         }
       }
     };
 
-    if (targetAddress === null) {
-      this.finishDiscovery = (): void => {
-        this.stopScan();
-        this.finish(Array.from(found.values()));
-      };
-    }
-
-    this.begin(result, targetAddress === null ? 3500 : 8000, () => {
-      if (targetAddress === null) {
-        this.finishDiscovery?.();
-      } else {
-        this.stopScan();
-        this.finish(undefined, 'notFound');
-      }
-    });
-
     this.scanner = scanner;
     this.scanCallback = callback;
-
-    const filters: Array<ble.ScanFilter> = filteringByRealAddress && targetAddress !== null
+    const actualAddress = target?.realAddress ?? null;
+    const filters: Array<ble.ScanFilter> = filteringByRealAddress && actualAddress !== null
       ? [
           {
             serviceUuid: SERVICE_UUID,
-            deviceId: targetAddress
-          },
-          {
-            serviceUuid: SERVICE_UUID,
             address: {
-              address: targetAddress,
+              address: actualAddress,
               addressType: bluetoothCommon.BluetoothAddressType.REAL,
               rawAddressType: bluetoothCommon.BluetoothRawAddressType.PUBLIC
             }
@@ -427,7 +673,7 @@ export class OhosBleBridge implements MethodCallHandler, StreamHandler {
           {
             serviceUuid: SERVICE_UUID,
             address: {
-              address: targetAddress,
+              address: actualAddress,
               addressType: bluetoothCommon.BluetoothAddressType.REAL,
               rawAddressType: bluetoothCommon.BluetoothRawAddressType.RANDOM
             }
@@ -439,33 +685,46 @@ export class OhosBleBridge implements MethodCallHandler, StreamHandler {
       dutyMode: ble.ScanDuty.SCAN_MODE_LOW_LATENCY,
       matchMode: ble.MatchMode.MATCH_MODE_AGGRESSIVE
     };
-    const handleStartFailure = (error: Object): void => {
-      if (this.scanner !== scanner) {
-        return;
-      }
-      const errCode = (error as BusinessError).code;
-      if (filteringByRealAddress &&
-        (errCode === INVALID_PARAMETER_CODE || errCode === CAPABILITY_NOT_SUPPORTED_CODE)) {
-        this.stopScan();
-        this.startScan(targetAddress, result, false);
-        return;
-      }
-      const code = mapBleError(error, 'scanFailed');
-      if (targetAddress === null) {
-        this.stopScan();
-        this.finish(undefined, code);
-      } else {
-        this.failLink(code);
-      }
-    };
     try {
       scanner.on('BLEDeviceFind', callback);
-      scanner.startScan(filters, options).catch((error: BusinessError) => {
-        handleStartFailure(error);
-      });
+      const started = scanner.startScan(filters, options);
+      this.scanStarted = started;
+      await started;
     } catch (error) {
-      handleStartFailure(error);
+      if (this.scanner === scanner) {
+        console.warn(`ChirpBLE start scan failed: ${(error as BusinessError).code}`);
+        this.failLink(mapBleError(error, target?.failure ?? 'scanFailed'));
+      }
     }
+  }
+
+  private async waitForDiscoveryStop(stopping: Promise<boolean>): Promise<boolean> {
+    let timeout: number | undefined;
+    try {
+      const deadline = new Promise<boolean>((resolve) => {
+        timeout = setTimeout(() => resolve(false), 2000);
+      });
+      return await Promise.race([stopping, deadline]);
+    } finally {
+      if (timeout !== undefined) clearTimeout(timeout);
+    }
+  }
+
+  private async connectAfterScan(result: MethodResult, target: ScanTarget, item: ble.ScanResult,
+    deviceId: string): Promise<void> {
+    const stopped = await this.stopScan();
+    if (this.closed || this.pending !== result) {
+      return;
+    }
+    if (!stopped) {
+      this.failLink('stopFailed');
+      return;
+    }
+    this.connectedAddress = target.binding;
+    this.connectedDeviceId = deviceId;
+    this.connectedRawDeviceId = item.deviceId;
+    this.connectedRealAddress = reportedRealAddress(item) ?? target.realAddress ?? undefined;
+    this.connectGatt(item.deviceId);
   }
 
   private connectGatt(deviceId: string): void {
@@ -644,25 +903,68 @@ export class OhosBleBridge implements MethodCallHandler, StreamHandler {
     }
   }
 
-  private stopScan(): void {
+  private stopScan(): Promise<boolean> {
     this.finishDiscovery = undefined;
     const scanner = this.scanner;
     const callback = this.scanCallback;
+    const started = this.scanStarted;
     this.scanner = undefined;
     this.scanCallback = undefined;
-    if (!scanner) {
-      return;
-    }
-    try {
+    this.scanStarted = undefined;
+    if (scanner) {
+      this.stoppingScanner = scanner;
+      this.stoppingStart = started;
       if (callback) {
-        scanner.off('BLEDeviceFind', callback);
+        try {
+          scanner.off('BLEDeviceFind', callback);
+        } catch (_) {
+          // A late callback still fails the scanner identity check.
+        }
       }
-      scanner.stopScan().catch(() => {
-        // Ignore teardown errors if Bluetooth was turned off or permission revoked.
-      });
-    } catch (_) {
-      // Ignore teardown errors if Bluetooth was turned off or permission revoked.
+      this.scanStopped = this.waitForDiscoveryStop(this.stopScanner(scanner, started));
     }
+    return this.scanStopped;
+  }
+
+  private async waitForScanStop(): Promise<boolean> {
+    const previous = this.scanStopped;
+    if (await previous) {
+      return true;
+    }
+    if (previous !== this.scanStopped) {
+      return this.scanStopped;
+    }
+    const scanner = this.stoppingScanner;
+    if (!scanner) {
+      return true;
+    }
+    // The last stop failed or timed out. Retry on the same scanner, retaining
+    // its start result. No new scanner may start without a confirmed stop.
+    this.scanStopped = this.waitForDiscoveryStop(this.stopScanner(scanner, this.stoppingStart));
+    return this.scanStopped;
+  }
+
+  private async stopScanner(scanner: ble.BleScanner, started?: Promise<void>): Promise<boolean> {
+    let startSucceeded = started !== undefined;
+    try {
+      await started;
+    } catch (_) {
+      startSucceeded = false;
+    }
+    if (this.stoppingScanner !== scanner) return true;
+    try {
+      await scanner.stopScan();
+    } catch (error) {
+      if (startSucceeded && this.stoppingScanner === scanner) {
+        console.warn(`ChirpBLE stop scan failed: ${(error as BusinessError).code}`);
+        return false;
+      }
+    }
+    if (this.stoppingScanner === scanner) {
+      this.stoppingScanner = undefined;
+      this.stoppingStart = undefined;
+    }
+    return true;
   }
 
   private failLink(error: string): void {
@@ -679,6 +981,7 @@ export class OhosBleBridge implements MethodCallHandler, StreamHandler {
     this.connectedAddress = undefined;
     this.connectedDeviceId = undefined;
     this.connectedRawDeviceId = undefined;
+    this.connectedRealAddress = undefined;
     this.connectionCallback = undefined;
     this.characteristicCallback = undefined;
     this.input = undefined;
@@ -726,6 +1029,9 @@ export class OhosBleBridge implements MethodCallHandler, StreamHandler {
       }
       return saved;
     }
+    if (this.readSavedAddress() !== null || this.readPendingPairings().length > 0) {
+      throw new Error('Missing saved BLE owner');
+    }
     const random = cryptoFramework.createRandom();
     let created: Uint8Array;
     do {
@@ -736,6 +1042,8 @@ export class OhosBleBridge implements MethodCallHandler, StreamHandler {
   }
 
   private readSavedAddress(): string | null {
+    const record = this.readBindingRecord(this.bindingPath);
+    if (record) return record.address;
     const saved = this.readFileBytes(this.addressPath);
     if (saved === null) {
       return null;
@@ -743,37 +1051,55 @@ export class OhosBleBridge implements MethodCallHandler, StreamHandler {
     return normalizeAddress(decodeAscii(saved));
   }
 
-  private readSavedPeerId(): string | null {
+  private readPeerMapping(binding: string): PeerMapping | null {
+    const current = this.readBindingRecord(this.bindingPath);
+    if (current) return current.address === binding ? current : null;
     const saved = this.readFileBytes(this.peerPath);
     if (saved === null) {
       return null;
     }
     const parts = decodeAscii(saved).split('\n');
-    return parts.length >= 2 ? normalizeAddress(parts[1]) : null;
-  }
-
-  private readMappedPeerId(address: string): string | null {
-    const saved = this.readFileBytes(this.peerPath);
-    if (saved === null) {
+    if (parts.length < 2 || normalizeAddress(parts[0]) !== binding) {
       return null;
     }
-    const parts = decodeAscii(saved).split('\n');
-    if (parts.length < 2) {
+    const deviceId = normalizeAddress(parts[1]);
+    if (deviceId === null) {
       return null;
     }
-    const bound = normalizeAddress(parts[0]);
-    const peer = normalizeAddress(parts[1]);
-    return bound === address ? peer : null;
+    // The previous format only wrote a distinct peer for QR (actual MAC) pairing.
+    const realAddress = parts.length >= 3 ? normalizeAddress(parts[2]) :
+      deviceId !== binding ? binding : null;
+    const persistence = parts[3] === PeerPersistence.Persistent ? PeerPersistence.Persistent :
+      parts[3] === PeerPersistence.Failed ? PeerPersistence.Failed : PeerPersistence.Unavailable;
+    return { deviceId, realAddress, persistence, identity: null };
   }
 
-  private removeFileIfExists(path: string): void {
-    try {
-      if (fileIo.accessSync(path)) {
-        fileIo.unlinkSync(path);
-      }
-    } catch (_) {
-      // Best-effort cleanup of optional peer mapping file.
+  private readBindingRecord(path: string): StoredBinding | null {
+    const bytes = this.readFileBytes(path);
+    return bytes === null ? null : this.parseBindingRecord(decodeAscii(bytes));
+  }
+
+  private parseBindingRecord(text: string): StoredBinding {
+    const parts = text.split('\n');
+    const address = normalizeAddress(parts[0]);
+    const deviceId = normalizeAddress(parts[1]);
+    const identity = normalizeIdentity(parts[4]);
+    if (address === null || deviceId === null || parts.length !== 5 ||
+      (parts[4].length > 0 && identity === null)) {
+      throw new Error('Invalid BLE binding record');
     }
+    const persistence = parts[3] === PeerPersistence.Persistent ? PeerPersistence.Persistent :
+      parts[3] === PeerPersistence.Failed ? PeerPersistence.Failed : PeerPersistence.Unavailable;
+    return { address, deviceId, realAddress: normalizeAddress(parts[2]), persistence, identity };
+  }
+
+  private bindingText(record: StoredBinding): string {
+    return `${record.address}\n${record.deviceId}\n${record.realAddress ?? ''}\n` +
+      `${record.persistence}\n${record.identity ?? ''}`;
+  }
+
+  private writeBindingRecord(path: string, record: StoredBinding): void {
+    this.writeAtomic(path, encodeAscii(this.bindingText(record)));
   }
 
   private readFileBytes(path: string): Uint8Array | null {
@@ -802,7 +1128,10 @@ export class OhosBleBridge implements MethodCallHandler, StreamHandler {
     );
     try {
       const copy = bytes.slice();
-      fileIo.writeSync(file.fd, copy.buffer);
+      if (fileIo.writeSync(file.fd, copy.buffer) !== copy.byteLength) {
+        throw new Error('Incomplete BLE record write');
+      }
+      fileIo.fsyncSync(file.fd);
     } finally {
       fileIo.closeSync(file);
     }
@@ -811,14 +1140,28 @@ export class OhosBleBridge implements MethodCallHandler, StreamHandler {
 
   close(): void {
     this.closed = true;
-    const permissionResult = this.permissionResult;
-    this.requestingPermission = false;
-    this.permissionResult = undefined;
-    permissionResult?.error('disconnected', '', null);
+    this.radioEpoch++;
+    if (this.adapterStateCallback) {
+      try {
+        access.off('stateChange', this.adapterStateCallback);
+      } catch (_) {
+        // The callback ignores states after close.
+      }
+    }
+    this.cancelPermission();
     this.failLink('disconnected');
     this.events = undefined;
     this.methods.setMethodCallHandler(null);
   }
+}
+
+function reportedRealAddress(result: ble.ScanResult): string | null {
+  if (deviceInfo.sdkApiVersion < REAL_ADDRESS_FILTER_MIN_API) {
+    return null;
+  }
+  const address = result.address;
+  return address && address.addressType === bluetoothCommon.BluetoothAddressType.REAL
+    ? normalizeAddress(address.address) : null;
 }
 
 function normalizeAddress(raw: Any): string | null {
@@ -827,6 +1170,10 @@ function normalizeAddress(raw: Any): string | null {
   }
   const normalized = raw.trim().toUpperCase();
   return MAC_ADDRESS_RE.test(normalized) ? normalized : null;
+}
+
+function normalizeIdentity(raw: Any): string | null {
+  return typeof raw === 'string' && FRAME_IDENTITY_RE.test(raw) ? raw : null;
 }
 
 function sameUuid(first: string, second: string): boolean {
