@@ -88,6 +88,16 @@ release_alive() {
     test "$(readlink "/proc/$running/exe" 2>/dev/null)" = "$1"
 }
 
+legacy_ready() {
+    local running
+    running=$(cat "$pid" 2>/dev/null) || return 1
+    awk -v pid="$running" '
+        $1 == "state:" && $2 == "RUNNING" { active = 1 }
+        $1 == "owner_pid" && $3 == pid { owner = 1 }
+        END { exit !(active && owner) }
+    ' /proc/asound/card0/pcm0c/sub0/status
+}
+
 stop_release() {
     local service=$1 waited=0
     if release_alive "$service"; then
@@ -101,7 +111,7 @@ stop_release() {
 }
 
 start_release() {
-    local service=$1 model=$2 overlay=$3 panel=$4 mode=$5
+    local service=$1 model=$2 overlay=$3 panel=$4
     test -d "$field/state" && test -s "$field/ble-address" || return 1
     test "$(cat /proc/asound/card0/pcm0c/sub0/hw_params)" = closed || return 1
     local prealloc=/proc/asound/card0/pcm0c/sub0/prealloc prealloc_kib
@@ -110,8 +120,8 @@ start_release() {
     fi
 
     set -- "$service" "$field/state" "$model" --panel-assets "$panel" \
-        --ble-address "$(cat "$field/ble-address")" --nand-log "$log" --field-log "$storage/windows.bin"
-    if test "$mode" = trial; then set -- "$@" --update-health "$health"; fi
+        --ble-address "$(cat "$field/ble-address")" --nand-log "$log" --field-log "$storage/windows.bin" \
+        --update-health "$health"
     if test -n "$overlay"; then set -- "$@" --field-overlay "$overlay"; fi
     mkdir -p "$field/debug" || return
     ln -sfn "$log" /run/chirpcanvas-first-board.log || return

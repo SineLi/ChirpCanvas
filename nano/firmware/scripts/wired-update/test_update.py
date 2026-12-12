@@ -41,17 +41,28 @@ board_matches() { return 0; }
 prepare_platform() { return 0; }
 release_info() { head -n1 "$1"; }
 release_alive() { test "$(cat "$root/alive" 2>/dev/null)" = "$1"; }
+legacy_ready() { return 0; }
 stop_release() { if release_alive "$1"; then rm "$root/alive"; fi; }
 start_release() {
+    test ! -e "$root/alive" || return 1
     if grep -q FAIL "$1"; then return 1; fi
+    if grep -Fxq "$1" "$root/exit-after-fork"; then return 0; fi
     printf '%s\\n' "$1" > "$root/alive"
+    if grep -Fxq "$1" "$root/no-health"; then return 0; fi
     echo 'npu=ok live_pcm_periods=100' > "$health"
 }
+sleep() { :; }
 """)
         legacy = self.root / "legacy.sh"
-        legacy.write_text('#!/bin/sh\nif test "$1" = start; then echo legacy > "$(dirname "$0")/alive"; fi\n')
+        legacy.write_text("""#!/bin/sh
+root=$(dirname "$0")
+if test "$1" = start && test ! -e "$root/fail-legacy"; then
+    echo legacy > "$root/alive"
+fi
+""")
         legacy.chmod(0o700)
-        for name in ("alive", "boot-id", "legacy-version", "model", "overlay", "saved-settings"):
+        for name in ("alive", "boot-id", "legacy-version", "model", "overlay", "saved-settings",
+                     "exit-after-fork", "no-health"):
             (self.root / name).write_text("legacy\n")
         panel = self.root / "base-panel"
         panel.mkdir()
@@ -129,6 +140,42 @@ start_release() {
         (self.root / "alive").unlink()
         self.assertIn("COMMIT version=u2", self.run_update("start"))
         self.assertIn("current=2 previous=1", self.run_update("status"))
+
+    def test_committed_boot_falls_back_when_launching_child_exits(self):
+        self.assert_committed_boot_falls_back("exit-after-fork", "process_exited")
+
+    def test_committed_boot_stops_unready_child_before_fallback(self):
+        self.assert_committed_boot_falls_back("no-health", "health_timeout")
+
+    def test_returns_failure_when_legacy_fallback_exits(self):
+        self.upload(1)
+        self.run_update("apply")
+        (self.root / "alive").unlink()
+        self.assertIn("COMMIT version=u1", self.run_update("start"))
+        (self.root / "alive").unlink()
+        (self.root / "exit-after-fork").write_text(f"{self.root / 'releases/1/service'}\n")
+        (self.root / "fail-legacy").touch()
+        output = self.run_update("start", success=False)
+        self.assertIn("FALLBACK failed=1 previous=legacy", output)
+        self.assertIn("START_FAILED sequence=legacy reason=process_exited", output)
+
+    def assert_committed_boot_falls_back(self, fault, reason):
+        for number in (1, 2):
+            self.upload(number)
+            self.run_update("apply")
+            (self.root / "alive").unlink()
+            self.assertIn(f"COMMIT version=u{number}", self.run_update("start"))
+        current = self.root / "releases/2/service"
+        previous = self.root / "releases/1/service"
+        (self.root / "alive").unlink()
+        (self.root / fault).write_text(f"{current}\n")
+
+        output = self.run_update("start")
+        self.assertIn(f"START_FAILED sequence=2 reason={reason}", output)
+        self.assertIn("FALLBACK failed=2 previous=1", output)
+        self.assertIn("HEALTH sequence=1", output)
+        self.assertEqual((self.root / "alive").read_text(), f"{previous}\n")
+        self.assertIn("current=1 previous=legacy candidate=- floor=2", self.run_update("status"))
 
 
 if __name__ == "__main__":

@@ -117,9 +117,39 @@ verify_package() {
     report "VERIFIED version=$version sequence=$number board=$target signature=ed25519 manifest=$(hash "$manifest") model=$model_mode panel=$panel_mode"
 }
 
+wait_for_release() {
+    local slot=$1 service=$2 waited=0
+    # The daemonizing launcher only confirms the fork. Require fresh health
+    # evidence on every boot, including after the release has been committed.
+    while test "$waited" -lt 45; do
+        if release_alive "$service"; then
+            if test "$slot" = legacy; then
+                if legacy_ready; then
+                    report 'HEALTH sequence=legacy live_pcm=running'
+                    return 0
+                fi
+            elif test -s "$health"; then
+                report "HEALTH sequence=$slot $(cat "$health")"
+                return 0
+            fi
+        elif test "$waited" -ge 2; then
+            report "START_FAILED sequence=$slot reason=process_exited"
+            return 1
+        fi
+        sleep 1
+        waited=$((waited + 1))
+    done
+    report "START_FAILED sequence=$slot reason=health_timeout"
+    return 1
+}
+
 boot_release() {
-    local slot=$1 require_health=$2 waited=0
-    if test "$slot" = legacy; then "$legacy_boot" start 9>&-; return; fi
+    local slot=$1
+    if test "$slot" = legacy; then
+        "$legacy_boot" start 9>&- || return
+        wait_for_release "$slot" "$legacy_service"
+        return
+    fi
     local package=$releases/$slot
     prepare_platform || return
     verify_package "$package" || return
@@ -127,21 +157,11 @@ boot_release() {
         test "$(release_info "$package/service")" != "$version $contract"; then
         reject "service contract or slot mismatch sequence=$slot"; return 1
     fi
-    if release_alive "$package/service"; then return; fi
-    rm -f "$health"
-    start_release "$package/service" "$model" "$overlay" "$panel" "$require_health" 9>&- || return
-    if test "$require_health" = trial; then
-        while test "$waited" -lt 45; do
-            if release_alive "$package/service" && test -s "$health"; then
-                report "HEALTH sequence=$slot $(cat "$health")"
-                return 0
-            fi
-            if test "$waited" -ge 2 && ! release_alive "$package/service"; then break; fi
-            sleep 1
-            waited=$((waited + 1))
-        done
-        return 1
+    if ! release_alive "$package/service"; then
+        rm -f "$health" || return
+        start_release "$package/service" "$model" "$overlay" "$panel" 9>&- || return
     fi
+    wait_for_release "$slot" "$package/service"
 }
 
 rollback() {
@@ -149,7 +169,7 @@ rollback() {
     stop_release "$releases/$failed/service" || { report "ERROR could not stop sequence=$failed"; return 1; }
     save_state stable "$current" "$previous" - "$floor" || return
     report "ROLLBACK failed=$failed running=$current"
-    boot_release "$current" normal
+    boot_release "$current"
 }
 
 command=${1:-}
@@ -197,7 +217,7 @@ case "$command" in
                 else resident=$releases/$current/service; fi
                 if release_alive "$resident"; then report 'PENDING waiting for reboot'; exit 0; fi
                 save_state trying "$current" "$previous" "$candidate" "$floor"
-                if boot_release "$candidate" trial; then
+                if boot_release "$candidate"; then
                     save_state stable "$candidate" "$current" - "$candidate"
                     report "COMMIT version=$version sequence=$current previous=$previous"
                 else
@@ -206,11 +226,15 @@ case "$command" in
                 ;;
             trying) rollback "$candidate";;
             stable)
-                if ! boot_release "$current" normal; then
+                if ! boot_release "$current"; then
                     test "$current" != legacy || exit 1
-                    report "FALLBACK unreadable release=$current previous=$previous"
+                    if ! stop_release "$releases/$current/service"; then
+                        report "ERROR could not stop sequence=$current"
+                        exit 1
+                    fi
+                    report "FALLBACK failed=$current previous=$previous"
                     save_state stable "$previous" legacy - "$floor"
-                    boot_release "$current" normal
+                    boot_release "$current"
                 fi
                 ;;
         esac
