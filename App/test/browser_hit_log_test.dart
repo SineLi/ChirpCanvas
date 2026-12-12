@@ -24,6 +24,46 @@ void main() {
   tearDown(() => store.close());
 
   test(
+    'clearing history rejects a pending backfill from another tab',
+    () async {
+      final base = DateTime.utc(2026);
+      for (final device in [_device, 'another-frame']) {
+        await store.commitPage(
+          deviceId: device,
+          generation: _generation,
+          blocks: [makeSimulatedBlock(sequence: 2, baseUtc: base, species: 42)],
+          expectedCurrentGeneration: null,
+          expectedCursor: null,
+          cursor: _first,
+        );
+      }
+      final secondTab = await openBrowserHitLog(databaseName);
+      addTearDown(secondTab.close);
+      await secondTab.clearLocalHistory();
+      await expectLater(
+        store.commitPage(
+          deviceId: _device,
+          generation: _generation,
+          blocks: [makeSimulatedBlock(sequence: 1, baseUtc: base, species: 42)],
+          expectedCurrentGeneration: _generation,
+          expectedCursor: _first,
+          cursor: (latestSequence: 2, nextBackfillSequence: 0),
+        ),
+        throwsStateError,
+      );
+      for (final device in [_device, 'another-frame']) {
+        final cached = await store.readLog(device);
+        expect(cached.generation, _generation);
+        expect(cached.blocks, isEmpty);
+        expect(await store.readCursor(device, _generation), (
+          latestSequence: 2,
+          nextBackfillSequence: 0,
+        ));
+      }
+    },
+  );
+
+  test(
     'a failed page rolls back its first block and cursor across tabs',
     () async {
       final base = DateTime.utc(2026, 1, 1);

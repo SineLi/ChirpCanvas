@@ -33,6 +33,7 @@ class FramePage extends StatefulWidget {
 class _FramePageState extends State<FramePage> {
   bool _connecting = false;
   bool _savingLocation = false;
+  bool _clearingHistory = false;
   FrameController get frame => widget.frame;
 
   @override
@@ -72,6 +73,17 @@ class _FramePageState extends State<FramePage> {
                 : null,
             value: network.allowed,
             onChanged: network.onChanged,
+          ),
+        ),
+        const SizedBox(height: 8),
+        Card.outlined(
+          child: ListTile(
+            leading: const Icon(Icons.delete_outline_rounded),
+            title: const Text('清除本地识别记录'),
+            subtitle: frame.canClearLocalHistory ? null : const Text('本地记录不可用'),
+            onTap: frame.canClearLocalHistory && !_clearingHistory
+                ? _clearLocalHistory
+                : null,
           ),
         ),
         const _SettingsSectionHeader(title: '外观'),
@@ -121,6 +133,37 @@ class _FramePageState extends State<FramePage> {
         ],
       ),
     );
+  }
+
+  Future<void> _clearLocalHistory() async {
+    final activeFrame = frame;
+    setState(() => _clearingHistory = true);
+    try {
+      final confirmed = await showDialog<bool>(
+        context: context,
+        builder: (dialogContext) => AlertDialog(
+          title: const Text('清除本地识别记录？'),
+          content: const Text('此操作只清除本应用保存的识别记录，且无法撤销。'),
+          actions: [
+            TextButton(
+              onPressed: () => Navigator.pop(dialogContext, false),
+              child: const Text('取消'),
+            ),
+            FilledButton(
+              onPressed: () => Navigator.pop(dialogContext, true),
+              child: const Text('清除记录'),
+            ),
+          ],
+        ),
+      );
+      if (!mounted || frame != activeFrame || confirmed != true) return;
+      await activeFrame.clearLocalHistory();
+      if (mounted) showFeedback(context, '已清除本地识别记录');
+    } catch (_) {
+      if (mounted) showFeedback(context, '无法清除本地识别记录，请重试。');
+    } finally {
+      if (mounted) setState(() => _clearingHistory = false);
+    }
   }
 
   Future<void> _saveLocation(FrameLocation? location) async {

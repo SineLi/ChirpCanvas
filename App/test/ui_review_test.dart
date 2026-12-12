@@ -15,6 +15,58 @@ import 'package:flutter_test/flutter_test.dart';
 import 'package:shared_preferences/shared_preferences.dart';
 
 void main() {
+  testWidgets('settings can cancel or confirm clearing history offline', (
+    tester,
+  ) async {
+    tester.view.physicalSize = const Size(390, 740);
+    tester.view.devicePixelRatio = 1;
+    addTearDown(tester.view.resetPhysicalSize);
+    addTearDown(tester.view.resetDevicePixelRatio);
+    final frame = DemoFrame()
+      ..disconnect()
+      ..log = DetectionLog([
+        Detection(eventSeq: 1, bird: deploymentSpecies.first, time: localToday),
+      ]);
+    SharedPreferences.setMockInitialValues({
+      'accepted_privacy_policy_version': privacyPolicyVersion,
+      'first_launch_device_paired': true,
+    });
+    final preferences = await SharedPreferences.getInstance();
+    await tester.pumpWidget(
+      ChirpCanvasApp(
+        preferences: preferences,
+        createFrame: ({required initiallyPaired, required savedLocation}) =>
+            frame,
+      ),
+    );
+    await tester.tap(find.widgetWithText(NavigationDestination, '相框设置'));
+    await tester.pumpAndSettle();
+    final entry = find.text('清除本地识别记录');
+    await tester.scrollUntilVisible(
+      entry.hitTestable(),
+      180,
+      scrollable: find.descendant(
+        of: find.byKey(const PageStorageKey('frame')),
+        matching: find.byType(Scrollable),
+      ),
+    );
+    await tester.pumpAndSettle();
+    await tester.tap(entry);
+    await tester.pumpAndSettle();
+    await tester.tap(find.text('取消'));
+    await tester.pumpAndSettle();
+    expect(frame.log.firstBySpecies, isNotEmpty);
+
+    await tester.tap(entry);
+    await tester.pumpAndSettle();
+    await tester.tap(find.text('清除记录'));
+    await tester.pumpAndSettle();
+    expect(frame.log.firstBySpecies, isEmpty);
+    expect(frame.connection, FrameConnection.disconnected);
+    expect(find.text('已清除本地识别记录'), findsOneWidget);
+    await tester.pumpWidget(const SizedBox.shrink());
+  });
+
   testWidgets('history can select a cached day after a clock rollback', (
     tester,
   ) async {

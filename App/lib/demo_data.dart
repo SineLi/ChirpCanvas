@@ -46,6 +46,9 @@ class DemoFrame extends FrameController {
   final bool _historyUnavailable;
   int _connectionRevision = 0;
   Future<void>? _hitSyncInProgress;
+  bool _clearingLocalHistory = false;
+  int _localHistoryRevision = 0;
+  DateTime? _samplesClearedAt;
 
   @override
   late final pairingTransport = DemoFramePairingTransport(
@@ -108,10 +111,15 @@ class DemoFrame extends FrameController {
         ),
       ),
   ];
-  static List<Detection> _availableSamples() {
+  List<Detection> _availableSamples() {
     final now = DateTime.now();
+    final clearedAt = _samplesClearedAt;
     return List.unmodifiable(
-      _samples.where((entry) => !entry.time.isAfter(now)),
+      _samples.where(
+        (entry) =>
+            !entry.time.isAfter(now) &&
+            (clearedAt == null || entry.time.isAfter(clearedAt)),
+      ),
     );
   }
 
@@ -151,6 +159,8 @@ class DemoFrame extends FrameController {
 
   @override
   bool get canSyncHistory => isConnected && !_historyUnavailable;
+  @override
+  bool get canClearLocalHistory => !_historyUnavailable;
 
   bool get _hasDemoSummaries => _historySync == null && !_historyUnavailable;
 
@@ -247,8 +257,27 @@ class DemoFrame extends FrameController {
   }
 
   @override
+  Future<void> clearLocalHistory() async {
+    if (!canClearLocalHistory) throw StateError('本地记录不可用');
+    if (_clearingLocalHistory) return;
+    _clearingLocalHistory = true;
+    try {
+      await _historySync?.store.clearLocalHistory();
+      _localHistoryRevision++;
+      _samplesClearedAt = DateTime.now();
+      _cancelSync();
+      log = DetectionLog.empty;
+      _lastSyncedAt = null;
+      _syncInterrupted = false;
+      if (!_disposed) notifyListeners();
+    } finally {
+      _clearingLocalHistory = false;
+    }
+  }
+
+  @override
   Future<void> syncHistory() async {
-    if (!canSyncHistory) return;
+    if (!canSyncHistory || _clearingLocalHistory) return;
     if (_historySync case final historySync?) {
       if (_hitSyncInProgress case final pending?) return pending;
       _syncInterrupted = false;
@@ -276,22 +305,29 @@ class DemoFrame extends FrameController {
   Future<void> restoreHitLog() async {
     final historySync = _historySync;
     if (historySync == null || _disposed) return;
+    final revision = _localHistoryRevision;
     try {
       final stored = await historySync.store.readLog(historySync.deviceId);
-      if (_disposed) return;
+      if (_disposed || revision != _localHistoryRevision) return;
       log = projectHitLog(stored);
       notifyListeners();
     } catch (error) {
+      if (_disposed || revision != _localHistoryRevision) return;
       _syncInterrupted = true;
-      if (!_disposed) notifyListeners();
+      notifyListeners();
       debugPrint('读取本地识别记录失败: $error');
     }
   }
 
   Future<void> _syncHitLog(HitLogSynchronizer sync, int revision) async {
     BigInt? publishedGeneration;
+    final historyRevision = _localHistoryRevision;
     bool sessionIsCurrent() =>
-        !_disposed && isConnected && revision == _connectionRevision;
+        !_disposed &&
+        isConnected &&
+        revision == _connectionRevision &&
+        !_clearingLocalHistory &&
+        historyRevision == _localHistoryRevision;
     try {
       await sync.sync(
         sessionIsCurrent: sessionIsCurrent,
@@ -304,6 +340,9 @@ class DemoFrame extends FrameController {
       );
       if (sessionIsCurrent()) _lastSyncedAt = DateTime.now();
     } catch (error) {
+      if (_clearingLocalHistory || historyRevision != _localHistoryRevision) {
+        return;
+      }
       _syncInterrupted = true;
       debugPrint('识别记录同步未完成: $error');
     } finally {

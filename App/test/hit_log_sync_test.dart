@@ -66,6 +66,55 @@ void main() {
 
   Future<void> ignorePage(BigInt _) async {}
 
+  test('clearing all cached history only allows incremental sync', () async {
+    final previous = _generation - BigInt.one;
+    for (final (device, generation, sequence) in [
+      (_deviceId, previous, 1),
+      (_deviceId, _generation, 6),
+      ('another-frame', _generation, 4),
+    ]) {
+      await store.commitPage(
+        deviceId: device,
+        generation: generation,
+        blocks: [_block(sequence)],
+        expectedCurrentGeneration: await store.readCurrentGeneration(device),
+        expectedCursor: null,
+        cursor: (latestSequence: sequence, nextBackfillSequence: sequence - 1),
+      );
+    }
+
+    await store.clearLocalHistory();
+    await expectLater(
+      store.commitPage(
+        deviceId: _deviceId,
+        generation: _generation,
+        blocks: [_block(5)],
+        expectedCurrentGeneration: _generation,
+        expectedCursor: (latestSequence: 6, nextBackfillSequence: 5),
+        cursor: (latestSequence: 6, nextBackfillSequence: 4),
+      ),
+      throwsStateError,
+    );
+    await store.close();
+    store = await HitLogStore.open(databaseFactoryFfi, databasePath);
+    expect((await store.readLog(_deviceId)).blocks, isEmpty);
+    expect((await store.readLog('another-frame')).blocks, isEmpty);
+    expect(await store.readCursor(_deviceId, _generation), (
+      latestSequence: 6,
+      nextBackfillSequence: 0,
+    ));
+    expect(await store.readCursor(_deviceId, previous), (
+      latestSequence: 1,
+      nextBackfillSequence: 0,
+    ));
+
+    frame.blocks.add(_block(7));
+    await newSync().sync(onPageCommitted: ignorePage);
+    expect(requests.single.direction, HitLogDirection.ascending);
+    expect(requests.single.fromSequence, 7);
+    expect((await store.readLog(_deviceId)).blocks.single.block.sequence, 7);
+  });
+
   test(
     'newest page survives a drop and reopen, then new blocks precede backfill',
     () async {

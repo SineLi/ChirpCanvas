@@ -57,6 +57,8 @@ class BleFrame extends FrameController {
   HitLogSynchronizer? _history;
   Future<void>? _historyRequest;
   bool _historyProjectionPending = false;
+  bool _clearingLocalHistory = false;
+  int _localHistoryRevision = 0;
   DateTime? _lastSynced;
   bool _syncInterrupted = false;
   bool _opening = false;
@@ -87,6 +89,8 @@ class BleFrame extends FrameController {
   bool get isSyncing => _historyRequest != null;
   @override
   bool get canSyncHistory => isConnected && _history != null;
+  @override
+  bool get canClearLocalHistory => _historyStore != null;
   @override
   List<RecognitionWindow> get recognitionWindows => _plan.windows;
   @override
@@ -486,14 +490,38 @@ class BleFrame extends FrameController {
   Future<void> _restoreLog(String address) async {
     final store = _historyStore;
     if (store == null) return;
+    final revision = _localHistoryRevision;
     try {
       final saved = await store.readLog(address);
-      if (_boundAddress != address || _disposed) return;
+      if (_boundAddress != address ||
+          _disposed ||
+          revision != _localHistoryRevision) {
+        return;
+      }
       log = projectHitLog(saved);
       _historyProjectionPending = false;
       _changed();
     } catch (error) {
       debugPrint('ChirpBLE: cache read failed (${error.runtimeType})');
+    }
+  }
+
+  @override
+  Future<void> clearLocalHistory() async {
+    final store = _historyStore;
+    if (store == null) throw StateError('本地记录不可用');
+    if (_clearingLocalHistory) return;
+    _clearingLocalHistory = true;
+    try {
+      await store.clearLocalHistory();
+      _localHistoryRevision++;
+      log = DetectionLog.empty;
+      _lastSynced = null;
+      _syncInterrupted = false;
+      _historyProjectionPending = false;
+      _changed();
+    } finally {
+      _clearingLocalHistory = false;
     }
   }
 
@@ -505,7 +533,7 @@ class BleFrame extends FrameController {
     required bool refreshCacheWhenUnchanged,
   }) async {
     final sync = _history;
-    if (!isConnected || sync == null) return;
+    if (!isConnected || sync == null || _clearingLocalHistory) return;
     if (_historyRequest case final active?) return active;
     _syncInterrupted = false;
     final request = _historyRequest = _syncHistory(
@@ -522,7 +550,13 @@ class BleFrame extends FrameController {
     int revision, {
     required bool refreshCacheWhenUnchanged,
   }) async {
-    bool current() => isConnected && revision == _revision && !_disposed;
+    final historyRevision = _localHistoryRevision;
+    bool current() =>
+        isConnected &&
+        revision == _revision &&
+        !_disposed &&
+        historyRevision == _localHistoryRevision &&
+        !_clearingLocalHistory;
     BigInt? visibleGeneration;
     try {
       await sync.sync(
@@ -537,6 +571,9 @@ class BleFrame extends FrameController {
       );
       if (current()) _lastSynced = DateTime.now();
     } catch (error) {
+      if (_clearingLocalHistory || historyRevision != _localHistoryRevision) {
+        return;
+      }
       _syncInterrupted = true;
       debugPrint('ChirpBLE: history sync interrupted (${error.runtimeType})');
     } finally {
