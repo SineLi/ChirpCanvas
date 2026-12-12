@@ -15,7 +15,11 @@ $sdk = Join-Path $localTools 'flutter-ohos'
 $flutter = Join-Path $sdk $(if ($IsLinux -or $IsMacOS) { 'bin/flutter' } else { 'bin/flutter.bat' })
 $pathSeparator = [IO.Path]::PathSeparator
 $pin = Get-Content -Raw -LiteralPath (Join-Path $PSScriptRoot 'flutter-sdk.json') | ConvertFrom-Json
-$setup = $args.Count -eq 1 -and $args[0] -eq 'setup'
+$setup = $args.Count -ge 1 -and $args[0] -eq 'setup'
+$setupWithoutOhos = $setup -and $args.Count -eq 2 -and $args[1] -eq '--no-ohos'
+if ($setup -and $args.Count -gt 1 -and !$setupWithoutOhos) {
+    throw 'Usage: flutter.ps1 setup [--no-ohos]'
+}
 
 if (!(Test-Path -LiteralPath $flutter -PathType Leaf)) {
     if (!$setup) { throw 'Run .\App\flutter.ps1 setup to install the pinned SDK first.' }
@@ -100,6 +104,10 @@ try {
     if ($setup) {
         & $flutter --version
         if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+        if ($setupWithoutOhos) {
+            & $flutter config --no-enable-ohos
+            if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+        }
         & $flutter pub get --enforce-lockfile
     } else {
         & $flutter @args

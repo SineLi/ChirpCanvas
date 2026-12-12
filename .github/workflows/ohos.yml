@@ -16,6 +16,8 @@ jobs:
         with:
           persist-credentials: false
       - uses: ./.github/actions/flutter-oh
+        with:
+          ohos: 'true'
       - name: Build the ARM64 Release App Pack
         shell: pwsh
         run: |

@@ -1,11 +1,19 @@
 name: Set up pinned Flutter OH
 description: Install the workspace Flutter OH SDK and resolve locked dependencies
+inputs:
+  ohos:
+    description: Keep HarmonyOS tooling enabled on a DevEco runner
+    default: 'false'
 runs:
   using: composite
   steps:
     - shell: pwsh
+      env:
+        BUILD_OHOS: ${{ inputs.ohos }}
       run: |
-        & ./App/flutter.ps1 setup
+        $flags = @('setup')
+        if ($env:BUILD_OHOS -ne 'true') { $flags += '--no-ohos' }
+        & ./App/flutter.ps1 @flags
         if ($LASTEXITCODE) { exit $LASTEXITCODE }
         git diff --exit-code -- App/pubspec.lock
         exit $LASTEXITCODE
