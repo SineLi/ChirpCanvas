@@ -48,7 +48,9 @@ jobs:
         if: inputs.sign && github.ref == 'refs/heads/main'
         with:
           name: Android-Release-signed
-          path: ${{ runner.temp }}/chirpcanvas-apk-signed/*.apk
+          path: |
+            ${{ runner.temp }}/chirpcanvas-apk-signed/*.apk
+            ${{ runner.temp }}/chirpcanvas-apk-signed/SHA256SUMS.txt
           if-no-files-found: error
       - uses: actions/upload-artifact@v4
         if: "!inputs.sign"

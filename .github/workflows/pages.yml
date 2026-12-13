@@ -1,4 +1,4 @@
-name: Flutter Web and Pages
+name: Flutter Web CI
 
 on:
   push:
@@ -36,25 +36,3 @@ jobs:
           if ($LASTEXITCODE) { exit $LASTEXITCODE }
           python .github/scripts/check-pages.py App/build/web $base
           exit $LASTEXITCODE
-      - uses: actions/upload-pages-artifact@v4
-        with:
-          path: App/build/web
-
-  deploy:
-    if: github.ref == 'refs/heads/main' && github.event_name != 'pull_request'
-    needs: build
-    runs-on: ubuntu-latest
-    timeout-minutes: 10
-    permissions:
-      pages: write
-      id-token: write
-    concurrency:
-      group: github-pages
-      cancel-in-progress: false
-    environment:
-      name: github-pages
-      url: ${{ steps.deployment.outputs.page_url }}
-    steps:
-      - name: Publish the built site
-        id: deployment
-        uses: actions/deploy-pages@v4

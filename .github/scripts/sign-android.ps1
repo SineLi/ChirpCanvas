@@ -19,17 +19,24 @@ try {
     [IO.File]::WriteAllBytes($keystore, [Convert]::FromBase64String($env:ANDROID_KEYSTORE_BASE64))
     Remove-Item Env:ANDROID_KEYSTORE_BASE64
     $version = (Select-String -LiteralPath 'App/pubspec.yaml' -Pattern '^version:\s*([0-9]+\.[0-9]+\.[0-9]+)').Matches[0].Groups[1].Value
+    $checksums = [System.Collections.Generic.List[string]]::new()
     foreach ($abi in 'armeabi-v7a', 'arm64-v8a', 'x86_64') {
         $inputApk = "App/build/app/outputs/flutter-apk/app-$abi-release.apk"
-        $outputApk = Join-Path $destination "ChirpCanvas-$version-$abi.apk"
+        $fileName = "ChirpCanvas-$version-$abi.apk"
+        $outputApk = Join-Path $destination $fileName
         & $signer sign --ks $keystore --ks-key-alias $env:ANDROID_KEY_ALIAS --ks-pass env:ANDROID_KEYSTORE_PASSWORD --key-pass env:ANDROID_KEYSTORE_PASSWORD --out $outputApk $inputApk
         if ($LASTEXITCODE) { throw "Signing failed for $abi." }
         $verification = & $signer verify --verbose --print-certs $outputApk
         if ($LASTEXITCODE) { throw "APK verification failed for $abi." }
         $pattern = 'Signer #1 certificate SHA-256 digest: ' + $env:ANDROID_SIGNER_SHA256
         if (!($verification -match "^$pattern$")) { throw "Unexpected signing certificate for $abi." }
+        $hash = (Get-FileHash -LiteralPath $outputApk -Algorithm SHA256).Hash.ToLowerInvariant()
+        $checksums.Add("$hash  $fileName")
         Write-Output "Verified release certificate for $abi."
     }
+    $checksumPath = Join-Path $destination 'SHA256SUMS.txt'
+    [IO.File]::WriteAllText($checksumPath, ($checksums -join "`n") + "`n", [Text.UTF8Encoding]::new($false))
+    Write-Output "Wrote SHA-256 checksums to $checksumPath."
 } finally {
     Remove-Item Env:ANDROID_KEYSTORE_PASSWORD -ErrorAction SilentlyContinue
     if (Test-Path -LiteralPath $keystore) { Remove-Item -LiteralPath $keystore -Force }
