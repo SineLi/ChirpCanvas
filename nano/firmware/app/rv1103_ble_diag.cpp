@@ -45,7 +45,7 @@ constexpr std::size_t kCodeLength = 6;
 constexpr std::uint16_t kFixtureRulesVersion = UINT16_MAX;
 #if defined(CHIRP_RV1103_RESIDENT)
 #ifndef CHIRP_RESIDENT_VERSION
-#define CHIRP_RESIDENT_VERSION "w121201"
+#define CHIRP_RESIDENT_VERSION "0.1.0"
 #endif
 constexpr char kVersion[] = CHIRP_RESIDENT_VERSION;
 constexpr unsigned kFieldModelVersion = 2;
