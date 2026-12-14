@@ -29,6 +29,7 @@ import 'web_bluetooth.dart';
 
 const _networkPreferenceKey = 'allow_app_network';
 const _privacyVersionKey = 'accepted_privacy_policy_version';
+const _welcomeCompletedKey = 'first_launch_welcome_completed';
 const _startupPairingKey = 'first_launch_device_paired';
 const _locationPendingKey = 'first_launch_location_pending';
 const _locationKey = 'frame_location_id';
@@ -44,6 +45,13 @@ Future<void> main() async {
       'ChirpCanvas selects and matches WGS84 city reference points from the GeoNames cities15000 data export.',
     );
   });
+  if (kDebugMode &&
+      isOhos &&
+      const bool.fromEnvironment('CHIRP_OHOS_REVIEW_RECORDING')) {
+    // Start each recording from the welcome screen with an unpaired demo frame.
+    runApp(const ChirpCanvasApp(createFrame: _createDemoFrame));
+    return;
+  }
   SharedPreferences? preferences;
   try {
     preferences = await SharedPreferences.getInstance();
@@ -200,11 +208,13 @@ class _ChirpCanvasAppState extends State<ChirpCanvasApp>
   late ThemeMode _themeMode = widget.preferences?.getBool(_darkModeKey) == true
       ? ThemeMode.dark
       : ThemeMode.light;
-  late bool _privacyAccepted =
-      widget.preferences?.getInt(_privacyVersionKey) == privacyPolicyVersion;
+  late bool _welcomeCompleted = isOhos
+      ? (widget.preferences?.getBool(_welcomeCompletedKey) ?? false) ||
+            widget.preferences?.getInt(_privacyVersionKey) != null
+      : widget.preferences?.getInt(_privacyVersionKey) == privacyPolicyVersion;
   late bool? _startupPaired = widget.preferences?.getBool(_startupPairingKey);
   late bool _allowNetwork =
-      _privacyAccepted &&
+      _welcomeCompleted &&
       (widget.preferences?.getBool(_networkPreferenceKey) ?? false);
   late bool _locationPending =
       widget.preferences?.getBool(_locationPendingKey) ?? false;
@@ -344,11 +354,12 @@ class _ChirpCanvasAppState extends State<ChirpCanvasApp>
     if (!mounted) return;
     if (!_networkSaveFailed) {
       await _savePreference(
-        (preferences) =>
-            preferences.setInt(_privacyVersionKey, privacyPolicyVersion),
+        (preferences) => isOhos
+            ? preferences.setBool(_welcomeCompletedKey, true)
+            : preferences.setInt(_privacyVersionKey, privacyPolicyVersion),
       );
     }
-    if (mounted) setState(() => _privacyAccepted = true);
+    if (mounted) setState(() => _welcomeCompleted = true);
   }
 
   Future<void> _completePairing(bool paired) async {
@@ -454,12 +465,12 @@ class _ChirpCanvasAppState extends State<ChirpCanvasApp>
       darkTheme: _theme(Brightness.dark),
       themeMode: _themeMode,
       builder: (context, child) => AppNetworkAccess(
-        allowed: _privacyAccepted && _allowNetwork,
+        allowed: _welcomeCompleted && _allowNetwork,
         onChanged: _savingNetworkSetting ? null : _setNetworkAllowed,
         saveFailed: _networkSaveFailed,
         child: child!,
       ),
-      home: _privacyAccepted && !_locationPending && paired != null
+      home: _welcomeCompleted && !_locationPending && paired != null
           ? _Shell(
               initiallyPaired: paired,
               frame: _frame,
@@ -476,7 +487,7 @@ class _ChirpCanvasAppState extends State<ChirpCanvasApp>
               listenable: _frame,
               builder: (_, _) => OnboardingFlow(
                 transport: _frame.pairingTransport,
-                step: !_privacyAccepted
+                step: !_welcomeCompleted
                     ? OnboardingStep.welcome
                     : _locationPending
                     ? OnboardingStep.location

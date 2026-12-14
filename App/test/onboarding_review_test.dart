@@ -4,9 +4,11 @@ import 'package:chirpcanvas/demo_data.dart';
 import 'package:chirpcanvas/frame_controller.dart';
 import 'package:chirpcanvas/frame_location.dart';
 import 'package:chirpcanvas/main.dart';
+import 'package:chirpcanvas/ohos_capabilities.dart';
 import 'package:chirpcanvas/onboarding_page.dart';
 import 'package:chirpcanvas/privacy_policy.dart';
 import 'package:flutter/material.dart';
+import 'package:flutter/services.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:shared_preferences/shared_preferences.dart';
 
@@ -268,6 +270,63 @@ void main() {
         contains('邮箱：privacy@example.com\n我们将在收到您的反馈后 15 个工作日内回复处理。'),
       );
     },
+  );
+
+  testWidgets(
+    'Harmony welcome continues to demo pairing and uses hosted policy',
+    (tester) async {
+      tester.view.physicalSize = const Size(390, 740);
+      tester.view.devicePixelRatio = 1;
+      addTearDown(tester.view.resetPhysicalSize);
+      addTearDown(tester.view.resetDevicePixelRatio);
+      SharedPreferences.setMockInitialValues({});
+      final preferences = await SharedPreferences.getInstance();
+      final messenger = tester.binding.defaultBinaryMessenger;
+      final calls = <String>[];
+      messenger.setMockMethodCallHandler(ohosCapabilities, (call) async {
+        calls.add(call.method);
+        if (calls.length == 1) throw PlatformException(code: 'unavailable');
+        return null;
+      });
+      addTearDown(
+        () => messenger.setMockMethodCallHandler(ohosCapabilities, null),
+      );
+
+      await tester.pumpWidget(ChirpCanvasApp(preferences: preferences));
+      expect(find.text('隐私政策'), findsNothing);
+      expect(find.text('暂不同意'), findsNothing);
+      expect(find.text('同意并继续'), findsNothing);
+      await tester.tap(find.text('继续'));
+      await tester.pumpAndSettle();
+      expect(preferences.getInt('accepted_privacy_policy_version'), isNull);
+      expect(preferences.getBool('first_launch_welcome_completed'), isTrue);
+      await tester.ensureVisible(find.text(DemoFrame.demoName));
+      await tester.tap(find.text(DemoFrame.demoName));
+      await tester.pumpAndSettle();
+      expect(find.text('设置相框位置'), findsWidgets);
+      await tester.tap(find.text('跳过位置'));
+      await tester.pumpAndSettle();
+
+      await tester.tap(find.widgetWithText(NavigationDestination, '相框设置'));
+      await tester.pumpAndSettle();
+      final aboutTile = find.text('关于 ChirpCanvas');
+      await tester.ensureVisible(aboutTile);
+      await tester.pumpAndSettle();
+      await tester.tap(aboutTile);
+      await tester.pumpAndSettle();
+      final policyTile = find.text('隐私政策');
+      await tester.tap(policyTile);
+      await tester.pumpAndSettle();
+      expect(find.textContaining('暂时无法打开'), findsOneWidget);
+      await tester.tap(policyTile);
+      await tester.pumpAndSettle();
+      expect(calls, ['openHostedPrivacyPolicy', 'openHostedPrivacyPolicy']);
+      expect(find.byType(PrivacyPolicyPage), findsNothing);
+
+      await tester.pumpWidget(const SizedBox.shrink());
+      await tester.pump();
+    },
+    variant: const TargetPlatformVariant({TargetPlatform.ohos}),
   );
 
   testWidgets('about page opens privacy policy', (tester) async {

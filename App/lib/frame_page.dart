@@ -1,12 +1,14 @@
 import 'dart:async';
 
 import 'package:flutter/material.dart';
+import 'package:flutter/services.dart';
 
 import 'frame_controller.dart';
 import 'frame_location.dart';
 import 'frame_pairing.dart';
 import 'onboarding_page.dart';
 import 'network_access.dart';
+import 'ohos_capabilities.dart';
 import 'recognition_schedule_card.dart';
 import 'ui.dart';
 
@@ -373,6 +375,24 @@ class _AboutPage extends StatelessWidget {
 
   final ValueChanged<BuildContext>? onOpenDemoMenu;
 
+  Future<void> _openPrivacyPolicy(BuildContext context) async {
+    if (!isOhos) {
+      await Navigator.of(context).push<void>(
+        MaterialPageRoute(builder: (_) => const PrivacyPolicyPage()),
+      );
+      return;
+    }
+
+    try {
+      await ohosCapabilities.invokeMethod<void>('openHostedPrivacyPolicy');
+    } on PlatformException {
+      if (!context.mounted) return;
+      ScaffoldMessenger.of(context).showSnackBar(
+        const SnackBar(content: Text('暂时无法打开华为应用市场托管的隐私政策，请稍后重试。')),
+      );
+    }
+  }
+
   @override
   Widget build(BuildContext context) => Scaffold(
     body: CustomScrollView(
@@ -450,11 +470,7 @@ class _AboutPage extends StatelessWidget {
                   leading: const Icon(Icons.privacy_tip_outlined),
                   title: const Text('隐私政策'),
                   trailing: const Icon(Icons.chevron_right_rounded),
-                  onTap: () => Navigator.of(context).push<void>(
-                    MaterialPageRoute(
-                      builder: (_) => const PrivacyPolicyPage(),
-                    ),
-                  ),
+                  onTap: () => _openPrivacyPolicy(context),
                 ),
               ),
               Card.outlined(

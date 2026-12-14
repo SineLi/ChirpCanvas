@@ -1,4 +1,5 @@
 import { abilityAccessCtrl, common, Permissions } from '@kit.AbilityKit';
+import { privacyManager } from '@kit.AppGalleryKit';
 import { BusinessError } from '@kit.BasicServicesKit';
 import { geoLocationManager } from '@kit.LocationKit';
 import { scanBarcode, scanCore } from '@kit.ScanKit';
@@ -24,6 +25,9 @@ export class AppCapabilitiesChannel implements MethodCallHandler {
       case 'openBrowser':
         await this.openBrowser(call.argument('url') as string, result);
         break;
+      case 'openHostedPrivacyPolicy':
+        await this.openHostedPrivacyPolicy(result);
+        break;
       case 'readCurrentLocation':
         await this.readLocation(result);
         break;
@@ -33,6 +37,23 @@ export class AppCapabilitiesChannel implements MethodCallHandler {
       default:
         result.notImplemented();
     }
+  }
+
+  private async openHostedPrivacyPolicy(result: MethodResult): Promise<void> {
+    let policy: privacyManager.AppPrivacyLink | undefined;
+    try {
+      const info = privacyManager.getAppPrivacyMgmtInfo();
+      policy = info.privacyInfo.find((link: privacyManager.AppPrivacyLink) =>
+        link.type === privacyManager.AppPrivacyLinkType.PRIVACY_STATEMENT_LINK);
+    } catch (_) {
+      result.error('unavailable', 'Could not query the hosted privacy policy', null);
+      return;
+    }
+    if (policy === undefined) {
+      result.error('unavailable', 'No hosted privacy policy was returned', null);
+      return;
+    }
+    await this.openBrowser(policy.url, result);
   }
 
   private async openBrowser(url: string, result: MethodResult): Promise<void> {
