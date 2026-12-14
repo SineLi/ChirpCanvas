@@ -113,7 +113,7 @@ class _FramePageState extends State<FramePage> {
             onTap: () => Navigator.of(context).push<void>(
               MaterialPageRoute(
                 builder: (_) =>
-                    _AboutPage(onOpenDemoMenu: widget.onOpenDemoMenu),
+                    AboutPage(onOpenDemoMenu: widget.onOpenDemoMenu),
               ),
             ),
           ),
@@ -370,8 +370,8 @@ class _PairedFrameContentState extends State<_PairedFrameContent> {
 
 const _appVersion = '0.1.0';
 
-class _AboutPage extends StatelessWidget {
-  const _AboutPage({this.onOpenDemoMenu});
+class AboutPage extends StatelessWidget {
+  const AboutPage({super.key, this.onOpenDemoMenu});
 
   final ValueChanged<BuildContext>? onOpenDemoMenu;
 

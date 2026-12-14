@@ -12,6 +12,7 @@ import 'frame_controller.dart';
 import 'frame_location.dart';
 import 'frame_page.dart';
 import 'history_page.dart';
+import 'harmony_privacy_gate.dart';
 import 'hit_log_protocol.dart';
 import 'hit_log_store.dart';
 import 'hit_log_sync.dart';
@@ -52,6 +53,14 @@ Future<void> runChirpCanvas({bool recordHarmonyPairing = false}) async {
     runApp(const ChirpCanvasApp(createFrame: _createDemoFrame));
     return;
   }
+  runApp(
+    isOhos
+        ? HarmonyPrivacyGate(loadApp: _loadChirpCanvas)
+        : await _loadChirpCanvas(),
+  );
+}
+
+Future<Widget> _loadChirpCanvas() async {
   SharedPreferences? preferences;
   try {
     preferences = await SharedPreferences.getInstance();
@@ -63,15 +72,10 @@ Future<void> runChirpCanvas({bool recordHarmonyPairing = false}) async {
   CreateDemoFrameController? createDemoFrame;
   LocalFrameLocationPreference? locationPreference;
   if (!usesLocalHitLog && !kDebugMode) {
-    runApp(
-      const MaterialApp(
-        title: 'ChirpCanvas',
-        home: Scaffold(
-          body: Center(child: Text('请使用 Android、鸿蒙或支持蓝牙的浏览器连接相框。')),
-        ),
-      ),
+    return const MaterialApp(
+      title: 'ChirpCanvas',
+      home: Scaffold(body: Center(child: Text('请使用 Android、鸿蒙或支持蓝牙的浏览器连接相框。'))),
     );
-    return;
   }
   if (usesLocalHitLog) {
     HitLogStore? store;
@@ -148,13 +152,11 @@ Future<void> runChirpCanvas({bool recordHarmonyPairing = false}) async {
           )
         : createDemoFrame;
   }
-  runApp(
-    ChirpCanvasApp(
-      preferences: preferences,
-      createFrame: createFrame,
-      createDemoFrame: createDemoFrame,
-      locationPreference: locationPreference,
-    ),
+  return ChirpCanvasApp(
+    preferences: preferences,
+    createFrame: createFrame,
+    createDemoFrame: createDemoFrame,
+    locationPreference: locationPreference,
   );
 }
 
