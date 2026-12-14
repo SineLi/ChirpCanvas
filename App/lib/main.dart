@@ -35,7 +35,9 @@ const _locationPendingKey = 'first_launch_location_pending';
 const _locationKey = 'frame_location_id';
 const _darkModeKey = 'dark_mode';
 
-Future<void> main() async {
+Future<void> main() => runChirpCanvas();
+
+Future<void> runChirpCanvas({bool recordHarmonyPairing = false}) async {
   WidgetsFlutterBinding.ensureInitialized();
   LicenseRegistry.addLicense(() async* {
     yield const LicenseEntryWithLineBreaks(
@@ -45,9 +47,7 @@ Future<void> main() async {
       'ChirpCanvas selects and matches WGS84 city reference points from the GeoNames cities15000 data export.',
     );
   });
-  if (kDebugMode &&
-      isOhos &&
-      const bool.fromEnvironment('CHIRP_OHOS_REVIEW_RECORDING')) {
+  if (isOhos && recordHarmonyPairing) {
     // Start each recording from the welcome screen with an unpaired demo frame.
     runApp(const ChirpCanvasApp(createFrame: _createDemoFrame));
     return;
