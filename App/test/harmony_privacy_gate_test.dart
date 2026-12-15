@@ -1,5 +1,6 @@
 import 'package:chirpcanvas/harmony_privacy_gate.dart';
 import 'package:chirpcanvas/harmony_review_recording.dart' as recording;
+import 'package:chirpcanvas/ohos_ble_transport.dart';
 import 'package:chirpcanvas/ohos_capabilities.dart';
 import 'package:flutter/material.dart';
 import 'package:flutter/services.dart';
@@ -30,6 +31,14 @@ void main() {
         throw MissingPluginException();
       });
 
+      final bluetoothCalls = <String>[];
+      messenger.setMockMethodCallHandler(ohosBleMethods, (call) async {
+        bluetoothCalls.add(call.method);
+        if (bluetoothCalls.length == 1) {
+          throw PlatformException(code: 'permissionDenied');
+        }
+        return null;
+      });
       await recording.main();
       await tester.pumpAndSettle();
       expect(requests, 1);
@@ -46,9 +55,25 @@ void main() {
       expect(find.text('窗边相框'), findsNothing);
       await tester.ensureVisible(find.text('搜索附近相框'));
       await tester.pumpAndSettle();
+      expect(bluetoothCalls, isEmpty);
+      await tester.tap(find.text('搜索附近相框'));
+      await tester.pumpAndSettle();
+      expect(bluetoothCalls, ['requestBluetoothPermission']);
+      expect(find.text('请允许蓝牙权限后重试。'), findsOneWidget);
+      expect(find.text('窗边相框'), findsNothing);
+      expect(find.text('稍后配对'), findsOneWidget);
+      await tester.ensureVisible(find.text('搜索附近相框'));
+      await tester.pumpAndSettle();
       await tester.tap(find.text('搜索附近相框'));
       await tester.pumpAndSettle();
       expect(find.text('窗边相框'), findsOneWidget);
+      expect(bluetoothCalls, List.filled(2, 'requestBluetoothPermission'));
+      await tester.ensureVisible(find.text('窗边相框'));
+      await tester.pumpAndSettle();
+      await tester.tap(find.text('窗边相框'));
+      await tester.pumpAndSettle();
+      expect(find.text('设置相框位置'), findsWidgets);
+      expect(bluetoothCalls, List.filled(3, 'requestBluetoothPermission'));
       expect(requests, 1);
       await tester.pumpWidget(const SizedBox.shrink());
     },

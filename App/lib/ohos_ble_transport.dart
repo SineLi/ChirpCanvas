@@ -7,6 +7,9 @@ const ohosBleMethods = MethodChannel('chirpcanvas/ohos_ble');
 const ohosBleEvents = EventChannel('chirpcanvas/ohos_ble_events');
 
 class OhosBleTransport extends BleGattTransport {
+  static Future<void> requestBluetoothPermission() =>
+      _call<void>('requestBluetoothPermission');
+
   @override
   bool get canRediscover => true;
 

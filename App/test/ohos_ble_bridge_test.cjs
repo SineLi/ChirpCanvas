@@ -19,7 +19,7 @@ const identity = '0b'.repeat(16);
 const other = '16'.repeat(16);
 const flush = () => new Promise(resolve => setImmediate(resolve));
 
-function boot(files = new Map()) {
+function boot(files = new Map(), requestPermissionsFromUser) {
   const scanners = [];
   class Channel {
     setMethodCallHandler() {}
@@ -32,7 +32,12 @@ function boot(files = new Map()) {
     async stopScan() {}
   }
   const api = {
-    '@kit.AbilityKit': {},
+    '@kit.AbilityKit': {
+      abilityAccessCtrl: {
+        GrantStatus: {PERMISSION_GRANTED: 0},
+        createAtManager: () => ({requestPermissionsFromUser}),
+      },
+    },
     '@kit.ArkTS': {util: {TextDecoder: {create: () => new TextDecoder()}}},
     '@kit.BasicServicesKit': {deviceInfo: {sdkApiVersion: 26}},
     '@kit.ConnectivityKit': {
@@ -78,6 +83,23 @@ function boot(files = new Map()) {
   });
   return {bridge, call, select, scanners};
 }
+
+test('recording requests Bluetooth access without using the radio', async () => {
+  let requests = 0;
+  const {bridge, call, scanners} = boot(new Map(), async (_, permissions) => {
+    assert.deepEqual([...permissions], ['ohos.permission.ACCESS_BLUETOOTH']);
+    requests++;
+    return {authResults: [requests === 1 ? -1 : 0]};
+  });
+  bridge.hasBluetoothPermission = () => false;
+  await assert.rejects(call('requestBluetoothPermission'), /permissionDenied/);
+  await call('requestBluetoothPermission');
+  bridge.hasBluetoothPermission = () => true;
+  await call('requestBluetoothPermission');
+  assert.equal(requests, 2);
+  assert.equal(scanners.length, 0);
+  bridge.close();
+});
 
 test('startup with revoked permission skips the permission dialog and scan', async () => {
   const {bridge, call, scanners} = boot();

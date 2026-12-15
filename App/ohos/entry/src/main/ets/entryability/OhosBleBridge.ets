@@ -168,7 +168,7 @@ export class OhosBleBridge implements MethodCallHandler, StreamHandler {
           result.success(null);
           break;
         case 'cancelScan': {
-          if (this.permissionMethod === 'scan') {
+          if (this.permissionMethod === 'scan' || this.permissionMethod === 'requestBluetoothPermission') {
             this.cancelPermission();
           }
           const finishDiscovery = this.finishDiscovery;
@@ -179,6 +179,7 @@ export class OhosBleBridge implements MethodCallHandler, StreamHandler {
           }
           break;
         }
+        case 'requestBluetoothPermission':
         case 'scan':
         case 'connect':
         case 'restoreConnection':
@@ -491,6 +492,10 @@ export class OhosBleBridge implements MethodCallHandler, StreamHandler {
   }
 
   private radio(call: MethodCall, result: MethodResult): void {
+    if (call.method === 'requestBluetoothPermission') {
+      result.success(null);
+      return;
+    }
     if (!this.isBluetoothEnabled()) {
       result.error('bluetoothOff', '', null);
       return;

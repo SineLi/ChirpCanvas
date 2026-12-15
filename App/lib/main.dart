@@ -52,7 +52,14 @@ Future<void> runChirpCanvas({bool recordHarmonyPairing = false}) async {
     runApp(
       HarmonyPrivacyGate(
         requestConsentOnStart: true,
-        loadApp: () async => const ChirpCanvasApp(createFrame: _createDemoFrame),
+        loadApp: () async => ChirpCanvasApp(
+          createFrame: ({required initiallyPaired, required savedLocation}) =>
+              DemoFrame(
+                device: SimulatedFrameDevice(),
+                requestBluetoothPermission:
+                    OhosBleTransport.requestBluetoothPermission,
+              ),
+        ),
       ),
     );
     return;
