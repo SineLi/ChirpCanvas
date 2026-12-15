@@ -49,8 +49,12 @@ Future<void> runChirpCanvas({bool recordHarmonyPairing = false}) async {
     );
   });
   if (isOhos && recordHarmonyPairing) {
-    // Start each recording from the welcome screen with an unpaired demo frame.
-    runApp(const ChirpCanvasApp(createFrame: _createDemoFrame));
+    runApp(
+      HarmonyPrivacyGate(
+        requestConsentOnStart: true,
+        loadApp: () async => const ChirpCanvasApp(createFrame: _createDemoFrame),
+      ),
+    );
     return;
   }
   runApp(

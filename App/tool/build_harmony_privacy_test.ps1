@@ -8,7 +8,10 @@ Requires the pinned Flutter OH SDK and DevEco Studio. The output is an unsigned
 HAP. Use a separate checkout for concurrent App builds.
 #>
 [CmdletBinding()]
-param([Parameter(Mandatory)][uri]$PrivacyStatementUrl)
+param(
+    [Parameter(Mandatory)][uri]$PrivacyStatementUrl,
+    [switch]$RecordPairing
+)
 
 $ErrorActionPreference = 'Stop'
 if (!$PrivacyStatementUrl.IsAbsoluteUri -or $PrivacyStatementUrl.Scheme -ne 'https' -or
@@ -26,7 +29,9 @@ if (!$devEco) { $devEco = Join-Path $env:ProgramFiles 'Huawei/DevEco Studio' }
 $hvigor = Join-Path $devEco 'tools/hvigor/bin/hvigorw.bat'
 if (!(Test-Path -LiteralPath $hvigor -PathType Leaf)) { throw 'Set CHIRP_DEVECO_HOME to the DevEco Studio installation.' }
 
-$package = Join-Path $app 'build/ohos/hap/ChirpCanvas-harmony-privacy-test-arm64-unsigned.hap'
+$target = if ($RecordPairing) { 'lib/harmony_review_recording.dart' } else { 'lib/main.dart' }
+$variant = if ($RecordPairing) { 'privacy-recording' } else { 'privacy-test' }
+$package = Join-Path $app "build/ohos/hap/ChirpCanvas-harmony-$variant-arm64-unsigned.hap"
 $manifest = Join-Path $ohos 'entry/src/main/module.json5'
 $hvigorProject = Join-Path $ohos 'hvigorfile.ts'
 $buildFiles = @(
@@ -59,7 +64,7 @@ try {
     $manifestJson.module | Add-Member -Force NoteProperty metadata $metadata
 
     # Prepare SDK paths, local packages and the matching release engine with the normal builder.
-    & (Join-Path $app 'flutter.ps1') build hap --release --no-pub --no-codesign --target-platform ohos-arm64
+    & (Join-Path $app 'flutter.ps1') build hap --release --no-pub --no-codesign --target-platform ohos-arm64 --target $target
     if ($LASTEXITCODE) { throw "Flutter release preparation failed ($LASTEXITCODE)." }
 
     # The pinned Flutter OH plugin normally takes both modes from Hvigor. Use a local
@@ -97,7 +102,7 @@ try {
     Push-Location -LiteralPath $ohos
     try {
         & $hvigor assembleHap -p 'product=default' -p 'buildMode=debug' -p 'TARGET_PLATFORM=ohos-arm64' `
-            -p 'FLUTTER_TARGET=lib/main.dart' --no-daemon
+            -p "FLUTTER_TARGET=$target" --no-daemon
         if ($LASTEXITCODE) { throw "HarmonyOS debug packaging failed ($LASTEXITCODE)." }
     } finally { Pop-Location }
 

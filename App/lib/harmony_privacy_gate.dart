@@ -10,7 +10,13 @@ import 'ohos_capabilities.dart';
 enum _PrivacyAccess { checking, readOnly, unavailable, agreed }
 
 class HarmonyPrivacyGate extends StatefulWidget {
-  const HarmonyPrivacyGate({super.key, required this.loadApp});
+  const HarmonyPrivacyGate({
+    super.key,
+    required this.loadApp,
+    this.requestConsentOnStart = false,
+  });
+
+  final bool requestConsentOnStart;
 
   final Future<Widget> Function() loadApp;
 
@@ -24,6 +30,7 @@ class _HarmonyPrivacyGateState extends State<HarmonyPrivacyGate> {
   _PrivacyAccess _access = _PrivacyAccess.checking;
   Future<Widget>? _fullApp;
   int _privacyRead = 0;
+  late bool _startupRequestPending = widget.requestConsentOnStart;
   bool _requestingConsent = false;
   bool _consentRequestFailed = false;
 
@@ -52,6 +59,14 @@ class _HarmonyPrivacyGateState extends State<HarmonyPrivacyGate> {
       // An unconfirmed status keeps device features gated.
     }
     if (!mounted || read != _privacyRead) return;
+    // Consume the recording-only request before an event or resume can re-enter.
+    if (_startupRequestPending) {
+      _startupRequestPending = false;
+      if (access != _PrivacyAccess.agreed) {
+        await _requestConsent();
+        return;
+      }
+    }
     setState(() {
       _access = access;
       if (access == _PrivacyAccess.agreed) _fullApp ??= widget.loadApp();

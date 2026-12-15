@@ -1,10 +1,60 @@
 import 'package:chirpcanvas/harmony_privacy_gate.dart';
+import 'package:chirpcanvas/harmony_review_recording.dart' as recording;
 import 'package:chirpcanvas/ohos_capabilities.dart';
 import 'package:flutter/material.dart';
 import 'package:flutter/services.dart';
 import 'package:flutter_test/flutter_test.dart';
 
 void main() {
+  testWidgets(
+    'recording requests consent once and gates the demo until agreed',
+    (tester) async {
+      final messenger = tester.binding.defaultBinaryMessenger;
+      var agreed = false;
+      var requests = 0;
+      late MockStreamHandlerEventSink events;
+      messenger.setMockStreamHandler(
+        ohosPrivacyEvents,
+        MockStreamHandler.inline(
+          onListen: (_, sink) {
+            events = sink;
+          },
+        ),
+      );
+      messenger.setMockMethodCallHandler(ohosCapabilities, (call) async {
+        if (call.method == 'requestHostedPrivacyConsent') {
+          requests++;
+          return null;
+        }
+        if (call.method == 'isHostedPrivacyAgreed') return agreed;
+        throw MissingPluginException();
+      });
+
+      await recording.main();
+      await tester.pumpAndSettle();
+      expect(requests, 1);
+      expect(find.text('只读模式'), findsOneWidget);
+      events.success(null);
+      await tester.pumpAndSettle();
+      expect(requests, 1);
+
+      agreed = true;
+      events.success(null);
+      await tester.pumpAndSettle();
+      await tester.tap(find.text('继续'));
+      await tester.pumpAndSettle();
+      expect(find.text('窗边相框'), findsNothing);
+      await tester.ensureVisible(find.text('搜索附近相框'));
+      await tester.pumpAndSettle();
+      await tester.tap(find.text('搜索附近相框'));
+      await tester.pumpAndSettle();
+      expect(find.text('窗边相框'), findsOneWidget);
+      expect(requests, 1);
+      await tester.pumpWidget(const SizedBox.shrink());
+    },
+    variant: const TargetPlatformVariant({TargetPlatform.ohos}),
+  );
+
   testWidgets(
     'Harmony skips full startup until the privacy service confirms consent',
     (tester) async {
