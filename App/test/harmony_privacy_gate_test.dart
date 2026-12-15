@@ -13,6 +13,7 @@ void main() {
       final messenger = tester.binding.defaultBinaryMessenger;
       var agreed = false;
       var requests = 0;
+      var locationRequests = 0;
       late MockStreamHandlerEventSink events;
       messenger.setMockStreamHandler(
         ohosPrivacyEvents,
@@ -28,6 +29,10 @@ void main() {
           return null;
         }
         if (call.method == 'isHostedPrivacyAgreed') return agreed;
+        if (call.method == 'readCurrentLocation') {
+          locationRequests++;
+          return {'latitude': 22.32, 'longitude': 114.17};
+        }
         throw MissingPluginException();
       });
 
@@ -74,6 +79,14 @@ void main() {
       await tester.pumpAndSettle();
       expect(find.text('设置相框位置'), findsWidgets);
       expect(bluetoothCalls, List.filled(3, 'requestBluetoothPermission'));
+      expect(locationRequests, 0);
+      await tester.ensureVisible(find.text('使用当前位置'));
+      await tester.pumpAndSettle();
+      await tester.tap(find.text('使用当前位置'));
+      await tester.pumpAndSettle();
+      expect(locationRequests, 1);
+      expect(find.text('完成'), findsOneWidget);
+      expect(find.text('尚未设置位置'), findsNothing);
       expect(requests, 1);
       await tester.pumpWidget(const SizedBox.shrink());
     },

@@ -56,6 +56,7 @@ Future<void> runChirpCanvas({bool recordHarmonyPairing = false}) async {
           createFrame: ({required initiallyPaired, required savedLocation}) =>
               DemoFrame(
                 device: SimulatedFrameDevice(),
+                readPhoneLocation: readOhosPhoneLocation,
                 requestBluetoothPermission:
                     OhosBleTransport.requestBluetoothPermission,
               ),
