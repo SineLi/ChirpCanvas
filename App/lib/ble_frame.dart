@@ -133,7 +133,7 @@ class BleFrame extends FrameController {
       _changed();
       await _restoreLog(address);
       if (!_disposed && !_opening && !isConnected && _boundAddress == address) {
-        await _connect(address, allowDeviceChooser: false);
+        await _connect(address, mode: BleConnectMode.restore);
       }
     } catch (error) {
       debugPrint(

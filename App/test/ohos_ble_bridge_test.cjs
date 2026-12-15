@@ -79,6 +79,15 @@ function boot(files = new Map()) {
   return {bridge, call, select, scanners};
 }
 
+test('startup with revoked permission skips the permission dialog and scan', async () => {
+  const {bridge, call, scanners} = boot();
+  bridge.hasBluetoothPermission = () => false;
+  await assert.rejects(call('restoreConnection', original), /permissionDenied/);
+  assert.equal(bridge.requestingPermission, false);
+  assert.equal(scanners.length, 0);
+  bridge.close();
+});
+
 test('lost acknowledgement survives another attempt, a rejection and a restart', async () => {
   const files = new Map();
   const a = boot(files);

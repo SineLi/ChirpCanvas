@@ -181,6 +181,7 @@ export class OhosBleBridge implements MethodCallHandler, StreamHandler {
         }
         case 'scan':
         case 'connect':
+        case 'restoreConnection':
         case 'connectNearby':
         case 'connectQr':
         case 'rediscover':
@@ -229,7 +230,7 @@ export class OhosBleBridge implements MethodCallHandler, StreamHandler {
       this.radio(call, result);
       return;
     }
-    if (call.method === 'write') {
+    if (call.method === 'write' || call.method === 'restoreConnection') {
       result.error('permissionDenied', '', null);
       return;
     }
@@ -500,6 +501,7 @@ export class OhosBleBridge implements MethodCallHandler, StreamHandler {
         this.startScan(null, result);
         break;
       case 'connect':
+      case 'restoreConnection':
       case 'connectNearby':
       case 'connectQr':
       case 'rediscover': {

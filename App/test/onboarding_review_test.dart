@@ -77,6 +77,13 @@ void main() {
     await tester.pumpWidget(ChirpCanvasApp(preferences: preferences));
     await tester.tap(find.text('同意并继续'));
     await tester.pumpAndSettle();
+    expect(find.text(DemoFrame.demoName), findsNothing);
+    await tester.ensureVisible(find.text('搜索附近相框'));
+    await tester.pumpAndSettle();
+    await tester.tap(find.text('搜索附近相框'));
+    await tester.pumpAndSettle();
+    await tester.ensureVisible(find.text(DemoFrame.demoName));
+    await tester.pumpAndSettle();
     await tester.tap(find.text(DemoFrame.demoName));
     await tester.pumpAndSettle();
     expect(find.byType(FrameLocationCard), findsOneWidget);
@@ -300,6 +307,9 @@ void main() {
       await tester.pumpAndSettle();
       expect(preferences.getInt('accepted_privacy_policy_version'), isNull);
       expect(preferences.getBool('first_launch_welcome_completed'), isTrue);
+      expect(find.text(DemoFrame.demoName), findsNothing);
+      await tester.tap(find.text('搜索附近相框'));
+      await tester.pumpAndSettle();
       await tester.ensureVisible(find.text(DemoFrame.demoName));
       await tester.tap(find.text(DemoFrame.demoName));
       await tester.pumpAndSettle();

@@ -133,7 +133,7 @@ void main() {
             return binding;
           case 'bindingIdentity':
             return null;
-          case 'connect':
+          case 'restoreConnection':
             bootConnect.complete();
             throw PlatformException(code: 'identityUnverified');
           case 'rediscover':

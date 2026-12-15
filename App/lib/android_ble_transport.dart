@@ -45,6 +45,11 @@ class AndroidBleTransport extends BleGattTransport {
       _call<void>('rememberAddress', address);
 
   @override
+  Future<int> restoreConnection(String address) async =>
+      await _call<int>('restoreConnection', address) ??
+      (throw FramePairingFailure.connectionFailed);
+
+  @override
   Future<int> connect(
     String address, {
     bool allowDeviceChooser = false,

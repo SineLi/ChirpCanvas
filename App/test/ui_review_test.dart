@@ -377,6 +377,9 @@ void main() {
       expect(find.text('恢复真实蓝牙模式'), findsNothing);
       await tester.tap(find.text('配对虚拟相框'));
       await tester.pumpAndSettle();
+      expect(find.text(DemoFrame.demoName), findsNothing);
+      await tester.tap(find.text('搜索附近相框'));
+      await tester.pumpAndSettle();
 
       expect(find.text(DemoFrame.demoName), findsOneWidget);
       await tester.tap(find.text(DemoFrame.demoName));
