@@ -1,5 +1,7 @@
 <div align="center">
 
+<img src="App/assets/app_icon.png" alt="ChirpCanvas 应用图标" width="84" />
+
 # ChirpCanvas
 
 **一台能听出鸟鸣的彩色墨水屏相框**
