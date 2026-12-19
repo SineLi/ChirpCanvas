@@ -12,6 +12,7 @@ import 'frame_controller.dart';
 import 'frame_location.dart';
 import 'frame_page.dart';
 import 'history_page.dart';
+import 'harmony_privacy_gate.dart';
 import 'hit_log_protocol.dart';
 import 'hit_log_store.dart';
 import 'hit_log_sync.dart';
@@ -29,12 +30,15 @@ import 'web_bluetooth.dart';
 
 const _networkPreferenceKey = 'allow_app_network';
 const _privacyVersionKey = 'accepted_privacy_policy_version';
+const _welcomeCompletedKey = 'first_launch_welcome_completed';
 const _startupPairingKey = 'first_launch_device_paired';
 const _locationPendingKey = 'first_launch_location_pending';
 const _locationKey = 'frame_location_id';
 const _darkModeKey = 'dark_mode';
 
-Future<void> main() async {
+Future<void> main() => runChirpCanvas();
+
+Future<void> runChirpCanvas({bool recordHarmonyPairing = false}) async {
   WidgetsFlutterBinding.ensureInitialized();
   LicenseRegistry.addLicense(() async* {
     yield const LicenseEntryWithLineBreaks(
@@ -44,6 +48,31 @@ Future<void> main() async {
       'ChirpCanvas selects and matches WGS84 city reference points from the GeoNames cities15000 data export.',
     );
   });
+  if (isOhos && recordHarmonyPairing) {
+    runApp(
+      HarmonyPrivacyGate(
+        requestConsentOnStart: true,
+        loadApp: () async => ChirpCanvasApp(
+          createFrame: ({required initiallyPaired, required savedLocation}) =>
+              DemoFrame(
+                device: SimulatedFrameDevice(),
+                readPhoneLocation: readOhosPhoneLocation,
+                requestBluetoothPermission:
+                    OhosBleTransport.requestBluetoothPermission,
+              ),
+        ),
+      ),
+    );
+    return;
+  }
+  runApp(
+    isOhos
+        ? HarmonyPrivacyGate(loadApp: _loadChirpCanvas)
+        : await _loadChirpCanvas(),
+  );
+}
+
+Future<Widget> _loadChirpCanvas() async {
   SharedPreferences? preferences;
   try {
     preferences = await SharedPreferences.getInstance();
@@ -55,15 +84,10 @@ Future<void> main() async {
   CreateDemoFrameController? createDemoFrame;
   LocalFrameLocationPreference? locationPreference;
   if (!usesLocalHitLog && !kDebugMode) {
-    runApp(
-      const MaterialApp(
-        title: 'ChirpCanvas',
-        home: Scaffold(
-          body: Center(child: Text('请使用 Android、鸿蒙或支持蓝牙的浏览器连接相框。')),
-        ),
-      ),
+    return const MaterialApp(
+      title: 'ChirpCanvas',
+      home: Scaffold(body: Center(child: Text('请使用 Android、鸿蒙或支持蓝牙的浏览器连接相框。'))),
     );
-    return;
   }
   if (usesLocalHitLog) {
     HitLogStore? store;
@@ -140,13 +164,11 @@ Future<void> main() async {
           )
         : createDemoFrame;
   }
-  runApp(
-    ChirpCanvasApp(
-      preferences: preferences,
-      createFrame: createFrame,
-      createDemoFrame: createDemoFrame,
-      locationPreference: locationPreference,
-    ),
+  return ChirpCanvasApp(
+    preferences: preferences,
+    createFrame: createFrame,
+    createDemoFrame: createDemoFrame,
+    locationPreference: locationPreference,
   );
 }
 
@@ -200,11 +222,13 @@ class _ChirpCanvasAppState extends State<ChirpCanvasApp>
   late ThemeMode _themeMode = widget.preferences?.getBool(_darkModeKey) == true
       ? ThemeMode.dark
       : ThemeMode.light;
-  late bool _privacyAccepted =
-      widget.preferences?.getInt(_privacyVersionKey) == privacyPolicyVersion;
+  late bool _welcomeCompleted = isOhos
+      ? (widget.preferences?.getBool(_welcomeCompletedKey) ?? false) ||
+            widget.preferences?.getInt(_privacyVersionKey) != null
+      : widget.preferences?.getInt(_privacyVersionKey) == privacyPolicyVersion;
   late bool? _startupPaired = widget.preferences?.getBool(_startupPairingKey);
   late bool _allowNetwork =
-      _privacyAccepted &&
+      _welcomeCompleted &&
       (widget.preferences?.getBool(_networkPreferenceKey) ?? false);
   late bool _locationPending =
       widget.preferences?.getBool(_locationPendingKey) ?? false;
@@ -344,11 +368,12 @@ class _ChirpCanvasAppState extends State<ChirpCanvasApp>
     if (!mounted) return;
     if (!_networkSaveFailed) {
       await _savePreference(
-        (preferences) =>
-            preferences.setInt(_privacyVersionKey, privacyPolicyVersion),
+        (preferences) => isOhos
+            ? preferences.setBool(_welcomeCompletedKey, true)
+            : preferences.setInt(_privacyVersionKey, privacyPolicyVersion),
       );
     }
-    if (mounted) setState(() => _privacyAccepted = true);
+    if (mounted) setState(() => _welcomeCompleted = true);
   }
 
   Future<void> _completePairing(bool paired) async {
@@ -454,12 +479,12 @@ class _ChirpCanvasAppState extends State<ChirpCanvasApp>
       darkTheme: _theme(Brightness.dark),
       themeMode: _themeMode,
       builder: (context, child) => AppNetworkAccess(
-        allowed: _privacyAccepted && _allowNetwork,
+        allowed: _welcomeCompleted && _allowNetwork,
         onChanged: _savingNetworkSetting ? null : _setNetworkAllowed,
         saveFailed: _networkSaveFailed,
         child: child!,
       ),
-      home: _privacyAccepted && !_locationPending && paired != null
+      home: _welcomeCompleted && !_locationPending && paired != null
           ? _Shell(
               initiallyPaired: paired,
               frame: _frame,
@@ -476,7 +501,7 @@ class _ChirpCanvasAppState extends State<ChirpCanvasApp>
               listenable: _frame,
               builder: (_, _) => OnboardingFlow(
                 transport: _frame.pairingTransport,
-                step: !_privacyAccepted
+                step: !_welcomeCompleted
                     ? OnboardingStep.welcome
                     : _locationPending
                     ? OnboardingStep.location
