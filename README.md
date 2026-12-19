@@ -1,12 +1,14 @@
 <div align="center">
 
+<img src="App/assets/app_icon.png" alt="ChirpCanvas 应用图标" width="84" />
+
 # ChirpCanvas
 
 **一台能听出鸟鸣的彩色墨水屏相框**
 
 <img src="user-guide/assets/studio_07_frame_and_phone.png" alt="桌面上的 ChirpCanvas 相框显示夜鹭，手机展示当天的鸟鸣记录" width="780" />
 
-[**用户指南 PDF**](user-guide/ChirpCanvas-Guide.pdf) · [**打开网页版**](https://sineli.github.io/ChirpCanvas/) · [**Android 发布页**](https://github.com/SineLi/ChirpCanvas/releases)
+[**用户指南 PDF**](user-guide/ChirpCanvas-Guide.pdf) · [**打开网页版**](https://sineli.github.io/ChirpCanvas/) · [**鸿蒙应用市场**](https://appgallery.huawei.com/app/detail?id=com.sine.chirpcanvas) · [**Android 发布页**](https://github.com/SineLi/ChirpCanvas/releases)
 
 </div>
 
@@ -46,7 +48,7 @@
 | 平台 | 使用方式 |
 | --- | --- |
 | Android | 安装 APK，在 App 内扫码或用蓝牙搜索配对 |
-| HarmonyOS NEXT | 5.0.5 及以上版本，正在上架审核 |
+| HarmonyOS NEXT | 5.0.5 及以上版本，已上架[华为应用市场](https://appgallery.huawei.com/app/detail?id=com.sine.chirpcanvas) |
 | Web | 用 Android 或 Windows 上的 Chrome [打开网页版](https://sineli.github.io/ChirpCanvas/)，搜索相框并输入六位配对码 |
 
 无需注册账号。App 内置 348 座城市的坐标，可手动选城市。鸟种详情默认使用本地插画，允许联网后才加载参考照片。
