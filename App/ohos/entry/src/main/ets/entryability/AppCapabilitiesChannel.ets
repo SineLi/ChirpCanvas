@@ -1,8 +1,9 @@
 import { abilityAccessCtrl, common, Permissions } from '@kit.AbilityKit';
-import { BusinessError } from '@kit.BasicServicesKit';
+import { privacyManager } from '@kit.AppGalleryKit';
+import { BusinessError, commonEventManager } from '@kit.BasicServicesKit';
 import { geoLocationManager } from '@kit.LocationKit';
 import { scanBarcode, scanCore } from '@kit.ScanKit';
-import { MethodCall, MethodCallHandler, MethodResult } from '@ohos/flutter_ohos';
+import { Any, EventSink, MethodCall, MethodCallHandler, MethodResult, StreamHandler } from '@ohos/flutter_ohos';
 
 const LOCATION_PERMISSION: Permissions = 'ohos.permission.APPROXIMATELY_LOCATION';
 const LOCATION_TIMEOUT_MS = 15000;
@@ -10,19 +11,61 @@ const LOCATION_FAILED = 3301200;
 const SCAN_CANCELED = 1000500002;
 const PERMISSION_DENIED = 201;
 
-export class AppCapabilitiesChannel implements MethodCallHandler {
+export class AppCapabilitiesChannel implements MethodCallHandler, StreamHandler {
   private readonly context: common.UIAbilityContext;
   private locating = false;
   private scanning = false;
+  private privacySubscriber?: commonEventManager.CommonEventSubscriber;
 
   constructor(context: common.UIAbilityContext) {
     this.context = context;
+  }
+
+  onListen(_args: Any, events: EventSink): void {
+    this.stopListeningForPrivacy();
+    try {
+      const subscriber = commonEventManager.createSubscriberSync({ events: ['usual.event.PRIVACY_STATE_CHANGED'] });
+      this.privacySubscriber = subscriber;
+      commonEventManager.subscribe(subscriber, (error) => {
+        if (this.privacySubscriber === subscriber && !error) {
+          events.success(null);
+        }
+      });
+      events.success(null);
+    } catch (_) {
+      this.stopListeningForPrivacy();
+    }
+  }
+
+  onCancel(_args: Any): void {
+    this.stopListeningForPrivacy();
+  }
+
+  stopListeningForPrivacy(): void {
+    const subscriber = this.privacySubscriber;
+    this.privacySubscriber = undefined;
+    if (subscriber) {
+      try {
+        commonEventManager.unsubscribe(subscriber);
+      } catch (_) {
+        // A stopped system service may already have released the subscription.
+      }
+    }
   }
 
   async onMethodCall(call: MethodCall, result: MethodResult): Promise<void> {
     switch (call.method) {
       case 'openBrowser':
         await this.openBrowser(call.argument('url') as string, result);
+        break;
+      case 'openHostedPrivacyPolicy':
+        await this.openHostedPrivacyPolicy(result);
+        break;
+      case 'isHostedPrivacyAgreed':
+        this.readPrivacyConsent(result);
+        break;
+      case 'requestHostedPrivacyConsent':
+        await this.requestPrivacyConsent(result);
         break;
       case 'readCurrentLocation':
         await this.readLocation(result);
@@ -33,6 +76,44 @@ export class AppCapabilitiesChannel implements MethodCallHandler {
       default:
         result.notImplemented();
     }
+  }
+
+  private readPrivacyConsent(result: MethodResult): void {
+    try {
+      const states = privacyManager.getAppPrivacyResult();
+      const hasPrivacyStatement = states.some((state: privacyManager.AppPrivacyResult) =>
+        state.type === privacyManager.AppPrivacyType.PRIVACY_AGREEMENT);
+      result.success(hasPrivacyStatement && states.every((state: privacyManager.AppPrivacyResult) =>
+        state.result === privacyManager.AppPrivacyResultType.FULL_MODE_AGREED));
+    } catch (_) {
+      result.error('unavailable', 'Could not verify hosted privacy consent', null);
+    }
+  }
+
+  private async requestPrivacyConsent(result: MethodResult): Promise<void> {
+    try {
+      await privacyManager.requestAppPrivacyConsent(this.context);
+      result.success(null);
+    } catch (_) {
+      result.error('unavailable', 'Could not open the system privacy dialog', null);
+    }
+  }
+
+  private async openHostedPrivacyPolicy(result: MethodResult): Promise<void> {
+    let policy: privacyManager.AppPrivacyLink | undefined;
+    try {
+      const info = privacyManager.getAppPrivacyMgmtInfo();
+      policy = info.privacyInfo.find((link: privacyManager.AppPrivacyLink) =>
+        link.type === privacyManager.AppPrivacyLinkType.PRIVACY_STATEMENT_LINK);
+    } catch (_) {
+      result.error('unavailable', 'Could not query the hosted privacy policy', null);
+      return;
+    }
+    if (policy === undefined) {
+      result.error('unavailable', 'No hosted privacy policy was returned', null);
+      return;
+    }
+    await this.openBrowser(policy.url, result);
   }
 
   private async openBrowser(url: string, result: MethodResult): Promise<void> {

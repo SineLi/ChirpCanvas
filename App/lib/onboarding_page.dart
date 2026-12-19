@@ -165,14 +165,17 @@ class _OnboardingFlowState extends State<OnboardingFlow> {
         alignment: WrapAlignment.end,
         crossAxisAlignment: WrapCrossAlignment.center,
         children: [
-          TextButton(
-            onPressed: _submittingWelcome ? null : _declineWelcome,
-            child: const Text('暂不同意'),
-          ),
+          if (!isOhos)
+            TextButton(
+              onPressed: _submittingWelcome ? null : _declineWelcome,
+              child: const Text('暂不同意'),
+            ),
           FilledButton.icon(
             onPressed: _submittingWelcome ? null : _acceptWelcome,
-            icon: const Icon(Icons.check_rounded),
-            label: const Text('同意并继续'),
+            icon: Icon(
+              isOhos ? Icons.arrow_forward_rounded : Icons.check_rounded,
+            ),
+            label: Text(isOhos ? '继续' : '同意并继续'),
           ),
         ],
       ),
@@ -334,17 +337,21 @@ class _WelcomePolicyCard extends StatelessWidget {
     child: Column(
       crossAxisAlignment: CrossAxisAlignment.stretch,
       children: [
-        ListTile(
-          leading: const Icon(Icons.privacy_tip_outlined),
-          title: const Text('隐私政策'),
-          trailing: const Icon(Icons.chevron_right_rounded),
-          onTap: submitting
-              ? null
-              : () => Navigator.of(context).push<void>(
-                  MaterialPageRoute(builder: (_) => const PrivacyPolicyPage()),
-                ),
-        ),
-        const Divider(height: 1),
+        if (!isOhos) ...[
+          ListTile(
+            leading: const Icon(Icons.privacy_tip_outlined),
+            title: const Text('隐私政策'),
+            trailing: const Icon(Icons.chevron_right_rounded),
+            onTap: submitting
+                ? null
+                : () => Navigator.of(context).push<void>(
+                    MaterialPageRoute(
+                      builder: (_) => const PrivacyPolicyPage(),
+                    ),
+                  ),
+          ),
+          const Divider(height: 1),
+        ],
         SwitchListTile(
           secondary: const Icon(Icons.public_outlined),
           title: const Text('允许App访问网络'),
@@ -398,14 +405,17 @@ class _WelcomePageState extends State<WelcomePage> {
         alignment: WrapAlignment.end,
         crossAxisAlignment: WrapCrossAlignment.center,
         children: [
-          TextButton(
-            onPressed: _submitting ? null : _declinePolicy,
-            child: const Text('暂不同意'),
-          ),
+          if (!isOhos)
+            TextButton(
+              onPressed: _submitting ? null : _declinePolicy,
+              child: const Text('暂不同意'),
+            ),
           FilledButton.icon(
             onPressed: _submitting ? null : _acceptPolicy,
-            icon: const Icon(Icons.check_rounded),
-            label: const Text('同意并继续'),
+            icon: Icon(
+              isOhos ? Icons.arrow_forward_rounded : Icons.check_rounded,
+            ),
+            label: Text(isOhos ? '继续' : '同意并继续'),
           ),
         ],
       ),

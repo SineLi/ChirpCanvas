@@ -104,15 +104,11 @@ class _NearbyFramesCardState extends State<NearbyFramesCard> {
     super.dispose();
   }
 
-  @override
-  void initState() {
-    super.initState();
-    if (!widget.transport.usesDeviceChooser) _scan();
-  }
-
   Future<void> _scan() async {
+    if (_scanning || widget.connecting) return;
     setState(() {
       _scanning = true;
+      _candidates = const [];
       _message = null;
     });
     try {
@@ -181,7 +177,7 @@ class _NearbyFramesCardState extends State<NearbyFramesCard> {
         children: [
           ListTile(
             title: const Text('附近设备'),
-            trailing: usesDeviceChooser
+            trailing: usesDeviceChooser || _candidates.isEmpty
                 ? null
                 : IconButton(
                     onPressed: canSelect ? _scan : null,
@@ -206,17 +202,24 @@ class _NearbyFramesCardState extends State<NearbyFramesCard> {
                 leading: const Icon(Icons.info_outline_rounded),
                 title: Text(message),
               ),
-            if (usesDeviceChooser || previewChooser != null)
+            if (usesDeviceChooser || _candidates.isEmpty)
               Padding(
                 padding: const EdgeInsets.all(12),
                 child: FilledButton.tonalIcon(
-                  onPressed: !canSelect
-                      ? null
-                      : usesDeviceChooser
-                      ? _scan
-                      : () => _previewBrowserSelection(previewChooser!),
+                  onPressed: canSelect ? _scan : null,
                   icon: const Icon(Icons.bluetooth_searching_rounded),
-                  label: Text(usesDeviceChooser ? '搜索附近相框' : '预览浏览器设备选择'),
+                  label: const Text('搜索附近相框'),
+                ),
+              ),
+            if (!usesDeviceChooser && previewChooser != null)
+              Padding(
+                padding: const EdgeInsets.all(12),
+                child: FilledButton.tonalIcon(
+                  onPressed: canSelect
+                      ? () => _previewBrowserSelection(previewChooser)
+                      : null,
+                  icon: const Icon(Icons.bluetooth_searching_rounded),
+                  label: const Text('预览浏览器设备选择'),
                 ),
               ),
             if (_message == null || previewChooser != null)

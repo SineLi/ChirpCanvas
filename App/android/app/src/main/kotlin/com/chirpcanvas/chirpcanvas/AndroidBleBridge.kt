@@ -88,7 +88,7 @@ internal class AndroidBleBridge(
                     failLink("disconnected")
                     result.success(null)
                 }
-                "scan", "connect", "write" -> {
+                "scan", "connect", "restoreConnection", "write" -> {
                     // A pairing sheet can restart passive discovery while the
                     // already-bound link is sending the first configuration.
                     // Give GATT operations priority over that device list.
@@ -102,7 +102,8 @@ internal class AndroidBleBridge(
                     }
                     when {
                         missing.isEmpty() -> radio(call, result)
-                        call.method == "write" -> result.error("permissionDenied", null, null)
+                        call.method == "write" || call.method == "restoreConnection" ->
+                            result.error("permissionDenied", null, null)
                         else -> {
                             permissionContinuation = call to result
                             activity.requestPermissions(missing.toTypedArray(), REQUEST_PERMISSION)
@@ -141,9 +142,9 @@ internal class AndroidBleBridge(
             return
         }
         when (call.method) {
-            "scan", "connect" -> {
+            "scan", "connect", "restoreConnection" -> {
                 val address = call.arguments as? String
-                if (call.method == "connect" && !BluetoothAdapter.checkBluetoothAddress(address)) {
+                if (call.method != "scan" && !BluetoothAdapter.checkBluetoothAddress(address)) {
                     result.error("badAddress", null, null)
                     return
                 }

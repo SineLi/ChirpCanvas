@@ -23,6 +23,7 @@ class DemoFrame extends FrameController {
     DateTime Function()? utcNow,
     bool previewBrowserChooser = false,
     this.readPhoneLocation,
+    this.requestBluetoothPermission,
   }) : _historySync = historySync,
        _historyUnavailable = historyUnavailable,
        _device = device ?? SimulatedFrameDevice(),
@@ -34,6 +35,7 @@ class DemoFrame extends FrameController {
 
   @override
   final ReadPhoneLocation? readPhoneLocation;
+  final Future<void> Function()? requestBluetoothPermission;
   final SimulatedFrameDevice _device;
   final String _clientId;
   final bool _previewBrowserChooser;
@@ -53,6 +55,7 @@ class DemoFrame extends FrameController {
   @override
   late final pairingTransport = DemoFramePairingTransport(
     showBrowserChooser: _previewBrowserChooser,
+    requestBluetoothPermission: requestBluetoothPermission,
     onPaired: () {
       if (!_disposed) connect();
     },
@@ -399,10 +402,12 @@ class DemoFramePairingTransport extends FramePairingTransport {
   const DemoFramePairingTransport({
     this.onPaired,
     this.showBrowserChooser = false,
+    this.requestBluetoothPermission,
   });
 
   final VoidCallback? onPaired;
   final bool showBrowserChooser;
+  final Future<void> Function()? requestBluetoothPermission;
 
   @override
   Future<String?> Function()? get previewBrowserChooser =>
@@ -416,6 +421,7 @@ class DemoFramePairingTransport extends FramePairingTransport {
 
   @override
   Future<List<PairingCandidate>> scan() async {
+    await requestBluetoothPermission?.call();
     await Future<void>.delayed(const Duration(milliseconds: 600));
     return const [candidate];
   }
@@ -426,6 +432,8 @@ class DemoFramePairingTransport extends FramePairingTransport {
 
   @override
   Future<void> pair(PairingCandidate candidate) async {
+    // QR pairing can reach this step without a preceding search.
+    await requestBluetoothPermission?.call();
     await Future<void>.delayed(const Duration(milliseconds: 400));
     if (candidate.id != DemoFramePairingTransport.candidate.id) {
       throw FramePairingFailure.connectionFailed;

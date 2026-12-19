@@ -79,7 +79,17 @@ if ($devEcoSdk -and (Test-Path -LiteralPath $devEcoSdk -PathType Container)) {
     throw "DevEco SDK not found: $devEcoSdk"
 }
 
+$flutterArgs = $args
 if ($args.Count -ge 2 -and $args[0] -eq 'build' -and $args[1] -in @('hap', 'app')) {
+    # Flutter OH otherwise derives both versions from pubspec.yaml and overwrites AppScope.
+    $harmonyVersion = (Get-Content -Raw -LiteralPath (Join-Path $PSScriptRoot 'ohos/AppScope/app.json5') | ConvertFrom-Json).app
+    if (!($args -match '^--build-name(?:=|$)')) {
+        $flutterArgs += "--build-name=$($harmonyVersion.versionName)"
+    }
+    if (!($args -match '^--build-number(?:=|$)')) {
+        $flutterArgs += "--build-number=$($harmonyVersion.versionCode)"
+    }
+
     $sdkLocation = $processEnv.DEVECO_SDK_HOME
     if (!$sdkLocation) { $sdkLocation = $env:DEVECO_SDK_HOME }
     if ($sdkLocation) {
@@ -110,7 +120,7 @@ try {
         }
         & $flutter pub get --enforce-lockfile
     } else {
-        & $flutter @args
+        & $flutter @flutterArgs
     }
     exit $LASTEXITCODE
 } finally {

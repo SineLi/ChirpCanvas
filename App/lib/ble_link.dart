@@ -7,7 +7,7 @@ import 'frame_pairing.dart';
 
 typedef BleLinkEvent = ({int link, Uint8List? bytes});
 
-enum BleConnectMode { reconnect, nearbyPairing, qrPairing, rediscover }
+enum BleConnectMode { restore, reconnect, nearbyPairing, qrPairing, rediscover }
 
 abstract class BleGattTransport {
   bool get usesDeviceChooser => false;
@@ -18,6 +18,9 @@ abstract class BleGattTransport {
   Future<String?> boundAddress();
   Future<void> rememberAddress(String address);
   Future<int> connect(String address, {bool allowDeviceChooser = false});
+
+  /// 启动时仅使用已有授权，禁止弹出权限请求或设备选择器。
+  Future<int> restoreConnection(String address) => connect(address);
   Future<int> connectForPairing(String address, {required bool fromQrCode}) =>
       connect(address);
   Future<int> rediscover(String address) => connect(address);
@@ -92,6 +95,7 @@ class BleLink {
     if (_disposed) throw FramePairingFailure.connectionFailed;
     _closedLinks.clear();
     final link = await switch (mode) {
+      BleConnectMode.restore => transport.restoreConnection(address),
       BleConnectMode.reconnect => transport.connect(
         address,
         allowDeviceChooser: allowDeviceChooser,

@@ -52,12 +52,14 @@ class _Transport extends DemoFramePairingTransport {
   _Transport({super.onPaired});
 
   int attempts = 0;
+  int searches = 0;
   final binding = Completer<void>();
 
   @override
-  Future<List<PairingCandidate>> scan() async => [
-    DemoFramePairingTransport.candidate,
-  ];
+  Future<List<PairingCandidate>> scan() async {
+    searches++;
+    return [DemoFramePairingTransport.candidate];
+  }
 
   @override
   Future<void> pair(PairingCandidate candidate) async {
@@ -84,7 +86,6 @@ class _InjectedFrame extends DemoFrame {
 }
 
 class _BrowserCodeTransport extends _Transport {
-  int searches = 0;
   String? code;
 
   @override
@@ -92,12 +93,6 @@ class _BrowserCodeTransport extends _Transport {
 
   @override
   bool get needsConfirmationCode => true;
-
-  @override
-  Future<List<PairingCandidate>> scan() {
-    searches++;
-    return super.scan();
-  }
 
   @override
   Future<void> pair(PairingCandidate candidate) {
@@ -319,6 +314,9 @@ void main() {
       }
       await tester.tap(find.text('蓝牙搜索'));
       await tester.pumpAndSettle();
+      expect(find.text(DemoFrame.demoName), findsNothing);
+      await tester.tap(find.text('搜索附近相框'));
+      await tester.pumpAndSettle();
       expect(find.text(DemoFrame.demoName), findsOneWidget);
       await tester.tap(find.text('扫码'));
       await tester.pumpAndSettle();
@@ -407,6 +405,9 @@ void main() {
         findsOneWidget,
       );
       expect(find.text('附近设备'), findsOneWidget);
+      expect(find.text('ChirpCanvas-AAAA'), findsNothing);
+      await tester.tap(find.text('搜索附近相框'));
+      await tester.pumpAndSettle();
       expect(find.text('若无法区分附近相框，请只保留目标相框通电并靠近，再重新搜索。'), findsOneWidget);
       expect(paired, 0);
       final target = find.text('ChirpCanvas-AAAA').first;
@@ -440,6 +441,10 @@ void main() {
       await tester.pumpAndSettle();
       expect(canScanFrameQr, isTrue);
       expect(find.text('扫码'), findsOneWidget);
+      expect(transport.searches, 0);
+      await tester.tap(find.text('搜索附近相框'));
+      await tester.pumpAndSettle();
+      expect(transport.searches, 1);
       expect(find.text(DemoFrame.demoName), findsOneWidget);
 
       await tester.tap(find.text(DemoFrame.demoName));
@@ -482,6 +487,7 @@ void main() {
       ),
     );
     await tester.pumpAndSettle();
+    expect(frame.transport.searches, 0);
     expect(frame.transport.attempts, 0);
     await tester.tap(find.text('稍后配对'));
     await tester.pumpAndSettle();
@@ -489,6 +495,10 @@ void main() {
 
     await tester.tap(find.widgetWithText(TextButton, '配对相框'));
     await tester.pumpAndSettle();
+    expect(frame.transport.searches, 0);
+    await tester.tap(find.text('搜索附近相框'));
+    await tester.pumpAndSettle();
+    expect(frame.transport.searches, 1);
     await tester.tap(find.text(DemoFrame.demoName));
     await tester.pump();
     expect(frame.transport.attempts, 1);
